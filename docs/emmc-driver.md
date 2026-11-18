@@ -11528,6 +11528,10 @@ build. The host used the existing patched toolchain under
 toolchain's LLVM 21 host references were pointed at the installed LLVM 22
 for `xnu-host-cc` and `iig` (host-only compatibility, no source change).
 
+The block suite passed: 528 adapter scenarios, 29 verified-read
+scenarios, and 47 core + 35 mutation controls; `test-gta4l-emmc` passed
+221 scenarios/137 mutation controls and `test-gta4l-emmc-probe` 196/100.
+
 The BOOT-only flash then wrote the image to p69 (20,920 blocks), synced
 and read back exactly: first 4 KiB `783f479b…`, full p69
 `ac862683beba14e39e4d736e500ea79c5143b437cc19e4b8d2e661bbd537e294`,
