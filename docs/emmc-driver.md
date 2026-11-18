@@ -11527,3 +11527,11 @@ build. The host used the existing patched toolchain under
 `$HOME/slopcode/toolchain` with a temporary Python 3.11 shim; the
 toolchain's LLVM 21 host references were pointed at the installed LLVM 22
 for `xnu-host-cc` and `iig` (host-only compatibility, no source change).
+
+The BOOT-only flash then wrote the image to p69 (20,920 blocks), synced
+and read back exactly: first 4 KiB `783f479b…`, full p69
+`ac862683beba14e39e4d736e500ea79c5143b437cc19e4b8d2e661bbd537e294`,
+and the unchanged tail `a28b4ea2…`. RECOVERY `14e11370…`, EFS
+`51fa824c…` and sec_efs `3a265d58…` stayed identical. The device remains
+in TWRP; one owner-triggered S5q boot is pending. Do not boot the image
+twice.
