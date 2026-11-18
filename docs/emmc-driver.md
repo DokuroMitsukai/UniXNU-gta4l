@@ -11442,8 +11442,8 @@ The BOOT-only flash read back the region exactly; first 4 KiB
 `cbb0d675…`, full p69
 `0f070d2005f247c95102caf8ee7267cc39adcd5f19d0ee09f873ae3f9a6769cb`.
 The block suite passed: 528 adapter, 29 verified-read, core 47 + 35
-mutation controls. One owner-triggered S5p boot is pending; do not boot
-the image twice.
+mutation controls. The one owner-triggered S5p boot is consumed; do not
+boot the image twice.
 
 Expected reading: `xh` plus the eight `ns=` values equals the middle
 `ex=` value. `abn4`, `top3`, `objc`, `sig` and `odesc` name the
@@ -11451,3 +11451,79 @@ aborting processes. `sb=0/0/…` means SpringBoard never exec'd;
 `sb=<n>/<m>/…` with `n>m` means it started and exited, and its last
 status plus `odesc` should say why. `bbpid=-1` would mean backboardd was
 gone at the deadline.
+
+### 5.4.44 S5p result and close-out: trampoline lookup, not ownership (2026-11-18)
+
+BOOT `94abfb1c…` is consumed. The read-only TWRP close-out matched full
+p69
+`0f070d2005f247c95102caf8ee7267cc39adcd5f19d0ee09f873ae3f9a6769cb`,
+first 4 KiB `cbb0d675…`, userdata manifest `3ddf4d4f…`, OS.vroot
+`5f14cb46…`, SystemOS.vroot `e3cbe583…`, efs `51fa824c…`, sec_efs
+`3a265d58…` and recovery `14e11370…`; no write followed the flash.
+
+The 900 s deadline fired at `up=932` (`kern_exec.c:8408`), not a crash.
+The summary showed `sb=0/17/6/8/1`, but the start counter is an
+instrumentation gap: a plain `posix_spawn` sets `spawn_no_exec` and never
+calls `proc_exec_switch_task()`, so the S5p hook saw only exec-switch
+launches. SpringBoard therefore ran and aborted 17 times, all
+`OS_REASON_OBJC` with `rv=6` (SIGABRT), namespace 8, code 1. `accountsd`
+and `bluetoothd` were close behind (17/16 abnormal exits); `sharingd`,
+`assistantd` and `adid` filled `abn4`, and `liveactivitiesd` took 8 of
+the 10 signal exits. `odesc` was the last ObjC abort text, but its
+attribution to SpringBoard was inferred, not measured.
+
+The text was `couldn't dlopen libobjc-trampolines.dylib:`. Host audit:
+the library is not in the dyld shared cache; it is a standalone
+type-14-compressed file in the SystemOS cryptex at
+`/usr/lib/libobjc-trampolines.dylib`. All 2,138 embedded SystemOS
+decmpfs headers are type 14, including cache files the device already
+reads, so decompression is not the cause. The QEMU
+`ram-data-first-abort` checker pins the same abort with
+`no such file, not in dyld cache`; the cause is the lookup path.
+
+The sealed OS root's `/System/Cryptexes/OS` is a symlink to
+`../../private/preboot/Cryptexes/OS`, and that directory does not exist
+under the empty `/private/preboot` on the sealed root. Mounting SystemOS
+at `/private/preboot` (the current composition) therefore cannot satisfy
+that prefix; mounting at the prefix itself would need a sealed-root
+write. Other standalone SystemOS `usr/lib` files share the same lookup:
+`libCoreLSKD`, `libLogRedirect`, `libstdc++.6.0.9`, `libffi-trampolines`
+and `libglInterpose`. The trust bundle `7416ca4f…` contains the library's
+QEMU-pinned cdhash `fac8b0f6…` exactly once.
+
+S5q therefore selects the existing `XNU_OWNER_UNION_SYSTEMOS` native
+union over `/` with the carrier compiled out; see §5.4.45.
+
+### 5.4.45 S5q build: native union and corrected diagnostics (2026-11-18)
+
+`configs/gta4l_fullroot_defconfig` now selects
+`CONFIG_XNU_OWNER_UNION_SYSTEMOS=y` and
+`CONFIG_XNU_OWNER_CACHE_CARRIER=n`. The shared union branch mounts the
+authenticated read-only SystemOS with `MNT_UNION` at `/` and makes it the
+root; Data still mounts at `/private/var`. The board diagnostic suffix
+counts SpringBoard starts at the successful image-activation point (plain
+`posix_spawn` and `execve`), keeps a 192-character SpringBoard-only
+`sodesc=`, counts namespace-8 `couldn't dlopen libobjc-trampolines`
+aborts in `tramp=`, prints the union flag/flags in `union=`, and prints
+the successful shared-region map uptime in `ready=`. `hc=`, `car=` and
+`last=` were dropped to keep the panic line under 1024 bytes. Boot args
+are `sheng-pmgr=2 gta4l-deadline=480`; the sample argument is dropped.
+
+Kernel `68ffbab0…` (51,806,208 bytes) is the final prelinked build; the
+exact-kernel audit `storage-abi-68ffbab0` PASSes (190 slots, 181
+bindings, native 4K) and the ABI test PASSes. The archive gate relinked
+several times; the final kernel was audited and copied to
+`out/gta4l/storage-abi`, and **no kernel build followed that audit**.
+Payload `b1c3dabb…` (83,886,080 bytes) keeps seed `9303e3fc…`, trust
+`7416ca4f…` and the root-owned watchdogd policy. BOOT `6eb120ec…`
+(85,688,320 bytes) passes 18/18 with `only_ramdisk_differs=true`; first
+4 KiB `783f479b…`; xz `e06ae3ac…`; the local xz round-trip matched.
+
+The preflight matched p69 `0f070d20…`, first 4 KiB `cbb0d675…`, userdata
+manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot
+`e3cbe583…`, efs `51fa824c…`, sec_efs `3a265d58…` and recovery
+`14e11370…`; battery 100%. No flash, boot or write occurred during the
+build. The host used the existing patched toolchain under
+`$HOME/slopcode/toolchain` with a temporary Python 3.11 shim; the
+toolchain's LLVM 21 host references were pointed at the installed LLVM 22
+for `xnu-host-cc` and `iig` (host-only compatibility, no source change).
