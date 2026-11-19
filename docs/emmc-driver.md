@@ -11611,3 +11611,11 @@ LZBITMAP/decmpfs payload and needs the Mac for local-symbol lookup.
 The host suites passed: the block suite 528 adapter, 29 verified-read and
 47 core + 35 mutation controls; the eMMC core 221 scenarios/137 mutation
 controls; the probe 196/100.
+
+The BOOT-only flash wrote the image to p69 (20,920 blocks), synced and
+read back exactly: first 4 KiB `483d13ba…`, full p69
+`08f6a808193cca77bc74c7e3b6f281375089f85fb0717d781684bcbaa97207f6`,
+and the unchanged tail `a28b4ea2…`. RECOVERY `14e11370…`, EFS
+`51fa824c…` and sec_efs `3a265d58…` stayed identical. The device remains
+in TWRP with one owner-triggered boot pending. Do not boot the image
+twice.
