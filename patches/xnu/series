@@ -32,8 +32,9 @@ gta4l-owner-root-panic.patch
 # space, free/wired pages and key daemon presence. Printing only.
 gta4l-owner-root-panic2.patch
 
-# S5s display suffix: probe phase/result, metaclass registration, GOP mapping,
-# prepare/swap/frame and vsync counters. Compiled only with
-# XNU_NATIVE_LEGACY_DISPLAY; the caller is a weak import so other builds are
-# unchanged. Printing only.
+# S5u display/client/AKS diagnostic suffix: corrected presence, all retained
+# clients with first/last failures and in-flight calls, selector 12/79
+# arguments, power-state words, notification registration and AKS failure
+# attribution. Compiled only with XNU_NATIVE_LEGACY_DISPLAY; the caller is a
+# weak import so other builds are unchanged. Printing only.
 gta4l-legacy-display-panic.patch

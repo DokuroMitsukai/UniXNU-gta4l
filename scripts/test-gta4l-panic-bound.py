@@ -5,7 +5,7 @@
 The panic suffix is built by ``gta4l_build_summary`` into the callers'
 1024-byte buffers.  ``snprintf`` therefore cannot emit more than 1023
 characters plus the NUL, regardless of the sum of the individual caps.  The
-check also proves that the new display, wait and AKS fields are placed before
+check also proves that the new display, presence and AKS fields are placed before
 the long ``brk`` field, so a large trap record cannot hide them.
 """
 import argparse
@@ -65,31 +65,38 @@ def main():
             'summary signature or bound changed')
 
     # The new fields must precede the long trap record.
-    fmt_start = kern_exec.index('"gta4l s5t:')
-    fmt_end = kern_exec.index('"tramp=', fmt_start)
+    fmt_start = kern_exec.index('"gta4l s5u:')
+    fmt_end = kern_exec.index('"abn4=', fmt_start)
     fmt = kern_exec[fmt_start:fmt_end]
-    for field in ('dsp=%s', 'wait=%s', 'brk=%s'):
+    for field in ('dsp=%s', 'pres=%s', 'brk=%s'):
         require(field in fmt, f'format lacks {field}')
-    require(fmt.index('dsp=%s') < fmt.index('wait=%s') <
+    require(fmt.index('dsp=%s') < fmt.index('pres=%s') <
             fmt.index('brk=%s'),
-            'display/wait fields are not before brk')
-    require('char dsp[384]' in kern_exec and 'char wait[80]' in kern_exec,
-            'display/wait buffers have unexpected caps')
+            'display/presence fields are not before brk')
+    require('char dsp[608]' in kern_exec and 'char pres[96]' in kern_exec,
+            'display/presence buffers have unexpected caps')
     require('native_legacy_diagnostics' in bsd_init,
             'display summary does not call the bounded diagnostics')
     require('native_aks_summary' in bsd_init and
-            'aks=' in bsd_init,
-            'display summary does not append the AKS field')
+            'aks=' in bsd_init and 'cap - 176' in bsd_init,
+            'display summary does not append the AKS field with its reserve')
     require('diagAppendf(out,cap,at' in probe and
             'return at;' in probe,
             'board diagnostics is not bounded by its cap')
+    require('gta4l_proc_named("chronod") != 0' in kern_exec and
+            'gta4l_proc_named("keybagd") != 0' in kern_exec,
+            'presence fields do not compare the 0/1 lookup result')
+    require('gta4l_proc_named("chronod") >= 0' not in kern_exec,
+            'presence fields still use the always-true >= 0 comparison')
+    require('pres=' in fmt and 'wait=' not in fmt,
+            'presence field was not renamed to pres')
     require(' obj=%llx' not in probe and ' nub=%llx' not in probe,
             'board diagnostics still prints raw object pointers')
     require('gop=%llx' not in probe,
             'board diagnostics still prints a raw GOP pointer')
 
     print('PASS: panic suffix is bounded by 1024-byte snprintf buffers; '
-          'dsp/wait/aks precede brk')
+          'dsp/pres/aks precede brk')
     return 0
 
 

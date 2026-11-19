@@ -319,6 +319,9 @@ static OpenRecord openRecords[kOpenRecords];
 static OpenRecord lastOpenFailure;
 static bool lastOpenFailureValid;
 static uint32_t pendingOpenNext,openAttempts,openFailures;
+volatile uint32_t native_legacy_power_calls,native_legacy_power_ordinal;
+volatile uint32_t native_legacy_block_calls,native_legacy_block_scalar_count,native_legacy_block_out_size;
+volatile uint64_t native_legacy_block_key,native_legacy_block_index;
 static uint32_t recordOverflow(uint32_t total,uint32_t kept) {return total>kept?total-kept:0;}
 void native_legacy_client_enter(task_t task,uint32_t type) {
     native_legacy_client_calls=native_legacy_client_calls+1;native_legacy_client_task=(uintptr_t)task;
@@ -338,6 +341,9 @@ struct ClientStat {
     uintptr_t object;int pid;uint32_t type;char name[16];uint32_t calls,fails;
     uint32_t selector_calls[kSelectors],selector_fails[kSelectors],selector_status[kSelectors];
     uint32_t first_fail_selector,first_fail_status,selector_overflow;
+    uint32_t last_fail_selector,last_fail_status;
+    uint32_t selector_entered[kSelectors],selector_returned[kSelectors];
+    uint32_t reg_overflow;
     unsigned regs;struct {uint32_t type;uint64_t port;uint32_t ref,status;} reg[kRegEvents];
     uint64_t sel6_first[3],sel6_last[3];uint32_t sel6_distinct;uint64_t sel6_seen[8][3];uint32_t sel6_calls[8],sel6_fails[8],sel6_status[8];
     uint32_t seq_count;struct {uint32_t a,b,c,status,done,presented;} seq[24];
@@ -352,8 +358,18 @@ static ClientStat *statFor(IOUserClient *client) {
 }
 static IOReturn wrappedExternal(IOUserClient *client,uint32_t selector,IOExternalMethodArguments *args,IOExternalMethodDispatch *dispatch,OSObject *target,void *ref) {
     ClientStat *stat=statFor(client);
+    if(stat && selector<kSelectors)stat->selector_entered[selector]=stat->selector_entered[selector]+1;
+    if(selector==12 && args && args->scalarInput && args->scalarInputCount>=1) {
+        native_legacy_power_calls=native_legacy_power_calls+1;native_legacy_power_ordinal=(uint32_t)args->scalarInput[0];
+    }
+    if(selector==79 && args && args->scalarInput && args->scalarInputCount>=2) {
+        native_legacy_block_calls=native_legacy_block_calls+1;native_legacy_block_key=args->scalarInput[0];
+        native_legacy_block_index=args->scalarInput[1];native_legacy_block_scalar_count=args->scalarInputCount;
+        native_legacy_block_out_size=args->structureOutputSize;
+    }
     IOReturn status=stat?reinterpret_cast<ExternalFn>(stat->original_external)(client,selector,args,dispatch,target,ref):kIOReturnNotAttached;
     if(stat) {
+        if(selector<kSelectors)stat->selector_returned[selector]=stat->selector_returned[selector]+1;
         if(selector==6 && args && args->scalarInput && args->scalarInputCount>=3) {
             const uint64_t *in=args->scalarInput;
             if(!stat->sel6_distinct && !stat->sel6_first[0] && !stat->sel6_first[1])memcpy(stat->sel6_first,in,sizeof stat->sel6_first);
@@ -371,14 +387,18 @@ static IOReturn wrappedExternal(IOUserClient *client,uint32_t selector,IOExterna
         ++stat->calls;if(status)++stat->fails;
         if(selector<kSelectors){++stat->selector_calls[selector];if(status)++stat->selector_fails[selector];stat->selector_status[selector]=(uint32_t)status;}
         else ++stat->selector_overflow;
-        if(status && stat->first_fail_selector==UINT32_MAX){stat->first_fail_selector=selector;stat->first_fail_status=(uint32_t)status;}
+        if(status){stat->last_fail_selector=selector;stat->last_fail_status=(uint32_t)status;
+            if(stat->first_fail_selector==UINT32_MAX){stat->first_fail_selector=selector;stat->first_fail_status=(uint32_t)status;}}
     }
     return status;
 }
 static IOReturn wrappedRegister(IOUserClient *client,mach_port_t port,UInt32 type,UInt32 refCon) {
     ClientStat *stat=statFor(client);
     IOReturn status=stat?reinterpret_cast<RegisterFn>(stat->original_register)(client,port,type,refCon):kIOReturnNotAttached;
-    if(stat && stat->regs<kRegEvents){auto &e=stat->reg[stat->regs++];e.type=type;e.port=(uint64_t)(uintptr_t)port;e.ref=refCon;e.status=(uint32_t)status;}
+    if(stat) {
+        if(stat->regs<kRegEvents){auto &e=stat->reg[stat->regs++];e.type=type;e.port=(uint64_t)(uintptr_t)port;e.ref=refCon;e.status=(uint32_t)status;}
+        else stat->reg_overflow=stat->reg_overflow+1;
+    }
     return status;
 }
 static void interpose(IOUserClient *client,int pid,uint32_t type,const char *name) {
@@ -392,6 +412,7 @@ static void interpose(IOUserClient *client,int pid,uint32_t type,const char *nam
     stat.object=(uintptr_t)client;stat.pid=pid;stat.type=type;
     if(name)strlcpy(stat.name,name,sizeof(stat.name));
     stat.first_fail_selector=UINT32_MAX;stat.first_fail_status=0;
+    stat.last_fail_selector=UINT32_MAX;stat.last_fail_status=0;
     stat.original_external=copy[168];stat.original_register=copy[175];
     copy[168]=(uintptr_t)&wrappedExternal;copy[175]=(uintptr_t)&wrappedRegister;
     ++seenClientCount;
@@ -420,11 +441,30 @@ static unsigned diagAppendf(char *out,unsigned cap,unsigned at,const char *forma
     if((unsigned)written>=cap-at)return cap;
     return at+(unsigned)written;
 }
-static bool selBetter(const ClientStat *client,uint32_t a,uint32_t b) {
-    bool af=client->selector_fails[a]!=0,bf=client->selector_fails[b]!=0;
+static unsigned diagCount(uint32_t value) { return value>999?999:value; }
+static unsigned diagStatus(uint32_t value) { return (unsigned)value & 0xfffu; }
+static uint32_t statInflight(const ClientStat *client) {
+    uint32_t inflight=0;
+    for(uint32_t selector=0;selector<kSelectors;++selector) {
+        uint32_t entered=client->selector_entered[selector],returned=client->selector_returned[selector];
+        if(entered>returned)inflight+=entered-returned;
+    }
+    return inflight;
+}
+static bool clientBetter(const ClientStat *a,const ClientStat *b) {
+    bool af=a->fails!=0,bf=b->fails!=0;
     if(af!=bf)return af;
-    if(client->selector_calls[a]!=client->selector_calls[b])return client->selector_calls[a]>client->selector_calls[b];
-    return a<b;
+    if(a->fails!=b->fails)return a->fails>b->fails;
+    return a->calls>b->calls;
+}
+static void selectorTotals(uint32_t selector,uint32_t &calls,uint32_t &errors,uint32_t &inflight) {
+    calls=0;errors=0;inflight=0;
+    for(unsigned i=0;i<seenClientCount;++i) {
+        const ClientStat *client=&seenClients[i];
+        calls+=client->selector_calls[selector];errors+=client->selector_fails[selector];
+        uint32_t entered=client->selector_entered[selector],returned=client->selector_returned[selector];
+        if(entered>returned)inflight+=entered-returned;
+    }
 }
 extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
     if(!out || !cap)return 0;
@@ -440,31 +480,68 @@ extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
         (unsigned long long)vsyncEvents[4],(unsigned long long)vsyncEvents[5],
         (unsigned)native_legacy_transfer_status,(unsigned long long)native_legacy_transfer_bytes,
         native_legacy_retirement_calls);
-    at=diagAppendf(out,cap,at," cli=%u/%u",openAttempts,openFailures);
-    if(!seenClientCount) {
-        at=diagAppendf(out,cap,at," none");
-    } else {
-        const ClientStat *top=&seenClients[0];
-        for(unsigned i=1;i<seenClientCount;++i)if(seenClients[i].calls>top->calls)top=&seenClients[i];
-        at=diagAppendf(out,cap,at," %d:%.12s:%u:%u/%u",top->pid,top->name[0]?top->name:"?",top->type,top->calls,top->fails);
-        const ClientStat *failed=nullptr;
-        for(unsigned i=0;i<seenClientCount;++i)if(seenClients[i].first_fail_selector!=UINT32_MAX){failed=&seenClients[i];break;}
-        if(top->first_fail_selector!=UINT32_MAX)failed=top;
-        if(failed)at=diagAppendf(out,cap,at," ff=%d:%u:%x",failed->pid,failed->first_fail_selector,failed->first_fail_status);
-        else at=diagAppendf(out,cap,at," ff=none");
-        uint32_t order[kSelectors];unsigned count=0;
-        for(uint32_t selector=0;selector<kSelectors;++selector)if(top->selector_calls[selector])order[count++]=selector;
-        for(unsigned i=1;i<count;++i){uint32_t key=order[i];unsigned j=i;while(j&&selBetter(top,key,order[j-1])){order[j]=order[j-1];--j;}order[j]=key;}
-        at=diagAppendf(out,cap,at," sel=");
-        if(!count)at=diagAppendf(out,cap,at,"none");
-        for(unsigned i=0;i<count && i<2;++i){
-            uint32_t selector=order[i];
-            at=diagAppendf(out,cap,at,"%s%u:%u/%u/%x",i?",":"",selector,top->selector_calls[selector],top->selector_fails[selector],top->selector_status[selector]);
+    at=diagAppendf(out,cap,at," c=%u/%u n=%u",diagCount(openAttempts),diagCount(openFailures),seenClientCount);
+    if(seenClientCount) {
+        unsigned order[kSeenClients];
+        for(unsigned i=0;i<seenClientCount;++i)order[i]=i;
+        for(unsigned i=1;i<seenClientCount;++i){unsigned key=order[i],j=i;
+            while(j&&clientBetter(&seenClients[key],&seenClients[order[j-1]])){order[j]=order[j-1];--j;}
+            order[j]=key;}
+        unsigned shown=0;
+        for(unsigned i=0;i<seenClientCount && shown<4;++i) {
+            const ClientStat *client=&seenClients[order[i]];
+            at=diagAppendf(out,cap,at," C%d:%.8s:%u:%u/%u/%u",client->pid,client->name[0]?client->name:"?",
+                client->type,diagCount(client->calls),diagCount(client->fails),diagCount(statInflight(client)));
+            if(client->first_fail_selector!=UINT32_MAX)
+                at=diagAppendf(out,cap,at," F%u/%03x",client->first_fail_selector,diagStatus(client->first_fail_status));
+            if(client->last_fail_selector!=UINT32_MAX)
+                at=diagAppendf(out,cap,at," L%u/%03x",client->last_fail_selector,diagStatus(client->last_fail_status));
+            ++shown;
         }
-        if(top->selector_overflow)at=diagAppendf(out,cap,at," ov=%u",top->selector_overflow);
+        if(seenClientCount>shown)at=diagAppendf(out,cap,at," +%u",seenClientCount-shown);
+    } else {
+        at=diagAppendf(out,cap,at," no-client");
     }
-    if(lastOpenFailureValid)at=diagAppendf(out,cap,at," fo=%d:%.12s:%u:%x",lastOpenFailure.pid,lastOpenFailure.name[0]?lastOpenFailure.name:"?",lastOpenFailure.type,(unsigned)lastOpenFailure.status);
-    if(openAttempts>kOpenRecords)at=diagAppendf(out,cap,at," oo=%u",recordOverflow(openAttempts,kOpenRecords));
+    struct SelectorSummary {uint32_t selector,calls,errors,inflight;};
+    SelectorSummary active[16];unsigned activeCount=0,droppedActive=0;
+    for(uint32_t selector=0;selector<kSelectors;++selector) {
+        uint32_t calls,errors,inflight;selectorTotals(selector,calls,errors,inflight);
+        if(!calls && !errors && !inflight)continue;
+        if(activeCount<16){active[activeCount].selector=selector;active[activeCount].calls=calls;
+            active[activeCount].errors=errors;active[activeCount].inflight=inflight;++activeCount;}
+        else droppedActive++;
+    }
+    at=diagAppendf(out,cap,at," h=");
+    if(!activeCount)at=diagAppendf(out,cap,at,"none");
+    unsigned printed=activeCount<6?activeCount:6;
+    for(unsigned i=0;i<printed;++i)
+        at=diagAppendf(out,cap,at,"%s%u:%u/%u/%u",i?",":"",active[i].selector,
+            diagCount(active[i].calls),diagCount(active[i].errors),diagCount(active[i].inflight));
+    if(activeCount>printed || droppedActive)at=diagAppendf(out,cap,at,"+%u",activeCount-printed+droppedActive);
+    unsigned regTotal=0;uint32_t regType=0,regStatus=0;bool haveReg=false;
+    for(unsigned i=0;i<seenClientCount;++i) {
+        const ClientStat *client=&seenClients[i];
+        regTotal+=client->regs+client->reg_overflow;
+        if(client->regs){const auto &event=client->reg[client->regs-1];regType=event.type;regStatus=event.status;haveReg=true;}
+    }
+    at=diagAppendf(out,cap,at," reg=%u",diagCount(regTotal));
+    if(haveReg)at=diagAppendf(out,cap,at,"/%u/%03x",regType,diagStatus(regStatus));
+    at=diagAppendf(out,cap,at," pw=%u/%u",diagCount(native_legacy_power_calls),native_legacy_power_ordinal);
+    uint32_t state36=0,state40=0;
+    const unsigned char *object=reinterpret_cast<const unsigned char *>(native_legacy_object);
+    if(object && !native_legacy_released){memcpy(&state36,object+5836,4);memcpy(&state40,object+5840,4);}
+    at=diagAppendf(out,cap,at," pm=%x/%x/%u/%d/%u/%u",state36,state40,native_legacy_pm_stage,
+        native_legacy_pm_status,diagCount(native_legacy_pm_calls),diagCount(native_legacy_pm_callbacks));
+    if(native_legacy_block_calls)
+        at=diagAppendf(out,cap,at," blk=%llx/%llx/%u/%u/%u",(unsigned long long)native_legacy_block_key,
+            (unsigned long long)native_legacy_block_index,diagCount(native_legacy_block_calls),
+            diagCount(native_legacy_block_scalar_count),diagCount(native_legacy_block_out_size));
+    uint32_t selectorOverflow=0;
+    for(unsigned i=0;i<seenClientCount;++i)selectorOverflow+=seenClients[i].selector_overflow;
+    if(selectorOverflow)at=diagAppendf(out,cap,at," ov=%u",diagCount(selectorOverflow));
+    if(lastOpenFailureValid)at=diagAppendf(out,cap,at," fo=%d:%.8s:%u:%03x",lastOpenFailure.pid,
+        lastOpenFailure.name[0]?lastOpenFailure.name:"?",lastOpenFailure.type,diagStatus((uint32_t)lastOpenFailure.status));
+    if(openAttempts>kOpenRecords)at=diagAppendf(out,cap,at," oo=%u",diagCount(recordOverflow(openAttempts,kOpenRecords)));
     return at;
 }
 extern "C" unsigned native_legacy_clients_dump(char *out,unsigned cap) {

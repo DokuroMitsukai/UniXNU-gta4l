@@ -214,8 +214,8 @@ def main():
     require(found['_native_legacy_display_probe'][0] != 0 and
             found['_native_legacy_display_late_probe'][0] != 0,
             'final kernel display probe symbols are not real definitions')
-    require(b'dsp=%s wait=%s brk=%s ' in kernel.read_bytes(),
-            'final kernel panic summary lacks the display/wait fields')
+    require(b'dsp=%s pres=%s brk=%s ' in kernel.read_bytes(),
+            'final kernel panic summary lacks the display/presence fields')
     key_store_info = None
     if args.require_key_store:
         for name in ('_native_keyevents_probe', '_native_aks_summary',

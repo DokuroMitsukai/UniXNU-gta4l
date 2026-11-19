@@ -1,12 +1,14 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index e23c3a7..30d07db 100644
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
-@@ -1843,6 +1843,37 @@
+@@ -1843,6 +1843,37 @@ bsd_exec_setup(int scale)
  	bsd_pageable_map_size = (bsd_simul_execs * BSD_PAGEABLE_SIZE_PER_EXEC);
  }
  
 +#if (DEVELOPMENT || DEBUG) && defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
 +/*
-+ * S5t display/client/key-store diagnostic suffix. Reads only the archive's
++ * S5u display/client/key-store diagnostic suffix. Reads only the archive's
 + * immutable counters; it does not create, start or stop anything.
 + */
 +void
@@ -22,7 +24,7 @@
 +	}
 +	out[0] = 0;
 +	at = native_legacy_diagnostics(out,
-+	    cap > 72 ? (unsigned)(cap - 72) : (unsigned)cap);
++	    cap > 176 ? (unsigned)(cap - 176) : (unsigned)cap);
 +	if (native_aks_summary != NULL && at < cap) {
 +		int written = snprintf(out + at, cap - at, " aks=");
 +
@@ -38,9 +40,11 @@
  #if !CONFIG_NETBOOT
  int
  netboot_root(void);
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index d231c07..8224f5f 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8261,6 +8261,8 @@
+@@ -8261,6 +8261,8 @@ gta4l_build_summary(char *buffer, size_t size)
  {
  	extern void native_owner_root_panic_summary(char *, size_t);
  	extern void gta4l_format_brk(char *, size_t);
@@ -49,7 +53,7 @@
  	extern unsigned long cs_validate_page_bad_hash;
  	extern volatile int native_owner_sr_calls;
  	extern volatile int native_owner_sr_stage;
-@@ -8275,10 +8277,12 @@
+@@ -8275,18 +8277,19 @@ gta4l_build_summary(char *buffer, size_t size)
  	extern unsigned int vm_page_free_count;
  	extern unsigned int vm_page_wire_count;
  	char summary[192];
@@ -61,51 +65,124 @@
 +	char top3[56] = "none/0";
 +	char objc[24] = "none/0";
 +	char sig[24] = "none/0";
-+	char dsp[384] = "off";
-+	char wait[80] = "off";
++	char dsp[608] = "off";
++	char pres[96] = "off";
  	char brk[360] = "none";
  	struct gta4l_deadline_sample now;
  	struct vfsstatfs *sfs;
-@@ -8331,6 +8335,16 @@
+-	uint64_t up_ns = 0, read_ns = 0, hash_ns = 0, ready_ns = 0;
++	uint64_t up_ns = 0, ready_ns = 0;
+ 	uint64_t ns_1, ns_2, ns_3, ns_7, ns_8, ns_9, ns_25, ns_other;
+ 	uint64_t ns_printed;
+ 	uint64_t data_blocks = 0, data_bfree = 0;
+-	uint64_t data_files = 0, data_ffree = 0;
+ 	unsigned int mem_free = 0, mem_wire = 0;
+ 	int alive_logd, alive_configd, alive_backboard;
+ 	int alive_spring, alive_media;
+@@ -8305,8 +8308,6 @@ gta4l_build_summary(char *buffer, size_t size)
+ 	native_owner_root_panic_summary(summary, sizeof(summary));
+ 	gta4l_deadline_read(&now);
+ 	absolutetime_to_nanoseconds(now.uptime, &up_ns);
+-	absolutetime_to_nanoseconds(cs_native4k_read_ticks, &read_ns);
+-	absolutetime_to_nanoseconds(cs_native4k_hash_ticks, &hash_ns);
+ 	absolutetime_to_nanoseconds(native_owner_sr_ready_ticks, &ready_ns);
+ 	union_root = native_owner_cache_native_union;
+ 	union_flags = native_owner_cache_actual_mount_flags;
+@@ -8331,6 +8332,16 @@ gta4l_build_summary(char *buffer, size_t size)
  	gta4l_leading_name(gta4l_sig_top, gta4l_sig_top_count, sig,
  	    sizeof(sig));
  	gta4l_format_brk(brk, sizeof(brk));
-+	snprintf(wait, sizeof(wait), "cd%d/la%d/cs%d/loc%d/ids%d/kbd%d",
-+	    gta4l_proc_named("chronod") >= 0,
-+	    gta4l_proc_named("liveactivitiesd") >= 0,
-+	    gta4l_proc_named("contextstored") >= 0,
-+	    gta4l_proc_named("locationd") >= 0,
-+	    gta4l_proc_named("identityservicesd") >= 0,
-+	    gta4l_proc_named("keybagd") >= 0);
++	snprintf(pres, sizeof(pres), "cd%d/la%d/cs%d/loc%d/ids%d/kbd%d",
++	    gta4l_proc_named("chronod") != 0,
++	    gta4l_proc_named("liveactivitiesd") != 0,
++	    gta4l_proc_named("contextstored") != 0,
++	    gta4l_proc_named("locationd") != 0,
++	    gta4l_proc_named("identityservicesd") != 0,
++	    gta4l_proc_named("keybagd") != 0);
 +	if (gta4l_legacy_display_summary != NULL) {
 +		gta4l_legacy_display_summary(dsp, sizeof(dsp));
 +	}
  
  	ns_1 = gta4l_exit_ns_count[1];
  	ns_2 = gta4l_exit_ns_count[2];
-@@ -8361,14 +8375,14 @@
+@@ -8348,8 +8359,6 @@ gta4l_build_summary(char *buffer, size_t size)
+ 	if (sfs != NULL) {
+ 		data_blocks = (uint64_t)sfs->f_blocks;
+ 		data_bfree = (uint64_t)sfs->f_bfree;
+-		data_files = (uint64_t)sfs->f_files;
+-		data_ffree = (uint64_t)sfs->f_ffree;
+ 	}
+ 	mem_free = vm_page_free_count;
+ 	mem_wire = vm_page_wire_count;
+@@ -8361,19 +8370,17 @@ gta4l_build_summary(char *buffer, size_t size)
  	alive_media = gta4l_proc_named("mediaserverd");
  
  	snprintf(buffer, size,
 -	    "gta4l s5r: cache=%d/%d/%d data=%d/%d up=%llu ready=%llu "
-+	    "gta4l s5t: cache=%d/%d/%d data=%d/%d up=%llu ready=%llu "
++	    "gta4l s5u: cache=%d/%d/%d data=%d/%d up=%llu ready=%llu "
  	    "pid1=%s pb=%d "
- 	    "ram=%llu/%llu/%llu emmc=%llu/%llu vrfy=%llu/%llu np=%d "
- 	    "bad=%lu tick=rd=%llu h=%llu "
+-	    "ram=%llu/%llu/%llu emmc=%llu/%llu vrfy=%llu/%llu np=%d "
+-	    "bad=%lu tick=rd=%llu h=%llu "
++	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
  	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
  	    "ex=%llu/%llu xh=%llu "
- 	    "ns=1/2/3/7/8/9/25/o=%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu "
+-	    "ns=1/2/3/7/8/9/25/o=%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu "
 -	    "brk=%s "
-+	    "dsp=%s wait=%s brk=%s "
++	    "ns=2/8/9/o=%llu/%llu/%llu/%llu "
++	    "dsp=%s pres=%s brk=%s "
  	    "sb=%llu/%llu/%d/%d/%llx bbpid=%d "
- 	    "data=%llu/%llu/%llu/%llu mem=%u/%u "
- 	    "alive=logd%d/configd%d/backboard%d/spring%d/media%d %s "
-@@ -8400,7 +8414,7 @@
- 	    (unsigned long long)ns_3, (unsigned long long)ns_7,
- 	    (unsigned long long)ns_8, (unsigned long long)ns_9,
- 	    (unsigned long long)ns_25, (unsigned long long)ns_other,
+-	    "data=%llu/%llu/%llu/%llu mem=%u/%u "
+-	    "alive=logd%d/configd%d/backboard%d/spring%d/media%d %s "
+-	    "abn4=%s top3=%s objc=%s sig=%s "
+-	    "tramp=%llu odesc=%s sodesc=%s",
++	    "data=%llu/%llu mem=%u/%u alive=%d%d%d%d%d "
++	    "%s "
++	    "abn4=%s objc=%s sig=%s tramp=%llu",
+ 	    native_owner_cache_status, native_owner_cache_mount_status,
+ 	    native_owner_cache_stage, native_owner_data_status,
+ 	    native_owner_data_stage,
+@@ -8383,12 +8390,8 @@ gta4l_build_summary(char *buffer, size_t size)
+ 	    (unsigned long long)now.ram_writes,
+ 	    (unsigned long long)now.ram_failures,
+ 	    (unsigned long long)now.emmc_requests,
+-	    (unsigned long long)now.emmc_blocks,
+ 	    (unsigned long long)now.verify_spans,
+-	    (unsigned long long)now.verify_bytes, now.procs,
+-	    cs_validate_page_bad_hash,
+-	    (unsigned long long)(read_ns / 1000000ULL),
+-	    (unsigned long long)(hash_ns / 1000000ULL),
++	    now.procs, cs_validate_page_bad_hash,
+ 	    native_owner_sr_calls, native_owner_sr_stage,
+ 	    native_owner_sr_error, (unsigned)native_owner_sr_kr,
+ 	    native_owner_sr_files, union_root,
+@@ -8396,24 +8399,19 @@ gta4l_build_summary(char *buffer, size_t size)
+ 	    (unsigned long long)gta4l_exec_count,
+ 	    (unsigned long long)gta4l_exit_count,
+ 	    (unsigned long long)gta4l_handoff_count,
+-	    (unsigned long long)ns_1, (unsigned long long)ns_2,
+-	    (unsigned long long)ns_3, (unsigned long long)ns_7,
+-	    (unsigned long long)ns_8, (unsigned long long)ns_9,
+-	    (unsigned long long)ns_25, (unsigned long long)ns_other,
 -	    brk,
-+	    dsp, wait, brk,
++	    (unsigned long long)ns_2, (unsigned long long)ns_8,
++	    (unsigned long long)ns_9, (unsigned long long)ns_other,
++	    dsp, pres, brk,
  	    (unsigned long long)gta4l_sb_starts,
  	    (unsigned long long)gta4l_sb_exits,
  	    gta4l_sb_last_status, gta4l_sb_last_ns,
+ 	    (unsigned long long)gta4l_sb_last_code, bbpid,
+ 	    (unsigned long long)data_blocks,
+-	    (unsigned long long)data_bfree,
+-	    (unsigned long long)data_files,
+-	    (unsigned long long)data_ffree, mem_free, mem_wire,
++	    (unsigned long long)data_bfree, mem_free, mem_wire,
+ 	    alive_logd, alive_configd, alive_backboard, alive_spring,
+ 	    alive_media, summary,
+-	    abn4, top3, objc, sig,
+-	    (unsigned long long)gta4l_tramp_aborts,
+-	    gta4l_objc_desc, gta4l_sb_desc);
++	    abn4, objc, sig,
++	    (unsigned long long)gta4l_tramp_aborts);
+ }
+ 
+ void gta4l_panic_suffix(char *, size_t);

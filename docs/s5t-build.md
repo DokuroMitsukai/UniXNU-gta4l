@@ -126,10 +126,49 @@ and read back:
 RECOVERY `14e11370...`, EFS `51fa824c...` and sec_efs `3a265d58...` are
 unchanged. The device `/tmp` copy was removed.
 
+## Owner boot result
+
+The owner boot reached the expected `gta4l-deadline=480` panic at `up=511`
+(`ready=297`). The owner reports text only, with no visible UI frame. The
+summary shows SpringBoard and backboardd alive with no recorded SpringBoard
+trap, guarded AppleKeyStore started (26 opens, 96 calls, preferred state
+selectors 7/14/17/35 error-free), and 52.48 MiB free in the RAM Data volume.
+
+The display lifecycle reached its success stage and mapped 1200x2000, but no
+prepare, swap-validation, copy or retire call was recorded. The recorded
+`cli=4/0` client opens and `ff=56:57:e00002c7` are original method returns,
+not proof that the display validator rejected a frame. All six `wait=` flags
+are invalid evidence in S5t because a 0/1 process lookup is compared with
+`>= 0`; the corrected S5u field is `pres=`. Selectors 57/79/12 are
+GetColorRemapMode, GetBlock and RequestPowerChange; AKS selector 10 is key
+wrapping and must remain refused. These observations select a diagnostic-only
+S5u rung, not a forced-success selector change.
+
+## Read-only close-out
+
+Re-measured after the owner boot without writing:
+
+| Region | Value |
+| --- | --- |
+| Full p69 | `1e63f2ec0e40e7c90c5a8ce164d6a19d5d8d9add602f8181a37b1dbd11719a81` |
+| Image region (20,920 x 4 KiB) | `0d6a0ebfc3c775faf907d6f8151a611d3c0f2e6d33f50aedc95c55d73a525d1e` |
+| First 4 KiB | `b3d3b17f9b33a5eeb365aac31ab556640671249fbb0cb3e1c73d98a5152720d9` |
+| Last image block (20,919) | `0c78f1b7f84cba6d89c4c490a2eaa3bcb49a9b1a697e5019309d65f5732b3730` |
+| Block after image (20,920) | `ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7` |
+| Last partition block (24,575) | `575bebc549d8bdf8b6e397da0fc13b7a98d4414b67c98be21eac3e4b4c19d71a` |
+| RECOVERY | `14e11370c40fd5b70a3dba1d49283e938001141c9d5f8de6685653e6a793f5ae` |
+| EFS | `51fa824c4bea060f6bf42ee9c1a8c95657a35e3f872a8799f5762963a12f37bd` |
+| sec_efs | `3a265d587700b3e4899f7d13617c3cd3ae9aa3c9972d8d47f04f9b13b9c05970` |
+| userdata manifest (first 4 KiB) | `3ddf4d4f494a8e6387da12b5cca9af627119abc1a345a84c867afbae93cf989f` |
+| OS.vroot (47,481,120 bytes at 9,382,658,048) | `5f14cb46c74da9cfd64a456d589c845d81ffe3e7547fd035ca3a1961c9eefcb8` |
+| SystemOS.vroot (25,804,800 bytes at 9,430,142,976) | `e3cbe58362060689f806cc81ecd5569debedcfa0b8df4da9875bbd79ba01afc8` |
+
+The userdata partition is 23,484,415,488 bytes; the v2 image starts at its
+first byte. Battery was 100% and userdata was unmounted. No write was issued.
+S5t is consumed; do not boot or reflash it again.
+
 ## Not done
 
-- Exactly one owner boot is pending; do not boot the image twice.
-- No close-out yet.
 - No additional launchd job disables and no `-no_corpses`.
-- No hardware claim: the client/selector, AKS publication and 64 MiB Data
-  behavior are unobserved on the tablet until that boot.
+- S5t is not a display success: no frame reached the validator and the owner
+  saw no UI. The next rung is diagnostic-only S5u.

@@ -26,8 +26,12 @@
 #include <libkern/c++/OSSymbol.h>
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
+#include <kern/task.h>
+#include <sys/proc.h>
 #include <stdarg.h>
 #include <stdint.h>
+
+extern "C" char *proc_best_name(struct proc *);
 
 extern kmod_info_t g_kernel_kmod_info;
 extern "C" void native_keyevents_static_init(void)
@@ -49,6 +53,42 @@ volatile int32_t native_aks_last_status;
 static volatile uint32_t aks_selector_calls[128];
 static volatile uint32_t aks_selector_errors[128];
 static volatile int32_t aks_selector_status[128];
+
+#define AKS_PROC_MAX 4
+struct AksProc {
+	int pid;
+	char name[12];
+	uint32_t opens, calls, errors;
+};
+static AksProc aksProcs[AKS_PROC_MAX];
+static unsigned aksProcCount;
+
+static AksProc *
+aks_proc_current(void)
+{
+	task_t task = current_task();
+	proc_t proc = (task != TASK_NULL) ? (proc_t)get_bsdtask_info(task) : nullptr;
+	int pid = (proc != nullptr) ? proc_pid(proc) : 0;
+	const char *name = (proc != nullptr) ? proc_best_name(proc) : nullptr;
+
+	for (unsigned i = 0; i < aksProcCount; ++i) {
+		if (aksProcs[i].pid == pid) {
+			return &aksProcs[i];
+		}
+	}
+	if (pid == 0 || aksProcCount >= AKS_PROC_MAX) {
+		return nullptr;
+	}
+	AksProc *slot = &aksProcs[aksProcCount++];
+	slot->pid = pid;
+	slot->opens = slot->calls = slot->errors = 0;
+	if (name != nullptr) {
+		strlcpy(slot->name, name, sizeof(slot->name));
+	} else {
+		slot->name[0] = 0;
+	}
+	return slot;
+}
 
 void
 native_keyevents_open_refused(void)
@@ -96,6 +136,11 @@ void
 native_aks_opened(void)
 {
 	native_aks_opens = native_aks_opens + 1;
+	AksProc *proc = aks_proc_current();
+
+	if (proc != nullptr) {
+		proc->opens = proc->opens + 1;
+	}
 }
 
 void
@@ -104,6 +149,14 @@ native_aks_call(uint32_t selector, int32_t result)
 	native_aks_calls = native_aks_calls + 1;
 	native_aks_last_selector = selector;
 	native_aks_last_status = result;
+	AksProc *proc = aks_proc_current();
+
+	if (proc != nullptr) {
+		proc->calls = proc->calls + 1;
+		if (result != 0) {
+			proc->errors = proc->errors + 1;
+		}
+	}
 	if (result != 0) {
 		native_aks_errors = native_aks_errors + 1;
 	}
@@ -139,12 +192,13 @@ aks_appendf(char *out, unsigned capacity, unsigned at, const char *format, ...)
 }
 
 // Bounded, read-only text for the panic suffix.  Only selectors that were
-// actually called are listed, at most four, with the state selectors first.
+// actually called are listed; failures are named separately so a later
+// selector cannot hide an earlier refused operation.
 unsigned
 native_aks_summary(char *out, unsigned capacity)
 {
 	static const uint32_t preferred[] = {7, 14, 17, 35, 101, 102};
-	unsigned at = 0, listed = 0;
+	unsigned at = 0, listed = 0, failed = 0, omitted = 0;
 
 	if (out == nullptr || capacity == 0) {
 		return 0;
@@ -170,6 +224,48 @@ native_aks_summary(char *out, unsigned capacity)
 		at = aks_appendf(out, capacity, at, "%s%u:%u/%u",
 		    listed++ ? "," : "", selector,
 		    aks_selector_calls[selector], aks_selector_errors[selector]);
+	}
+	at = aks_appendf(out, capacity, at, " err=");
+	for (uint32_t selector = 0; selector < 128; ++selector) {
+		if (aks_selector_errors[selector] == 0) {
+			continue;
+		}
+		if (failed < 4) {
+			at = aks_appendf(out, capacity, at, "%s%u:%u",
+			    failed ? "," : "", selector,
+			    aks_selector_errors[selector]);
+			failed++;
+		} else {
+			omitted++;
+		}
+	}
+	if (failed == 0) {
+		at = aks_appendf(out, capacity, at, "none");
+	}
+	if (omitted) {
+		at = aks_appendf(out, capacity, at, "+%u", omitted);
+	}
+	{
+		const AksProc *top = nullptr;
+
+		for (unsigned i = 0; i < aksProcCount; ++i) {
+			if (top == nullptr || aksProcs[i].errors > top->errors ||
+			    (aksProcs[i].errors == top->errors &&
+			    aksProcs[i].calls > top->calls)) {
+				top = &aksProcs[i];
+			}
+		}
+		if (top != nullptr) {
+			at = aks_appendf(out, capacity, at, " p=%d:%.8s:%u/%u/%u",
+			    top->pid, top->name[0] ? top->name : "?",
+			    top->opens, top->calls, top->errors);
+			if (aksProcCount > 1) {
+				at = aks_appendf(out, capacity, at, "+%u",
+				    aksProcCount - 1);
+			}
+		} else {
+			at = aks_appendf(out, capacity, at, " p=none");
+		}
 	}
 	return at;
 }
