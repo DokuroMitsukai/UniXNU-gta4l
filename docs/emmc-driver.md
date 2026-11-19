@@ -11619,3 +11619,49 @@ and the unchanged tail `a28b4ea2…`. RECOVERY `14e11370…`, EFS
 `51fa824c…` and sec_efs `3a265d58…` stayed identical. The device remains
 in TWRP with one owner-triggered boot pending. Do not boot the image
 twice.
+
+### 5.4.48 S5r result: two fixed brk sites (2026-11-19)
+
+The owner boot reached the deadline at `kern_exec.c:8433`
+(`gta4l_deadline_fire`) with `up=512 ready=297`, so 215 seconds of
+userland after the cache map. The union, mounts, storage and trust were
+unchanged (`union=1/14809021`, `cache=0/0/6 data=0/4`, `bad=0`,
+`tramp=0`, `objc=none/0`, driver `online=1 errors=0 recov=0 offline=0`,
+`trust=1 apple=80 decision=1 accepted=1 ro=1`). Data had 4,148 of 8,192
+blocks free; 94,348 pages were free and 77,203 wired.
+
+The new field (owner text used `;` for the `:` separators; the kernel
+strings are `%s:%d-%d` and `c:%llx`) was:
+
+```
+brk=SB:27-198/14/0/0/c:19f3df2ec/c:19f3df2ec/c:19f3df2ec/c:19f3df2ec;
+    LA:159-197/10/1/1/c:1c18f64f8/c:1c18f64cc/c:1c18f64f8/c:1c18f64cc;
+    X:none
+```
+
+- **SpringBoard** trapped 14 times (`brk #0`) at the same site,
+  `0x19f3df2ec`, across PIDs 27..198. This is
+  `FrontBoardServices` + `0x1e2ec` (image index 116, image base
+  `0x19f3c1000`), in its `__TEXT`.
+- **liveactivitiesd** trapped 10 times (`brk #1`) at the same site,
+  `0x1c18f64f8`, across PIDs 159..197. This is `SessionSyncEngine` +
+  `0x1d4f8` (image index 500, image base `0x1c18d9000`), in its
+  `__TEXT`; the recorded LR is `SessionSyncEngine` + `0x1d4cc`.
+- **No other process executed a user `brk`** (`X:none`). All 24
+  namespace-2 SIGTRAP exits are accounted for by these two sites:
+  `sb=14/14/5/2/5` and the liveactivitiesd count 10. The 46
+  namespace-9 exits are not `brk`; `locationd` accounted for 7 of the
+  abnormal exits (`top3=SpringBoard/14;liveactiviti/10;locationd/7`),
+  which is a separate lead.
+
+The raw instruction at each site confirms the summary: SpringBoard has
+`d4200000` (`brk #0`) at `FrontBoardServices + 0x1e2ec`, followed by
+`d4200020` (`brk #1`); liveactivitiesd has `d4200020` (`brk #1`) at
+`SessionSyncEngine + 0x1d4f8`, reached from the return address
+`SessionSyncEngine + 0x1d4cc`. Both are deliberate framework traps, not
+random corruption.
+
+Symbol names are resolved from the linkedit symbol tables of the
+SystemOS dyld cache; the image+offset above is already sufficient to
+identify the assertion site. No daemon, trust, seed, storage or
+boot-argument change follows from this result.
