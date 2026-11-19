@@ -2000,6 +2000,99 @@ def test_diagnostic_contract(_base):
     print('PASS diagnostic family and block-token contract cases')
 
 
+def test_s5v_launchd_policy(base):
+    dbr = base / 'seed-s5v.dbr'
+    dbr.write_bytes(b'fake S5v packed seed')
+    module = load_builder(FAKE_CHECKER)
+    policy_path = module.WATCHDOG_POLICY_PATH
+    tree_path = module.WATCHDOG_POLICY_TREE_PATH
+    policy = {
+        'path': policy_path,
+        'plist': module.S5V_POLICY,
+        'uid': 0, 'gid': 0, 'mode': '0644',
+        'bytes': len(module.S5V_POLICY_BYTES),
+        'sha256': module.S5V_POLICY_SHA256,
+        'tree_added': [], 'tree_removed': [],
+        'tree_changed': [tree_path],
+        'variant': module.S5V_VARIANT,
+        'builder_report_sha256': '0' * 64,
+    }
+    seed = {
+        'bytes': 67108864, 'sha256': 'a' * 64,
+        'volume_uuid': 'A3168F05-0F99-42FE-AA9F-F0276C1AFBB1',
+        'source_regular_files': module.S5T_SEED_REGULAR_FILES,
+        'source_regular_bytes': module.S5T_SEED_REGULAR_BYTES,
+        'output_regular_files': module.S5T_SEED_REGULAR_FILES,
+        'output_regular_bytes': module.S5V_SEED_REGULAR_BYTES,
+        'os_inputs_modified': False,
+        'parent': {
+            'raw_sha256': module.S5T_SEED_RAW_SHA256,
+            'dbr_sha256': module.S5T_SEED_DBR_SHA256,
+            'policy_sha256': module.WATCHDOG_POLICY_SHA256,
+        },
+        'launchd_disabled': policy,
+    }
+    report = {
+        'variant': module.S5V_VARIANT,
+        'source_raw_sha256': module.S5T_SEED_RAW_SHA256,
+        'source_raw_logical_bytes': 67108864,
+        'source_dbr_sha256': module.S5T_SEED_DBR_SHA256,
+        'source_policy': {
+            'path': policy_path, 'plist': module.WATCHDOG_POLICY,
+            'uid': 0, 'gid': 0, 'mode': '0644',
+            'bytes': len(module.WATCHDOG_POLICY_BYTES),
+            'sha256': module.WATCHDOG_POLICY_SHA256,
+        },
+        'output_raw_sha256': 'a' * 64,
+        'output_raw_logical_bytes': 67108864,
+        'output_dbr_sha256': hashlib.sha256(dbr.read_bytes()).hexdigest(),
+        'apfs_container_bytes': 67108864,
+        'volume_uuid': seed['volume_uuid'],
+        'output_regular_files': module.S5T_SEED_REGULAR_FILES,
+        'output_regular_bytes': module.S5V_SEED_REGULAR_BYTES,
+        'tree_added': [], 'tree_removed': [], 'tree_changed': [tree_path],
+        'policy': {key: value for key, value in policy.items()
+                   if key not in ('tree_added', 'tree_removed',
+                                  'tree_changed', 'variant',
+                                  'builder_report_sha256')},
+        'policy_bytes_sha256': module.S5V_POLICY_SHA256,
+        'mounted_with_owners': True,
+    }
+    module.check_launchd_watchdog_policy(seed, report, '0' * 64, dbr,
+                                         's5v')
+    print('PASS S5v seed accepts exactly the root-owned three-label policy')
+
+    extra = json.loads(json.dumps(seed))
+    extra['launchd_disabled']['plist']['com.apple.bluetoothd'] = True
+    try:
+        module.check_launchd_watchdog_policy(extra, report, '0' * 64, dbr,
+                                             's5v')
+    except SystemExit as error:
+        assert 'plist' in str(error), error
+    else:
+        raise AssertionError('an extra launchd label was accepted')
+    changed = json.loads(json.dumps(report))
+    changed['tree_changed'] = [tree_path, '/db/extra']
+    try:
+        module.check_launchd_watchdog_policy(seed, changed, '0' * 64, dbr,
+                                             's5v')
+    except SystemExit as error:
+        assert 'change only' in str(error), error
+    else:
+        raise AssertionError('an extra S5v tree change was accepted')
+    wrong_parent = json.loads(json.dumps(seed))
+    wrong_parent['parent']['raw_sha256'] = 'b' * 64
+    try:
+        module.check_launchd_watchdog_policy(wrong_parent, report, '0' * 64,
+                                             dbr, 's5v')
+    except SystemExit as error:
+        assert 'parent provenance' in str(error), error
+    else:
+        raise AssertionError('a wrong S5v parent was accepted')
+    print('PASS S5v seed refuses an extra label, an extra tree change and '
+          'a wrong parent')
+
+
 def test_s5n_growth_policy(base):
     module = load_builder(FAKE_CHECKER)
     dbr = base / 'owner-data-64.dbr'
@@ -2110,6 +2203,7 @@ def main():
              test_emmc_block_3_root_data,
              test_emmc_block_3_root_data_rejects_raw,
              test_emmc_block_3_root_data_launchd_policy,
+             test_s5v_launchd_policy,
              test_s5n_growth_policy,
              test_emmc_block_3_live,
              test_partobs_rejects_early_panic_fixture,

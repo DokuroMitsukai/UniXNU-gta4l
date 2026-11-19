@@ -502,22 +502,57 @@ extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
     } else {
         at=diagAppendf(out,cap,at," no-client");
     }
+    // Always name the swap-critical selectors, including zero counts, then
+    // spend the remaining room on failures before successes.  Omitted active
+    // selectors are counted; they are never silently dropped.
     struct SelectorSummary {uint32_t selector,calls,errors,inflight;};
-    SelectorSummary active[16];unsigned activeCount=0,droppedActive=0;
+    static const uint32_t guaranteed[]={4,5,6,72};
+    SelectorSummary failures[8],successes[2];
+    unsigned failureCount=0,successCount=0,otherActive=0;
+    at=diagAppendf(out,cap,at," h=");
+    for(unsigned i=0;i<sizeof(guaranteed)/sizeof(guaranteed[0]);++i) {
+        uint32_t calls,errors,inflight;selectorTotals(guaranteed[i],calls,errors,inflight);
+        at=diagAppendf(out,cap,at,"%s%u:%u/%u/%u",i?",":"",guaranteed[i],
+            diagCount(calls),diagCount(errors),diagCount(inflight));
+    }
     for(uint32_t selector=0;selector<kSelectors;++selector) {
+        bool isGuaranteed=false;
+        for(unsigned i=0;i<sizeof(guaranteed)/sizeof(guaranteed[0]);++i)
+            if(guaranteed[i]==selector)isGuaranteed=true;
+        if(isGuaranteed)continue;
         uint32_t calls,errors,inflight;selectorTotals(selector,calls,errors,inflight);
         if(!calls && !errors && !inflight)continue;
-        if(activeCount<16){active[activeCount].selector=selector;active[activeCount].calls=calls;
-            active[activeCount].errors=errors;active[activeCount].inflight=inflight;++activeCount;}
-        else droppedActive++;
+        ++otherActive;
+        SelectorSummary candidate={selector,calls,errors,inflight};
+        if(errors) {
+            unsigned atSlot=0;
+            while(atSlot<failureCount && (failures[atSlot].errors>errors ||
+                (failures[atSlot].errors==errors && failures[atSlot].calls>=calls)))++atSlot;
+            if(atSlot<sizeof(failures)/sizeof(failures[0])) {
+                unsigned last=failureCount<sizeof(failures)/sizeof(failures[0])?failureCount:sizeof(failures)/sizeof(failures[0])-1;
+                for(unsigned j=last;j>atSlot;--j)failures[j]=failures[j-1];
+                failures[atSlot]=candidate;
+                if(failureCount<sizeof(failures)/sizeof(failures[0]))++failureCount;
+            }
+        } else {
+            unsigned atSlot=0;
+            while(atSlot<successCount && successes[atSlot].calls>=calls)++atSlot;
+            if(atSlot<sizeof(successes)/sizeof(successes[0])) {
+                unsigned last=successCount<sizeof(successes)/sizeof(successes[0])?successCount:sizeof(successes)/sizeof(successes[0])-1;
+                for(unsigned j=last;j>atSlot;--j)successes[j]=successes[j-1];
+                successes[atSlot]=candidate;
+                if(successCount<sizeof(successes)/sizeof(successes[0]))++successCount;
+            }
+        }
     }
-    at=diagAppendf(out,cap,at," h=");
-    if(!activeCount)at=diagAppendf(out,cap,at,"none");
-    unsigned printed=activeCount<6?activeCount:6;
-    for(unsigned i=0;i<printed;++i)
-        at=diagAppendf(out,cap,at,"%s%u:%u/%u/%u",i?",":"",active[i].selector,
-            diagCount(active[i].calls),diagCount(active[i].errors),diagCount(active[i].inflight));
-    if(activeCount>printed || droppedActive)at=diagAppendf(out,cap,at,"+%u",activeCount-printed+droppedActive);
+    for(unsigned i=0;i<failureCount;++i)
+        at=diagAppendf(out,cap,at,",%u:%u/%u/%u",failures[i].selector,
+            diagCount(failures[i].calls),diagCount(failures[i].errors),diagCount(failures[i].inflight));
+    for(unsigned i=0;i<successCount;++i)
+        at=diagAppendf(out,cap,at,",%u:%u/%u/%u",successes[i].selector,
+            diagCount(successes[i].calls),diagCount(successes[i].errors),diagCount(successes[i].inflight));
+    unsigned printedOther=failureCount+successCount;
+    if(otherActive>printedOther)at=diagAppendf(out,cap,at,"+%u",otherActive-printedOther);
     unsigned regTotal=0;uint32_t regType=0,regStatus=0;bool haveReg=false;
     for(unsigned i=0;i<seenClientCount;++i) {
         const ClientStat *client=&seenClients[i];

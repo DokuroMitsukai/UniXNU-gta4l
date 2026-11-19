@@ -32,9 +32,10 @@ gta4l-owner-root-panic.patch
 # space, free/wired pages and key daemon presence. Printing only.
 gta4l-owner-root-panic2.patch
 
-# S5u display/client/AKS diagnostic suffix: corrected presence, all retained
+# S5v display/client/AKS diagnostic suffix: corrected presence, all retained
 # clients with first/last failures and in-flight calls, selector 12/79
 # arguments, power-state words, notification registration and AKS failure
-# attribution. Compiled only with XNU_NATIVE_LEGACY_DISPLAY; the caller is a
-# weak import so other builds are unchanged. Printing only.
+# attribution. S5v also guarantees selectors 4/5/6/72 and adds untracked and
+# last-failing AKS callers. Compiled only with XNU_NATIVE_LEGACY_DISPLAY; the
+# caller is a weak import so other builds are unchanged. Printing only.
 gta4l-legacy-display-panic.patch

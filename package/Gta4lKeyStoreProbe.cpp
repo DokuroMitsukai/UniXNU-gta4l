@@ -59,34 +59,51 @@ struct AksProc {
 	int pid;
 	char name[12];
 	uint32_t opens, calls, errors;
+	uint32_t selector10_calls, selector10_errors;
+};
+struct AksIdentity {
+	int pid;
+	char name[12];
 };
 static AksProc aksProcs[AKS_PROC_MAX];
 static unsigned aksProcCount;
+static uint32_t aks_untracked_opens, aks_untracked_calls, aks_untracked_errors;
+static uint32_t aks_last_fail_pid, aks_last_fail_selector;
+static int32_t aks_last_fail_status;
+static char aks_last_fail_name[12];
+static bool aks_last_fail_valid;
 
-static AksProc *
-aks_proc_current(void)
+static void
+aks_read_identity(AksIdentity *identity)
 {
 	task_t task = current_task();
 	proc_t proc = (task != TASK_NULL) ? (proc_t)get_bsdtask_info(task) : nullptr;
-	int pid = (proc != nullptr) ? proc_pid(proc) : 0;
 	const char *name = (proc != nullptr) ? proc_best_name(proc) : nullptr;
 
+	identity->pid = (proc != nullptr) ? proc_pid(proc) : 0;
+	if (name != nullptr) {
+		strlcpy(identity->name, name, sizeof(identity->name));
+	} else {
+		identity->name[0] = 0;
+	}
+}
+
+static AksProc *
+aks_proc_for(const AksIdentity *identity)
+{
 	for (unsigned i = 0; i < aksProcCount; ++i) {
-		if (aksProcs[i].pid == pid) {
+		if (aksProcs[i].pid == identity->pid) {
 			return &aksProcs[i];
 		}
 	}
-	if (pid == 0 || aksProcCount >= AKS_PROC_MAX) {
+	if (identity->pid == 0 || aksProcCount >= AKS_PROC_MAX) {
 		return nullptr;
 	}
 	AksProc *slot = &aksProcs[aksProcCount++];
-	slot->pid = pid;
+	slot->pid = identity->pid;
 	slot->opens = slot->calls = slot->errors = 0;
-	if (name != nullptr) {
-		strlcpy(slot->name, name, sizeof(slot->name));
-	} else {
-		slot->name[0] = 0;
-	}
+	slot->selector10_calls = slot->selector10_errors = 0;
+	strlcpy(slot->name, identity->name, sizeof(slot->name));
 	return slot;
 }
 
@@ -135,30 +152,55 @@ native_aks_lock_state(void)
 void
 native_aks_opened(void)
 {
-	native_aks_opens = native_aks_opens + 1;
-	AksProc *proc = aks_proc_current();
+	AksIdentity identity;
+	AksProc *proc;
 
+	native_aks_opens = native_aks_opens + 1;
+	aks_read_identity(&identity);
+	proc = aks_proc_for(&identity);
 	if (proc != nullptr) {
 		proc->opens = proc->opens + 1;
+	} else {
+		aks_untracked_opens = aks_untracked_opens + 1;
 	}
 }
 
 void
 native_aks_call(uint32_t selector, int32_t result)
 {
+	AksIdentity identity;
+	AksProc *proc;
+
 	native_aks_calls = native_aks_calls + 1;
 	native_aks_last_selector = selector;
 	native_aks_last_status = result;
-	AksProc *proc = aks_proc_current();
-
+	aks_read_identity(&identity);
+	proc = aks_proc_for(&identity);
 	if (proc != nullptr) {
 		proc->calls = proc->calls + 1;
+		if (selector == 10) {
+			proc->selector10_calls = proc->selector10_calls + 1;
+		}
 		if (result != 0) {
 			proc->errors = proc->errors + 1;
+			if (selector == 10) {
+				proc->selector10_errors = proc->selector10_errors + 1;
+			}
+		}
+	} else {
+		aks_untracked_calls = aks_untracked_calls + 1;
+		if (result != 0) {
+			aks_untracked_errors = aks_untracked_errors + 1;
 		}
 	}
 	if (result != 0) {
 		native_aks_errors = native_aks_errors + 1;
+		aks_last_fail_valid = true;
+		aks_last_fail_pid = (uint32_t)identity.pid;
+		aks_last_fail_selector = selector;
+		aks_last_fail_status = result;
+		strlcpy(aks_last_fail_name, identity.name,
+		    sizeof(aks_last_fail_name));
 	}
 	if (selector < 128) {
 		aks_selector_calls[selector] = aks_selector_calls[selector] + 1;
@@ -256,9 +298,11 @@ native_aks_summary(char *out, unsigned capacity)
 			}
 		}
 		if (top != nullptr) {
-			at = aks_appendf(out, capacity, at, " p=%d:%.8s:%u/%u/%u",
+			at = aks_appendf(out, capacity, at,
+			    " p=%d:%.8s:%u/%u/%u:10/%u/%u",
 			    top->pid, top->name[0] ? top->name : "?",
-			    top->opens, top->calls, top->errors);
+			    top->opens, top->calls, top->errors,
+			    top->selector10_calls, top->selector10_errors);
 			if (aksProcCount > 1) {
 				at = aks_appendf(out, capacity, at, "+%u",
 				    aksProcCount - 1);
@@ -266,6 +310,18 @@ native_aks_summary(char *out, unsigned capacity)
 		} else {
 			at = aks_appendf(out, capacity, at, " p=none");
 		}
+	}
+	if (aks_untracked_opens || aks_untracked_calls ||
+	    aks_untracked_errors) {
+		at = aks_appendf(out, capacity, at, " u=%u/%u/%u",
+		    aks_untracked_opens, aks_untracked_calls,
+		    aks_untracked_errors);
+	}
+	if (aks_last_fail_valid) {
+		at = aks_appendf(out, capacity, at, " lf=%u:%.8s:%u/%x",
+		    aks_last_fail_pid,
+		    aks_last_fail_name[0] ? aks_last_fail_name : "?",
+		    aks_last_fail_selector, (unsigned)aks_last_fail_status);
 	}
 	return at;
 }

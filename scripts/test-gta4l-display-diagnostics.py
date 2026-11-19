@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Static host regression test for the S5u display/AKS diagnostics.
+"""Static host regression test for the S5v display/AKS diagnostics.
 
 This is a source-level test: it does not execute the probe, open a display or
 publish AppleKeyStore.  It checks the two properties that matter for the next
@@ -9,11 +9,14 @@ hardware rung:
 * the corrected presence fields compare the 0/1 process lookup result;
 * the summary retains the pre-swap observations (client failures, in-flight
   calls, power/block arguments, AKS failures and per-process attribution)
-  without capturing key material or raw pointers.
+  without capturing key material or raw pointers;
+* selectors 4/5/6/72 are always named, failures precede successes, and AKS
+  reports untracked callers and the last failing caller.
 
 The test also rejects the old always-true ``>= 0`` presence comparison, a
-missing AKS failure list, and a raw object-pointer print.  Those negative
-controls prove that the checks are not vacuous.
+missing guaranteed swap selector, a missing AKS untracked counter, a missing
+AKS failure list and a raw object-pointer print.  Those negative controls
+prove that the checks are not vacuous.
 """
 import argparse
 from pathlib import Path
@@ -70,6 +73,10 @@ def check_probe(text):
         'reg_overflow': 'notification registration overflow',
         'reg=%u': 'notification registration summary',
         'h=': 'selector histogram',
+        'static const uint32_t guaranteed[]={4,5,6,72};':
+            'guaranteed swap selectors',
+        'failureCount': 'failure-first selector ordering',
+        'otherActive': 'bounded selector omission count',
         'pw=%u/%u': 'power request field',
         'pm=%x/%x': 'power-state field',
         'blk=%llx/%llx': 'block request field',
@@ -92,11 +99,18 @@ def check_probe(text):
 def check_key_probe(text):
     required = {
         'AKS_PROC_MAX': 'bounded process table',
-        'aks_proc_current': 'current-process attribution',
+        'aks_read_identity': 'current-process identity lookup',
+        'aks_proc_for': 'bounded process attribution',
         'proc_best_name': 'process name lookup',
         'aks_selector_errors': 'failed selector table',
         'err=': 'failed selector summary',
         'p=%d:%.8s:%u/%u/%u': 'top failing process summary',
+        'selector10_calls': 'per-process selector-10 count',
+        ':10/%u/%u': 'selector-10 summary',
+        'aks_untracked_errors': 'untracked caller errors',
+        'u=%u/%u/%u': 'untracked caller summary',
+        'aks_last_fail_pid': 'last failing caller pid',
+        'lf=%u:%.8s:%u/%x': 'last failing caller summary',
         'native_keyevents_open_refused': 'gate-refused open counter',
         'native_aks_calls': 'call counter',
     }
@@ -135,7 +149,7 @@ def main():
     key_probe = read(args.key_probe)
     component = read(args.component)
 
-    require('gta4l s5u:' in patch, 'panic label is not s5u')
+    require('gta4l s5v:' in patch, 'panic label is not s5v')
     require('char dsp[608]' in patch and 'char pres[96]' in patch,
             'display/presence buffer caps changed')
     require('cap > 176' in patch and 'cap - 176' in patch,
@@ -169,10 +183,25 @@ def main():
         pass
     else:
         raise SystemExit('raw-pointer negative control was not rejected')
+    try:
+        check_probe(probe.replace('{4,5,6,72}', '{4,5,6}', 1))
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('guaranteed-swap-selector negative control was not '
+                         'rejected')
+    try:
+        check_key_probe(key_probe.replace(' u=%u/%u/%u', '', 1))
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('AKS untracked-counter negative control was not '
+                         'rejected')
 
-    print('PASS: S5u diagnostics retain presence, client failures, in-flight '
-          'calls, power/block arguments, AKS failure attribution and the '
-          'selector-10 refusal; negative controls rejected')
+    print('PASS: S5v diagnostics retain presence, guaranteed selectors '
+          '4/5/6/72, client failures, in-flight calls, power/block arguments, '
+          'AKS failure/untracked/last-caller attribution and the selector-10 '
+          'refusal; negative controls rejected')
     return 0
 
 

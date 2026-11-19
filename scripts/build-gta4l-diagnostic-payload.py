@@ -45,15 +45,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / 'scripts/check-gta4l-payload.py'
 
-# The one launchd override allowed on the mutable Data seed. launchd only
-# honours disabled.plist when the file is owned by uid 0, so the seed builder
-# runs as root on the Mac and records the exact ownership here.
+# launchd only honours disabled.plist when the file is owned by uid 0.  The
+# S5n seed added the watchdogd entry; S5v changes that same file on a host copy
+# of the 64 MiB S5t seed.  No other tree entry may change.
 WATCHDOG_POLICY_PATH = '/private/var/db/com.apple.xpc.launchd/disabled.plist'
 WATCHDOG_POLICY_TREE_PATH = '/db/com.apple.xpc.launchd/disabled.plist'
 WATCHDOG_POLICY = {'com.apple.watchdogd': True}
 WATCHDOG_POLICY_BYTES = plistlib.dumps(WATCHDOG_POLICY,
                                        fmt=plistlib.FMT_BINARY)
 WATCHDOG_POLICY_SHA256 = hashlib.sha256(WATCHDOG_POLICY_BYTES).hexdigest()
+S5V_POLICY = {'com.apple.watchdogd': True,
+              'com.apple.locationd': True,
+              'com.apple.identityservicesd': True}
+S5V_POLICY_BYTES = plistlib.dumps(S5V_POLICY, fmt=plistlib.FMT_BINARY)
+S5V_POLICY_SHA256 = hashlib.sha256(S5V_POLICY_BYTES).hexdigest()
 BASE_SEED_RAW_SHA256 = (
     'd2c4bc743d05a33246f1523d2cc3b5cd2c2217628f91ac0315bc09261f50b02f')
 BASE_SEED_REGULAR_FILES = 39
@@ -65,73 +70,152 @@ S5N_SEED_RAW_SHA256 = (
     '362edc1c27d0716300bc33765c1fdbdb71aadc8537ecc72586e2c3c9af838a23')
 S5N_SEED_REGULAR_FILES = 40
 S5N_SEED_REGULAR_BYTES = 611784
+S5T_SEED_RAW_SHA256 = (
+    '274e19f1c59c08998c20dd0dc9eb6179732fdd8f10f0a30ef72968e3ee3e6743')
+S5T_SEED_DBR_SHA256 = (
+    '774456060df2b793723029909591b182c6893f03caf4e24979a027daf98f88fa')
+S5T_SEED_REGULAR_FILES = 40
+S5T_SEED_REGULAR_BYTES = 611784
+S5V_SEED_REGULAR_BYTES = S5T_SEED_REGULAR_BYTES - len(
+    WATCHDOG_POLICY_BYTES) + len(S5V_POLICY_BYTES)
+S5V_VARIANT = 's5v-location-ids'
 
 
 def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
-    """Require exactly one added, root-owned launchd policy file."""
+    """Require an exact approved, root-owned launchd policy file."""
     def need(condition, message):
         if not condition:
             raise SystemExit(f'{label}: {message}')
 
     policy = seed.get('launchd_disabled')
     need(isinstance(policy, dict), 'launchd_disabled must be an object')
+    variant = policy.get('variant')
+    if variant == S5V_VARIANT:
+        expected_policy = S5V_POLICY
+        expected_policy_bytes = S5V_POLICY_BYTES
+        expected_policy_sha = S5V_POLICY_SHA256
+        expected_tree_added = []
+        expected_tree_changed = [WATCHDOG_POLICY_TREE_PATH]
+    elif variant is None:
+        expected_policy = WATCHDOG_POLICY
+        expected_policy_bytes = WATCHDOG_POLICY_BYTES
+        expected_policy_sha = WATCHDOG_POLICY_SHA256
+        expected_tree_added = [WATCHDOG_POLICY_TREE_PATH]
+        expected_tree_changed = []
+    else:
+        need(False, f'launchd_disabled.variant {variant!r} is not approved')
     expected = {
         'path': WATCHDOG_POLICY_PATH,
-        'plist': WATCHDOG_POLICY,
+        'plist': expected_policy,
         'uid': 0,
         'gid': 0,
         'mode': '0644',
-        'bytes': len(WATCHDOG_POLICY_BYTES),
-        'sha256': WATCHDOG_POLICY_SHA256,
+        'bytes': len(expected_policy_bytes),
+        'sha256': expected_policy_sha,
     }
     for key, value in expected.items():
         need(policy.get(key) == value,
              f'launchd_disabled.{key} must be {value!r}')
-    need(policy.get('tree_added') == [WATCHDOG_POLICY_TREE_PATH],
-         'launchd_disabled.tree_added must name only the policy file')
-    need(policy.get('tree_removed') == [] and
-         policy.get('tree_changed') == [],
-         'launchd_disabled must not remove or change other entries')
+    need(policy.get('tree_added') == expected_tree_added,
+         'launchd_disabled.tree_added must name the approved policy')
+    need(policy.get('tree_removed') == [],
+         'launchd_disabled must not remove other entries')
+    need(policy.get('tree_changed') == expected_tree_changed,
+         'launchd_disabled changed entries differ')
 
-    s5n_growth = report.get('source_raw_sha256') == S5N_SEED_RAW_SHA256
-    need(s5n_growth or
-         report.get('source_raw_sha256') == BASE_SEED_RAW_SHA256,
-         'seed report source is not a recorded seed')
-    if s5n_growth:
-        growth = seed.get('growth')
-        need(isinstance(growth, dict),
-             'grown seed manifest lacks growth provenance')
-        need(growth.get('source_raw_sha256') == S5N_SEED_RAW_SHA256,
-             'growth source is not the approved S5n raw')
-        need(growth.get('pre_policy_raw_sha256') == BASE_SEED_RAW_SHA256,
-             'growth does not retain the original pre-policy identity')
-        need(growth.get('target_logical_bytes') == seed.get('bytes'),
-             'growth target does not match the seed logical size')
-        need(growth.get('apfs_container_bytes') == seed.get('bytes'),
-             'growth container does not match the seed logical size')
-        need(growth.get('volume_uuid_preserved') is True,
-             'growth did not preserve the Data volume UUID')
-        need(report.get('pre_policy_raw_sha256') == BASE_SEED_RAW_SHA256,
-             'report lacks the original pre-policy raw identity')
-        need(report.get('pre_policy_tree_delta') == {
-                 'added': [WATCHDOG_POLICY_TREE_PATH],
-                 'removed': [], 'changed': []},
-             'S5n historical delta is not the single policy file')
+    if variant == S5V_VARIANT:
+        need(report.get('variant') == S5V_VARIANT,
+             'seed report lacks the approved S5v variant')
+        need(report.get('source_raw_sha256') == S5T_SEED_RAW_SHA256,
+             'S5v report source is not the approved S5t raw')
+        need(report.get('source_raw_logical_bytes') == 64 * 1024 ** 2,
+             'S5v report source is not the 64 MiB seed')
+        need(report.get('source_dbr_sha256') == S5T_SEED_DBR_SHA256,
+             'S5v report source DBR is not the approved S5t image')
+        need(report.get('source_policy') == {
+                 'path': WATCHDOG_POLICY_PATH,
+                 'plist': WATCHDOG_POLICY,
+                 'uid': 0, 'gid': 0, 'mode': '0644',
+                 'bytes': len(WATCHDOG_POLICY_BYTES),
+                 'sha256': WATCHDOG_POLICY_SHA256},
+             'S5v report source policy is not the approved watchdogd file')
         need(report.get('tree_added') == [] and
              report.get('tree_removed') == [] and
-             report.get('tree_changed') == [],
-             'grown seed must preserve the whole file tree')
+             report.get('tree_changed') == [WATCHDOG_POLICY_TREE_PATH],
+             'S5v must change only the existing policy file')
+        parent = seed.get('parent')
+        need(isinstance(parent, dict), 'S5v seed lacks parent provenance')
+        need(parent.get('raw_sha256') == S5T_SEED_RAW_SHA256 and
+             parent.get('dbr_sha256') == S5T_SEED_DBR_SHA256 and
+             parent.get('policy_sha256') == WATCHDOG_POLICY_SHA256,
+             'S5v parent provenance differs from the approved S5t seed')
+        need(report.get('output_regular_files') == S5T_SEED_REGULAR_FILES,
+             'S5v changed the regular-file count')
+        need(report.get('output_regular_bytes') == S5V_SEED_REGULAR_BYTES,
+             'S5v regular-byte total differs from the policy delta')
+        need(seed.get('source_regular_files') == S5T_SEED_REGULAR_FILES and
+             seed.get('source_regular_bytes') == S5T_SEED_REGULAR_BYTES,
+             'S5v parent file totals differ from S5t')
+        need(seed.get('output_regular_files') == S5T_SEED_REGULAR_FILES and
+             seed.get('output_regular_bytes') == S5V_SEED_REGULAR_BYTES,
+             'S5v output file totals differ from the approved delta')
     else:
-        need(report.get('run_as_uid') == 0,
-             'seed report must come from a root build')
-        need(report.get('tree_added') == [WATCHDOG_POLICY_TREE_PATH],
-             'seed report added tree entries differ')
-        need(report.get('tree_removed') == [] and
-             report.get('tree_changed') == [],
-             'seed report removed or changed tree entries')
+        s5n_growth = report.get('source_raw_sha256') == S5N_SEED_RAW_SHA256
+        need(s5n_growth or
+             report.get('source_raw_sha256') == BASE_SEED_RAW_SHA256,
+             'seed report source is not a recorded seed')
+        if s5n_growth:
+            growth = seed.get('growth')
+            need(isinstance(growth, dict),
+                 'grown seed manifest lacks growth provenance')
+            need(growth.get('source_raw_sha256') == S5N_SEED_RAW_SHA256,
+                 'growth source is not the approved S5n raw')
+            need(growth.get('pre_policy_raw_sha256') == BASE_SEED_RAW_SHA256,
+                 'growth does not retain the original pre-policy identity')
+            need(growth.get('target_logical_bytes') == seed.get('bytes'),
+                 'growth target does not match the seed logical size')
+            need(growth.get('apfs_container_bytes') == seed.get('bytes'),
+                 'growth container does not match the seed logical size')
+            need(growth.get('volume_uuid_preserved') is True,
+                 'growth did not preserve the Data volume UUID')
+            need(report.get('pre_policy_raw_sha256') == BASE_SEED_RAW_SHA256,
+                 'report lacks the original pre-policy raw identity')
+            need(report.get('pre_policy_tree_delta') == {
+                     'added': [WATCHDOG_POLICY_TREE_PATH],
+                     'removed': [], 'changed': []},
+                 'S5n historical delta is not the single policy file')
+            need(report.get('tree_added') == [] and
+                 report.get('tree_removed') == [] and
+                 report.get('tree_changed') == [],
+                 'grown seed must preserve the whole file tree')
+        else:
+            need(report.get('run_as_uid') == 0,
+                 'seed report must come from a root build')
+            need(report.get('tree_added') == [WATCHDOG_POLICY_TREE_PATH],
+                 'seed report added tree entries differ')
+            need(report.get('tree_removed') == [] and
+                 report.get('tree_changed') == [],
+                 'seed report removed or changed tree entries')
+        if s5n_growth:
+            need(report.get('source_regular_files') == S5N_SEED_REGULAR_FILES,
+                 'grown seed regular-file total differs from S5n')
+            need(report.get('source_regular_bytes') == S5N_SEED_REGULAR_BYTES,
+                 'grown seed regular-byte total differs from S5n')
+        else:
+            need(report.get('source_regular_files') ==
+                 BASE_SEED_REGULAR_FILES + 1,
+                 'seed report must add exactly one regular file')
+            need(report.get('source_regular_bytes') ==
+                 BASE_SEED_REGULAR_BYTES + len(WATCHDOG_POLICY_BYTES),
+                 'seed report added bytes differ from the policy file')
+        need(seed.get('source_regular_files') ==
+             report.get('source_regular_files') and
+             seed.get('source_regular_bytes') ==
+             report.get('source_regular_bytes'),
+             'seed manifest and report file totals differ')
+
     need(report.get('mounted_with_owners') is True,
          'seed report must mount the image with owners enabled')
-
     raw = report.get('output_raw_sha256')
     need(raw == seed.get('sha256'),
          'seed report raw hash does not match the manifest')
@@ -140,6 +224,11 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
     need(report.get('output_dbr_sha256') ==
          hashlib.sha256(dbr.read_bytes()).hexdigest(),
          'seed report packed hash does not match the DBRDISK1 file')
+    if variant == S5V_VARIANT:
+        need(report.get('apfs_container_bytes') == seed.get('bytes'),
+             'S5v container does not match the seed logical size')
+        need(report.get('volume_uuid') == seed.get('volume_uuid'),
+             'S5v volume UUID differs from the manifest')
     reported = report.get('policy')
     need(isinstance(reported, dict), 'seed report policy must be an object')
     for key, value in expected.items():
@@ -147,25 +236,8 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
             continue
         need(reported.get(key) == value,
              f'seed report policy.{key} must be {value!r}')
-    need(report.get('policy_bytes_sha256') == WATCHDOG_POLICY_SHA256,
+    need(report.get('policy_bytes_sha256') == expected_policy_sha,
          'seed report policy bytes differ from the canonical plist')
-    if s5n_growth:
-        need(report.get('source_regular_files') == S5N_SEED_REGULAR_FILES,
-             'grown seed regular-file total differs from S5n')
-        need(report.get('source_regular_bytes') == S5N_SEED_REGULAR_BYTES,
-             'grown seed regular-byte total differs from S5n')
-    else:
-        need(report.get('source_regular_files') ==
-             BASE_SEED_REGULAR_FILES + 1,
-             'seed report must add exactly one regular file')
-        need(report.get('source_regular_bytes') ==
-             BASE_SEED_REGULAR_BYTES + len(WATCHDOG_POLICY_BYTES),
-             'seed report added bytes differ from the policy file')
-    need(seed.get('source_regular_files') ==
-         report.get('source_regular_files') and
-         seed.get('source_regular_bytes') ==
-         report.get('source_regular_bytes'),
-         'seed manifest and report file totals differ')
     need(seed.get('os_inputs_modified') is False,
          'seed manifest must keep os_inputs_modified false')
     need(policy.get('builder_report_sha256') == report_sha256,
@@ -305,9 +377,12 @@ def main():
     parser.add_argument('--data-seed-report', type=Path,
                         help='seed-build.json from the root seed builder; '
                              'required when the seed declares launchd_disabled')
-    parser.add_argument('--require-launchd-watchdog-policy', action='store_true',
-                        help='fail unless the seed adds exactly the root-owned '
-                             'com.apple.watchdogd disabled.plist')
+    parser.add_argument('--require-launchd-policy', action='store_true',
+                        help='fail unless the seed carries an approved exact '
+                             'root-owned launchd disabled.plist')
+    parser.add_argument('--require-launchd-watchdog-policy',
+                        action='store_true',
+                        help='deprecated alias for --require-launchd-policy')
     parser.add_argument('--trust-cache', type=Path)
     parser.add_argument('--owner-trust-cache', action='store_true',
                         help='use --owner-trust-cache instead of --trust-cache')
@@ -495,11 +570,11 @@ def main():
                     'path': str(args.data_seed_report.resolve()),
                     'sha256': sha(args.data_seed_report),
                 }
-            elif args.require_launchd_watchdog_policy:
+            elif (args.require_launchd_policy or
+                  args.require_launchd_watchdog_policy):
                 raise SystemExit(
-                    f'{args.data_seed_manifest}: '
-                    '--require-launchd-watchdog-policy needs the exact '
-                    'root-owned watchdogd disabled.plist')
+                    f'{args.data_seed_manifest}: --require-launchd-policy '
+                    'needs the exact approved root-owned disabled.plist')
         else:
             if data_seed.get('sha256') != data_hash:
                 raise SystemExit(
