@@ -154,8 +154,22 @@ bug, not a device mismatch.
 
 ## Device step
 
-Not started. No BOOT write, flash or boot has been performed for S5v. The
-tablet remains in recovery. The next step requires the owner to confirm the
-final BOOT SHA-256 `f280242d9379584f656da1c3a154b40b45d1202b567861f39c34a6fc78bf70c1`
-before exactly one BOOT-only p69 write and one owner boot. If any preflight
-hash changes, stop and repeat the preflight.
+The owner confirmed the final BOOT SHA-256
+`f280242d9379584f656da1c3a154b40b45d1202b567861f39c34a6fc78bf70c1`.
+The immediate preflight still matched the S5u post state; the image was
+pushed to `/tmp/boot-s5v.img`, rehashed on the device, written as exactly
+20,920 x 4,096 bytes to `/dev/block/mmcblk0p69`, synced and read back:
+
+| Region | Post-write value |
+| --- | --- |
+| Image region | `f280242d9379584f656da1c3a154b40b45d1202b567861f39c34a6fc78bf70c1` |
+| First 4 KiB | `e16f2ac7838e14be2734952cc57f87f07d450f13d79d2baf5a56a617526dae20` |
+| Last image block | `0c78f1b7...` |
+| After-image block | `ad7facb2...` |
+| Last partition block | `575bebc5...` |
+| Full p69 | `eebb4f7c9f5150c71a8272e4a8824fd082addaf86da7d791e6cdf843c9ec7d9b` |
+| RECOVERY / EFS / sec_efs | `14e11370...` / `51fa824c...` / `3a265d58...` |
+
+The device staging copy was removed. Exactly one owner boot is pending;
+do not boot the image twice. After that boot, record the `gta4l s5v:`
+summary and perform a read-only close-out against the post-write state.
