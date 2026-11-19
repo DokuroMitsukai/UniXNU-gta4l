@@ -11665,3 +11665,10 @@ Symbol names are resolved from the linkedit symbol tables of the
 SystemOS dyld cache; the image+offset above is already sufficient to
 identify the assertion site. No daemon, trust, seed, storage or
 boot-argument change follows from this result.
+
+The read-only S5r close-out matched every expected region: p69
+`08f6a808193cca77bc74c7e3b6f281375089f85fb0717d781684bcbaa97207f6`,
+first 4 KiB `483d13ba…`, tail `a28b4ea2…`, userdata manifest
+`3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot `e3cbe583…`, EFS
+`51fa824c…`, sec_efs `3a265d58…` and RECOVERY `14e11370…`; battery
+100%. S5r is consumed; do not boot it again.
