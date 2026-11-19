@@ -86,12 +86,25 @@ matches. Result:
 
 ## Device state
 
-The tablet remains in TWRP 3.7.1_12-0_YFMARCO, battery 100%, userdata/Data
-unmounted. The installed p69 is still S5v: full
-`eebb4f7c9f5150c71a8272e4a8824fd082addaf86da7d791e6cdf843c9ec7d9b`,
-image `f280242d…`, first 4 KiB `e16f2ac7…`. RECOVERY/EFS/sec_efs are
-unchanged. **No S5w write, flash or boot has occurred.** A separate owner
-confirmation naming the S5w BOOT hash is required before the one write.
+A fresh read-only preflight matched the S5v post state: full p69
+`eebb4f7c…`, image `f280242d…`, first 4 KiB `e16f2ac7…`, protected
+partitions, manifest and both vroots. The owner confirmed the S5w BOOT hash.
+The image was pushed, rehashed on the device, written as exactly 20,920 x
+4,096 bytes to `/dev/block/mmcblk0p69`, synced and read back:
+
+| Region | Post-write value |
+| --- | --- |
+| Image region | `4b46b2865954c12cb50512266ed82b48f8fa69fc1da97f9258c1652c64974221` |
+| First 4 KiB | `304e2427a24a7245b2277ca6a58cc5cc1f57e9aff2e478e0c803ffa8eca57a20` |
+| Last image block | `0c78f1b7...` |
+| After-image block | `ad7facb2...` |
+| Last partition block | `575bebc5...` |
+| Full p69 | `ebcff35afde2976da3f48ce42d76ada1710ac86d7b4e8b75279f4edc733649cd` |
+| RECOVERY / EFS / sec_efs | `14e11370...` / `51fa824c...` / `3a265d58...` |
+
+The device staging copy was removed. Exactly one owner boot is pending; do
+not boot the image twice. After that boot, record the `gta4l s5w:` summary
+and close out against full p69 `ebcff35a…`.
 
 ## Limits
 
