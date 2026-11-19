@@ -80,9 +80,9 @@ matches. Result:
 | `test-gta4l-diagnostic-payload.py` | PASS |
 | `test-gta4l-storage-abi.py` | PASS |
 | `AppleKeyStoreState/test_closed_boundary.py` | PASS (host `-Wno-misleading-indentation` shim only) |
-| `test-gta4l-emmc.py` | pending |
-| `test-gta4l-emmc-probe.py` | pending |
-| `test-gta4l-emmc-block.py` | pending; started without a wrapper timeout |
+| `test-gta4l-emmc.py` | PASS, 221 scenarios / 137 mutation controls |
+| `test-gta4l-emmc-probe.py` | PASS, 196 scenarios / 100 mutation controls |
+| `test-gta4l-emmc-block.py` | PASS, 528 adapter / 29 verified-read / 47 core + 35 mutation controls |
 
 ## Device state
 
