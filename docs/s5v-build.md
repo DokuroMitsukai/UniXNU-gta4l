@@ -170,6 +170,61 @@ pushed to `/tmp/boot-s5v.img`, rehashed on the device, written as exactly
 | Full p69 | `eebb4f7c9f5150c71a8272e4a8824fd082addaf86da7d791e6cdf843c9ec7d9b` |
 | RECOVERY / EFS / sec_efs | `14e11370...` / `51fa824c...` / `3a265d58...` |
 
-The device staging copy was removed. Exactly one owner boot is pending;
-do not boot the image twice. After that boot, record the `gta4l s5v:`
-summary and perform a read-only close-out against the post-write state.
+The device staging copy was removed. Exactly one owner boot followed; the
+result and close-out are below. S5v is consumed; never boot or reflash it.
+
+## Owner boot result
+
+The single boot reached the expected deadline at `up=932` (`ready=298`).
+The two disables took effect (`pres=…loc0/ids0…`), but the display made no
+progress: selectors 4, 5 and 72 were zero, prepare/swaps/frames stayed zero,
+and only selector 6 succeeded. The failure histogram exposed selectors 79
+(twice) and 12/15/22/27/28/29/33 once each, with four other active selectors
+omitted. SpringBoard stayed alive with no trap; backboardd (pid 55) again made
+15 calls with 12 failures. Power requested/powered remained 1/1.
+
+AKS recorded 114 opens, 523 calls and 27 errors: selector 10 nineteen times
+and selector 31 eight times. Selectors 7/14/17/35 stayed error-free. All 27
+errors were outside the four-process table (`u=110/512/27`); the recorded
+`lf=119:security…:10/e00002c7` attributes only the last failed call, not all
+selector-10 or any selector-31 caller. Selector 31 is the original
+configuration/prederived query path and remains refused.
+
+One non-SpringBoard/non-liveactivitiesd trap was recorded:
+`financed/208-208/1/1/1` at shared-cache `0x1812e12f0`, which resolves to
+`libswiftCore` offset `0x312f0`, instruction `brk #1`, on a Swift assertion
+path. The exact faulting function/message and caller are unresolved; the
+first-other trap bucket also ignores later other-process traps.
+
+Memory was low at the deadline: 9,802 free pages (about 38.3 MiB) and
+8,895/16,384 free Data blocks (about 34.75 MiB), down from S5u's earlier
+snapshot. This snapshot does not prove a leak, OOM or a causal link. The
+visible storage/root/trust fields stayed clean.
+
+The tb128fu-inspired two-job experiment was therefore insufficient on this
+tablet. No further disables or forced display/AKS responses are justified.
+The detailed audit is
+`$HOME/.opencode/plan/gta4l-s5v-result-audit-s5w-plan.md`.
+
+## Read-only close-out
+
+Re-measured after the owner boot, without writing:
+
+| Region | Value |
+| --- | --- |
+| Full p69 | `eebb4f7c9f5150c71a8272e4a8824fd082addaf86da7d791e6cdf843c9ec7d9b` |
+| Image region (20,920 x 4 KiB) | `f280242d9379584f656da1c3a154b40b45d1202b567861f39c34a6fc78bf70c1` |
+| First 4 KiB | `e16f2ac7838e14be2734952cc57f87f07d450f13d79d2baf5a56a617526dae20` |
+| Last image block (20,919) | `0c78f1b7f84cba6d89c4c490a2eaa3bcb49a9b1a697e5019309d65f5732b3730` |
+| Block after image (20,920) | `ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7` |
+| Last partition block (24,575) | `575bebc549d8bdf8b6e397da0fc13b7a98d4414b67c98be21eac3e4b4c19d71a` |
+| RECOVERY | `14e11370c40fd5b70a3dba1d49283e938001141c9d5f8de6685653e6a793f5ae` |
+| EFS | `51fa824c4bea060f6bf42ee9c1a8c95657a35e3f872a8799f5762963a12f37bd` |
+| sec_efs | `3a265d587700b3e4899f7d13617c3cd3ae9aa3c9972d8d47f04f9b13b9c05970` |
+| userdata manifest (first 4 KiB) | `3ddf4d4f494a8e6387da12b5cca9af627119abc1a345a84c867afbae93cf989f` |
+| OS.vroot (47,481,120 bytes at 9,382,658,048) | `5f14cb46c74da9cfd64a456d589c845d81ffe3e7547fd035ca3a1961c9eefcb8` |
+| SystemOS.vroot (25,804,800 bytes at 9,430,142,976) | `e3cbe58362060689f806cc81ecd5569debedcfa0b8df4da9875bbd79ba01afc8` |
+
+Battery was 100%, TWRP 3.7.1_12-0_YFMARCO, userdata/Data unmounted. The full
+p69 and all subregions, protected partitions, manifest and both vroots matched.
+No write was issued. S5v is consumed; do not boot or reflash it again.
