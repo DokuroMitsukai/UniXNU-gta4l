@@ -104,15 +104,21 @@ evidence = [{ kind = "source", reference = "docs/gta4l-storage-publication-desig
 [[area]]
 id = "display"
 status = "planned"
-components = []
+components = ["GopFramebuffer"]
 paths = ["package/*Display*", "package/*Framebuffer*", "package/*Backlight*", "package/AppleARMBacklight.cpp", "package/GeniI2c*", "scripts/*display*", "scripts/*gop*", "scripts/*framebuffer*"]
 inputs = ["Identify the display hardware, resources and existing component interfaces for this board."]
 configuration = ["Record the board.toml fields, DTS properties and defconfig values used for display."]
 procedure = ["Follow the display stage in the porting guide and record the actual commands."]
-findings = ["Collect the first display observation, its cause when established, and the resulting implementation decision."]
+findings = [
+  "The owner unit's bootloader names panel hx83102e_djn_jdi_video on msm_drm.dsi_display0 (Himax HX83102E, DJN/JDI), one of 15 mainline-listed 1200x2000 DSI variants in three controller families (HX83102/HX83102E, NT36523, FT8201AB). The bootloader lights the fitted panel; TWRP exposes panel0-backlight, and brightness is DCS over DSI rather than a separate PWM/I2C controller.",
+  "S5r proved the board publishes only the simple GOP framebuffer: SpringBoard trapped in FrontBoardServices on failed to find the main CADisplay, and liveactivitiesd's nil guard was secondary. The firmware framebuffer is necessary but not sufficient; a real MobileFramebuffer service is required.",
+  "S5s chooses the legacy original-class path: catalog GopFramebuffer NativeLegacyDisplay on the unchanged original IOMobileFramebufferLegacy lifecycle, a runtime gop-display IOPlatformDevice backed only by the real 0x5c000000 GOP memory, and QuartzCore's CPU renderer. The native MDSS/DSI/panel/backlight path is deferred to brightness and sleep work.",
+  "The runtime original-class observation was reproduced on Linux QEMU TCG against our own S5r kernel 6bb12a96 (observation 063ea388): the IOMobileFramebufferLegacy metaclass constructor returned with identity, parent 0xfffffff006b31400 and size 0x18a0. The final display kernel 4e888e04 keeps the exact original family 2e044ee6 and the qualified 358-slot archive 49bc4ed4; the post-link check and the 18/18 BOOT gate pass. No frame has been observed on hardware yet.",
+  "The port is adapted with credit from xVanTuring/UniXNU-tb128fu a9c3863 and strips its key-store, HID, touch, GPU, RPM and USB-log probes and firmware inputs. Native panel reset/backlight control remains a separate follow-up; touch will select one of three SPI controllers by the bootloader panel name and must reload its firmware after any panel reset.",
+]
 completion = ["A known frame appears with correct geometry and colors, then userland presentation and backlight controls work."]
-limits = ["Hardware inputs and implementation are pending for this board."]
-next_action = ["Inventory the required display inputs before implementation."]
+limits = ["S5s has not been flashed or booted. The frame, CPU presentation cadence and SpringBoard survival are unobserved on hardware. Brightness and sleep need the native panel path; touch is a later area."]
+next_action = ["Owner approval for a BOOT-only flash of 96023ef2 and one owner boot; then read the dsp/brk/alive fields and photograph the screen."]
 evidence = []
 
 [[area]]

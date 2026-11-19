@@ -9,7 +9,7 @@ description = "Samsung Galaxy Tab A7 10.4 (2020)"
 kit = "gta4l"
 
 [components]
-include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "RamBlock", "XnuPrelink", "DarwinBoot"]
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer"]
 
 [kernel]
 defconfig = "gta4l_defconfig"
@@ -35,6 +35,10 @@ archives = [
   "build-gta4l-sdhci-snapshot.py",
   "build-gta4l-emmc-probe.py",
   "build-gta4l-emmc-block.py",
+  # S5s: owned backend on the unchanged original Legacy display lifecycle.
+  # The shared build force-loads build/native-legacy-display when
+  # CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y and re-verifies this report.
+  "build-gta4l-legacy-display.py",
 ]
 
 [device_tree]
@@ -136,6 +140,21 @@ kernel_args = [
     "fb-height=2000",
     "fb-stride=4800",
     "panel-rot=270",
+    # S5s: load the original IOMobileGraphicsFamily and publish the Legacy
+    # system display on the real GOP framebuffer with CPU presentation.
+    # unit-scale=1 matches the native 1200x2000 panel; the fixed 60 Hz work
+    # tick replaces the missing GOP vblank. No GPU hand-off is enabled.
+    "offline-mobile-graphics-load=1",
+    "offline-legacy-register=1",
+    "offline-legacy-phase=4",
+    "offline-legacy-gop=1",
+    "offline-legacy-unit-scale=1",
+    "offline-legacy-pm=1",
+    "offline-legacy-validate=1",
+    "offline-legacy-transfer=1",
+    "offline-legacy-cpu-present=1",
+    "sheng-vsync=60",
+    "sheng-vsync-fixed=1",
 ]
 
 [payload.adt]

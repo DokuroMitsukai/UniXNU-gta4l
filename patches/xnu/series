@@ -31,3 +31,9 @@ gta4l-owner-root-panic.patch
 # SpringBoard start/exit counts, backboardd's pid, the Data volume free
 # space, free/wired pages and key daemon presence. Printing only.
 gta4l-owner-root-panic2.patch
+
+# S5s display suffix: probe phase/result, metaclass registration, GOP mapping,
+# prepare/swap/frame and vsync counters. Compiled only with
+# XNU_NATIVE_LEGACY_DISPLAY; the caller is a weak import so other builds are
+# unchanged. Printing only.
+gta4l-legacy-display-panic.patch

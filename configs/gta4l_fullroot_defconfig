@@ -42,3 +42,9 @@ CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
 CONFIG_XNU_OWNER_CACHE_CARRIER=n
 CONFIG_XNU_OWNER_BOOT_MANIFEST=y
 CONFIG_XNU_OWNER_DATA_MOUNT=y
+# S5s: publish the original Legacy system display on the bootloader-lit GOP
+# framebuffer with QuartzCore's CPU renderer. Adapted with credit from
+# xVanTuring/UniXNU-tb128fu a9c3863. The archive is built by
+# scripts/build-gta4l-legacy-display.py and force-loaded by the shared
+# build script; the mobile-display prototype stays off.
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
