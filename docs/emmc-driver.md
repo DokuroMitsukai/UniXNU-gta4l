@@ -11536,6 +11536,78 @@ The BOOT-only flash then wrote the image to p69 (20,920 blocks), synced
 and read back exactly: first 4 KiB `783f479b…`, full p69
 `ac862683beba14e39e4d736e500ea79c5143b437cc19e4b8d2e661bbd537e294`,
 and the unchanged tail `a28b4ea2…`. RECOVERY `14e11370…`, EFS
-`51fa824c…` and sec_efs `3a265d58…` stayed identical. The device remains
-in TWRP; one owner-triggered S5q boot is pending. Do not boot the image
-twice.
+`51fa824c…` and sec_efs `3a265d58…` stayed identical. One owner boot
+followed; see §5.4.46. Do not boot the image twice.
+
+### 5.4.46 S5q result and close-out (2026-11-19)
+
+The owner boot reached the diagnostic deadline at `kern_exec.c:8428`
+(`gta4l_deadline_fire`) with `up=512 ready=312`. The native union was
+live (`union=1/14809021`, decoding to read-only, union, local, DOVOLFS,
+journaled, multilabel and noatime) and both the SystemOS and Data mounts
+succeeded (`cache=0/0/6 data=0/4`). **The trampoline failure was gone:**
+`tramp=0`, `objc=none/0` and zero ObjC aborts across 11 SpringBoard
+starts, against 169 ObjC aborts in S5p. SpringBoard started and exited 11
+times (`sb=11/11/5/2/5`); every exit was a SIGTRAP (status 5, namespace
+2, code 5). `liveactivitiesd` also took 11 SIGTRAPs and had already led
+the S5p signal exits, so its trap predates the union. Backboardd stayed
+alive, SpringBoard did not. Storage and trust stayed clean (`bad=0`,
+`sr=1/3/0/0/54`, driver `online=1 errors=0 recov=0 offline=0`); Data had
+5,907 of 8,192 blocks free and 106,251 pages were free. The owner's
+transcription lost the `xh=`, `ns=` and the start of `abn4=` fields; they
+were not recovered by rebooting.
+
+A user SIGTRAP on this non-PAC arm64 userland is a deliberate `brk`:
+`osfmk/arm64/sleh.c` routes `ESR_EC_BRK_AARCH64` from EL0 through
+`handle_breakpoint()` to `EXC_BREAKPOINT`, and `bsd/uxkern/ux_exception.c`
+maps that to SIGTRAP. The kernel already had a
+`boot_progress_user_breakpoint()` hook there, but
+`CONFIG_XNU_BOOT_PROGRESS` is off, so nothing recorded the site.
+
+The read-only close-out matched every expected region: p69
+`ac862683beba14e39e4d736e500ea79c5143b437cc19e4b8d2e661bbd537e294`,
+first 4 KiB `783f479b…`, tail `a28b4ea2…`, userdata manifest
+`3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot `e3cbe583…`, EFS
+`51fa824c…`, sec_efs `3a265d58…` and RECOVERY `14e11370…`; battery
+100%.
+
+### 5.4.47 S5r user-brk origin diagnostic (2026-11-19)
+
+S5r keeps the union, seed, trust, storage, driver and the 480-second
+deadline unchanged and is printing only. The board patch
+(`patches/xnu/gta4l-owner-root-panic2.patch`) adds:
+
+- an EL0 `ESR_EC_BRK_AARCH64` hook in `handle_breakpoint()` that records
+  the first and last trap of `SpringBoard`, of `liveactivitiesd`, and of
+  the first other process, with each pid, the BRK immediate and PC/LR;
+- address normalization to `c:<pc - shared-region slide>` inside the
+  mapped dyld cache, `m:<pc - mach_header_vm_address>` in the main image
+  within a 64 MiB window, or `a:<raw address>` otherwise;
+- a `gta4l_brk_record_shared_region()` snapshot taken from the existing
+  successful `_shared_region_map_and_slide` hook, so the exception path
+  reads only immutable globals and takes no task or shared-region lock;
+- a compact `brk=` field in the one-line summary (`SB`, `LA`, `X`), with
+  `sodesc`, `abn4`, `top3`, `objc` and `sig` shrunk to keep the line
+  under 1024 bytes. The key S5r fields (`brk`, `sb`, `alive` and the
+  native trust summary) precede the bulky S5p text, so an unexpectedly
+  long line truncates only the latter. The exception is still delivered
+  unchanged.
+
+No daemon, trust, seed, storage or boot-argument change is part of S5r.
+
+Kernel `6bb12a969e34a1a8c3637f5e90164da43dbbd533fa57d63e9c272d5b9409152f`
+(51,822,592 bytes) is the final prelinked build. The exact-kernel audit
+`storage-abi-6bb12a96` PASSes (190 slots, 181 bindings, native 4K) and the
+ABI test PASSes; **no kernel build followed that audit**. Payload
+`3408ed68…` (83,886,080 bytes) keeps seed `9303e3fc…`, trust `7416ca4f…`
+and the root-owned watchdogd policy; BOOT `241cc740…` (85,688,320 bytes)
+passes 18/18 with `only_ramdisk_differs=true`, first 4 KiB `483d13ba…`
+and xz `2917964b…`. The host dyld-cache reader was also validated
+against the SystemOS image: the numbered `dyld_shared_cache_arm64.NN`
+files extract read-only from the image with 7z, and the reader resolves
+the SpringBoard framework (`.25`), libdispatch (`.05`) and
+CoreFoundation (`.03`) image bases. The `.symbols` file is the separate
+LZBITMAP/decmpfs payload and needs the Mac for local-symbol lookup.
+The host suites passed: the block suite 528 adapter, 29 verified-read and
+47 core + 35 mutation controls; the eMMC core 221 scenarios/137 mutation
+controls; the probe 196/100.
