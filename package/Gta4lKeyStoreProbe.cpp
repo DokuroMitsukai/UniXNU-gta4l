@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Board-local lifecycle for the catalog AppleKeyStoreState component.
+//
+// This is deliberately narrower than the reference probe it is adapted from
+// (xVanTuring/UniXNU-tb128fu a9c3863 package/KeyStoreProbe.cpp): it publishes
+// the owned AppleKeyStore only for an explicit ephemeral offline fixture.  It
+// never loads or substitutes AppleSEPKeyStore, never supplies a key, keybag,
+// passcode or data-protection operation, and never writes boot-progress
+// extension rows.  The component itself refuses every selector outside the
+// qualified state/bookkeeping set and supplies no secure storage.
+//
+// The publication gate requires all of:
+//   offline-key-events=1  - explicit request for this offline probe
+//   sheng-aks=1           - state answers enabled by the component
+//   /chosen/ephemeral-storage == u32 1
+//   offline-keystore absent/0
+//   no AppleKeyStore metaclass already registered
+//
+// The service is not published at all when any gate fails.  Counters are
+// read-only observations for the panic suffix; nothing here changes policy.
+#include <IOKit/IOService.h>
+#include <IOKit/IODeviceTreeSupport.h>
+#include <libkern/c++/OSKext.h>
+#include <libkern/c++/OSMetaClass.h>
+#include <libkern/c++/OSData.h>
+#include <libkern/c++/OSSymbol.h>
+#include <pexpert/pexpert.h>
+#include <mach/kmod.h>
+#include <stdarg.h>
+#include <stdint.h>
+
+extern kmod_info_t g_kernel_kmod_info;
+extern "C" void native_keyevents_static_init(void)
+    __asm__("__GLOBAL__sub_I_NativeKeyStoreEvents.cpp");
+extern "C" IOService *native_keyevents_allocate(void);
+
+extern "C" {
+volatile uint32_t native_keyevents_stage;
+volatile uint32_t native_keyevents_refused_opens;
+volatile int native_keyevents_status = -1;
+volatile uint64_t native_keyevents_service;
+
+volatile uint32_t native_aks_opens;
+volatile uint32_t native_aks_calls;
+volatile uint32_t native_aks_errors;
+volatile uint32_t native_aks_last_selector = UINT32_MAX;
+volatile int32_t native_aks_last_status;
+
+static volatile uint32_t aks_selector_calls[128];
+static volatile uint32_t aks_selector_errors[128];
+static volatile int32_t aks_selector_status[128];
+
+void
+native_keyevents_open_refused(void)
+{
+	native_keyevents_refused_opens = native_keyevents_refused_opens + 1;
+}
+
+// sheng-aks=1 enables the state answers.  It is cached because this is read
+// from every user-client open.
+bool
+native_aks_state_enabled(void)
+{
+	static int cached = -1;
+
+	if (cached < 0) {
+		unsigned value = 0;
+
+		cached = PE_parse_boot_argn("sheng-aks", &value,
+		    sizeof(value)) && value == 1;
+	}
+	return cached == 1;
+}
+
+// sheng-aks-sls=<0..7> overrides the reported lock state.  The default is
+// 0 (unlocked), matching the reference state convention; 3 is MobileKeyBag's
+// "no passcode" value and is available only as an explicit diagnostic.
+uint32_t
+native_aks_lock_state(void)
+{
+	static int cached = -1;
+
+	if (cached < 0) {
+		unsigned value = 0;
+
+		if (!PE_parse_boot_argn("sheng-aks-sls", &value,
+		    sizeof(value)) || value > 7) {
+			value = 0;
+		}
+		cached = (int)value;
+	}
+	return (uint32_t)cached;
+}
+
+void
+native_aks_opened(void)
+{
+	native_aks_opens = native_aks_opens + 1;
+}
+
+void
+native_aks_call(uint32_t selector, int32_t result)
+{
+	native_aks_calls = native_aks_calls + 1;
+	native_aks_last_selector = selector;
+	native_aks_last_status = result;
+	if (result != 0) {
+		native_aks_errors = native_aks_errors + 1;
+	}
+	if (selector < 128) {
+		aks_selector_calls[selector] = aks_selector_calls[selector] + 1;
+		aks_selector_status[selector] = result;
+		if (result != 0) {
+			aks_selector_errors[selector] =
+			    aks_selector_errors[selector] + 1;
+		}
+	}
+}
+
+static unsigned
+aks_appendf(char *out, unsigned capacity, unsigned at, const char *format, ...)
+{
+	va_list arguments;
+	int written;
+
+	if (at >= capacity) {
+		return capacity;
+	}
+	va_start(arguments, format);
+	written = vsnprintf(out + at, capacity - at, format, arguments);
+	va_end(arguments);
+	if (written < 0) {
+		return capacity;
+	}
+	if ((unsigned)written >= capacity - at) {
+		return capacity;
+	}
+	return at + (unsigned)written;
+}
+
+// Bounded, read-only text for the panic suffix.  Only selectors that were
+// actually called are listed, at most four, with the state selectors first.
+unsigned
+native_aks_summary(char *out, unsigned capacity)
+{
+	static const uint32_t preferred[] = {7, 14, 17, 35, 101, 102};
+	unsigned at = 0, listed = 0;
+
+	if (out == nullptr || capacity == 0) {
+		return 0;
+	}
+	out[0] = 0;
+	at = aks_appendf(out, capacity, at, "%u/%d/%u/%u/%u/%u",
+	    native_keyevents_stage, (int)native_keyevents_status,
+	    native_keyevents_refused_opens, native_aks_opens,
+	    native_aks_calls, native_aks_errors);
+	if (native_aks_last_selector == UINT32_MAX) {
+		at = aks_appendf(out, capacity, at, " last=none");
+	} else {
+		at = aks_appendf(out, capacity, at, " last=%u/%x",
+		    native_aks_last_selector, (unsigned)native_aks_last_status);
+	}
+	at = aks_appendf(out, capacity, at, " sel=");
+	for (unsigned i = 0; i < sizeof(preferred) / sizeof(preferred[0]); ++i) {
+		uint32_t selector = preferred[i];
+
+		if (aks_selector_calls[selector] == 0) {
+			continue;
+		}
+		at = aks_appendf(out, capacity, at, "%s%u:%u/%u",
+		    listed++ ? "," : "", selector,
+		    aks_selector_calls[selector], aks_selector_errors[selector]);
+	}
+	return at;
+}
+
+static void
+native_keyevents_probe_once(void)
+{
+	unsigned enabled = 0, state = 0, original = 0;
+
+	if (native_keyevents_stage != 0) {
+		return;
+	}
+	if (!PE_parse_boot_argn("offline-key-events", &enabled,
+	    sizeof(enabled)) || enabled != 1) {
+		return;
+	}
+	if (!PE_parse_boot_argn("sheng-aks", &state, sizeof(state)) ||
+	    state != 1) {
+		return;
+	}
+	native_keyevents_stage = 1;
+	native_keyevents_status = kIOReturnNotPermitted;
+	PE_parse_boot_argn("offline-keystore", &original, sizeof(original));
+	if (original != 0) {
+		return;
+	}
+
+	// The stand-in answers only for an explicitly ephemeral fixture.  Reading
+	// /chosen directly keeps the check on the actual handoff, not on a
+	// fabricated device-tree node.
+	IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+	if (chosen == nullptr) {
+		native_keyevents_status = kIOReturnNoDevice;
+		return;
+	}
+	OSData *data = OSDynamicCast(OSData, chosen->getProperty("ephemeral-storage"));
+	uint32_t ephemeral = 0;
+
+	if (data != nullptr && data->getLength() == sizeof(ephemeral)) {
+		memcpy(&ephemeral, data->getBytesNoCopy(), sizeof(ephemeral));
+	}
+	OSSafeReleaseNULL(chosen);
+	if (ephemeral != 1) {
+		native_keyevents_status = kIOReturnNotPermitted;
+		return;
+	}
+
+	const OSSymbol *name = OSSymbol::withCString("AppleKeyStore");
+	bool absent = name != nullptr &&
+	    OSMetaClass::getMetaClassWithName(name) == nullptr;
+
+	OSSafeReleaseNULL(name);
+	if (!absent) {
+		native_keyevents_status = kIOReturnExclusiveAccess;
+		return;
+	}
+
+	IOService *provider = IOService::getResourceService();
+	if (provider == nullptr) {
+		native_keyevents_status = kIOReturnNoDevice;
+		return;
+	}
+
+	void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
+	if (handle == nullptr) {
+		native_keyevents_status = kIOReturnNoMemory;
+		return;
+	}
+	native_keyevents_static_init();
+	native_keyevents_status = OSMetaClass::postModLoad(handle);
+	if (native_keyevents_status != 0) {
+		return;
+	}
+	native_keyevents_stage = 2;
+
+	IOService *service = native_keyevents_allocate();
+	bool initialized = service != nullptr && service->init();
+	bool attached = initialized && service->attach(provider);
+	bool started = attached && service->start(provider);
+
+	if (!started) {
+		if (attached) {
+			service->detach(provider);
+		}
+		OSSafeReleaseNULL(service);
+		native_keyevents_status = kIOReturnError;
+		return;
+	}
+	native_keyevents_service = (uintptr_t)service;
+	native_keyevents_status = kIOReturnSuccess;
+	native_keyevents_stage = 3;
+}
+}  // extern "C"
+
+// Called from the board display probe before the display lifecycle.  It is a
+// real definition so the archive is linked; the function itself is inert
+// unless the complete gate above is satisfied.
+extern "C" void
+native_keyevents_probe(void)
+{
+	native_keyevents_probe_once();
+}

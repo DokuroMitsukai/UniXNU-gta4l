@@ -2000,6 +2000,94 @@ def test_diagnostic_contract(_base):
     print('PASS diagnostic family and block-token contract cases')
 
 
+def test_s5n_growth_policy(base):
+    module = load_builder(FAKE_CHECKER)
+    dbr = base / 'owner-data-64.dbr'
+    dbr.write_bytes(struct.pack('<8sIIQQ', b'DBRDISK1', 1, 4096,
+                                67108864, 0))
+    policy_bytes = plistlib.dumps({'com.apple.watchdogd': True},
+                                  fmt=plistlib.FMT_BINARY)
+    policy_sha = hashlib.sha256(policy_bytes).hexdigest()
+    policy = {
+        'path': '/private/var/db/com.apple.xpc.launchd/disabled.plist',
+        'plist': {'com.apple.watchdogd': True},
+        'uid': 0, 'gid': 0, 'mode': '0644',
+        'bytes': len(policy_bytes), 'sha256': policy_sha,
+        'tree_added': ['/db/com.apple.xpc.launchd/disabled.plist'],
+        'tree_removed': [], 'tree_changed': [],
+        'builder_report_sha256': '0' * 64,
+    }
+    seed = {
+        'bytes': 67108864, 'sha256': 'a' * 64,
+        'source_regular_files': module.S5N_SEED_REGULAR_FILES,
+        'source_regular_bytes': module.S5N_SEED_REGULAR_BYTES,
+        'os_inputs_modified': False,
+        'growth': {
+            'source_raw_sha256': module.S5N_SEED_RAW_SHA256,
+            'pre_policy_raw_sha256': module.BASE_SEED_RAW_SHA256,
+            'target_logical_bytes': 67108864,
+            'apfs_container_bytes': 67108864,
+            'volume_uuid_preserved': True,
+            'tree_added': [], 'tree_removed': [], 'tree_changed': [],
+        },
+        'launchd_disabled': policy,
+    }
+    report = {
+        'source_raw_sha256': module.S5N_SEED_RAW_SHA256,
+        'pre_policy_raw_sha256': module.BASE_SEED_RAW_SHA256,
+        'pre_policy_tree_delta': {
+            'added': ['/db/com.apple.xpc.launchd/disabled.plist'],
+            'removed': [], 'changed': [],
+        },
+        'output_raw_sha256': 'a' * 64,
+        'output_raw_logical_bytes': 67108864,
+        'output_dbr_sha256': hashlib.sha256(dbr.read_bytes()).hexdigest(),
+        'source_regular_files': module.S5N_SEED_REGULAR_FILES,
+        'source_regular_bytes': module.S5N_SEED_REGULAR_BYTES,
+        'tree_added': [], 'tree_removed': [], 'tree_changed': [],
+        'policy': {key: value for key, value in policy.items()
+                   if key not in ('tree_added', 'tree_removed',
+                                  'tree_changed',
+                                  'builder_report_sha256')},
+        'policy_bytes_sha256': policy_sha,
+        'run_as_uid': 501,
+        'mounted_with_owners': True,
+    }
+    module.check_launchd_watchdog_policy(seed, report, '0' * 64, dbr,
+                                         's5n-growth')
+    print('PASS S5n-grown seed accepts the unchanged watchdogd policy')
+
+    changed = json.loads(json.dumps(report))
+    changed['tree_added'] = ['/evil']
+    try:
+        module.check_launchd_watchdog_policy(seed, changed, '0' * 64, dbr,
+                                             's5n-growth')
+    except SystemExit as error:
+        assert 'preserve the whole file tree' in str(error), error
+    else:
+        raise AssertionError('a changed growth tree was accepted')
+    missing = json.loads(json.dumps(report))
+    missing['pre_policy_tree_delta']['added'] = []
+    try:
+        module.check_launchd_watchdog_policy(seed, missing, '0' * 64, dbr,
+                                             's5n-growth')
+    except SystemExit as error:
+        assert 'historical delta' in str(error), error
+    else:
+        raise AssertionError('missing historical policy delta accepted')
+    no_uuid = json.loads(json.dumps(seed))
+    no_uuid['growth']['volume_uuid_preserved'] = False
+    try:
+        module.check_launchd_watchdog_policy(no_uuid, report, '0' * 64,
+                                             dbr, 's5n-growth')
+    except SystemExit as error:
+        assert 'volume UUID' in str(error), error
+    else:
+        raise AssertionError('lost volume UUID accepted')
+    print('PASS S5n-grown seed refuses a changed tree, missing '
+          'pre-policy delta and lost UUID')
+
+
 def main():
     tests = (test_explicit_kernel, test_default_kernel, test_missing_kernel,
              test_emmc_probe_4, test_emmc_probe_5, test_emmc_probe_6,
@@ -2022,6 +2110,7 @@ def main():
              test_emmc_block_3_root_data,
              test_emmc_block_3_root_data_rejects_raw,
              test_emmc_block_3_root_data_launchd_policy,
+             test_s5n_growth_policy,
              test_emmc_block_3_live,
              test_partobs_rejects_early_panic_fixture,
              test_partcmp_rejects_early_panic_fixture,

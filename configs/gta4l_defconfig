@@ -11,11 +11,11 @@ CONFIG_XNU_SHENG_PMGR=y
 # PERSONALITY_CFLAGS; the archive is force-loaded below and the adapter still
 # requires report mode gta4l-emmc-block=1 before any MMIO.
 CONFIG_XNU_NATIVE_GTA4L_EMMC_BLOCK=y
-CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/gta4l-sdhci-snapshot/libGta4lSdhciSnapshot.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcCore.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcProbe.a -Wl,-force_load,{tree}/build/gta4l-emmc-block/libGta4lEmmcBlock.a"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/gta4l-sdhci-snapshot/libGta4lSdhciSnapshot.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcCore.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcProbe.a -Wl,-force_load,{tree}/build/gta4l-emmc-block/libGta4lEmmcBlock.a -Wl,-force_load,{tree}/build/gta4l-key-store/libGta4lKeyStore.a"
 CONFIG_XNU_DT_PANIC_REGION=y
 CONFIG_XNU_SOURCE_CORECRYPTO14=y
 CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
-CONFIG_XNU_OWNER_DATA_VOLUME_UUID="04769D26-2CA0-4825-B443-E2E5F88300F2"
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="A3168F05-0F99-42FE-AA9F-F0276C1AFBB1"
 # S5d: the owner root path uses the gta4l eMMC window provider, not VirtIO.
 # The block archive forced-loaded above supplies native_verified_block_*;
 # the shared gate skips the VirtIO probe archive for this provider.
@@ -23,3 +23,23 @@ CONFIG_XNU_VERIFIED_ROOT_PROBE=y
 CONFIG_XNU_OWNER_ROOT_AUDIT=y
 CONFIG_XNU_OWNER_ROOT_TRUST=y
 CONFIG_XNU_VERIFIED_BLOCK_PROVIDER="gta4l-emmc"
+
+# S5s/S5t owner Data and display configuration. The Data mount uses the
+# qualified NativeRamBlock provider and the approved seed UUID; the OS root
+# window is selected separately by the ADT root_match_volume_uuid. The
+# Legacy display is the original class on the real GOP framebuffer. The key
+# store archive is force-loaded so its probe and the catalog component are
+# present; the runtime gate still requires an ephemeral handoff.
+CONFIG_XNU_SOURCE_PTHREAD=y
+CONFIG_XNU_TRUST_CACHE_RUNTIME=y
+CONFIG_XNU_SOURCE_MOCKFS=y
+CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
+CONFIG_XNU_NATIVE_AES=y
+CONFIG_XNU_NATIVE_RAM_BLOCK=y
+CONFIG_XNU_OWNER_CACHE_MOUNT=y
+CONFIG_XNU_OWNER_CACHE_STARTUP=y
+CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
+CONFIG_XNU_OWNER_CACHE_CARRIER=n
+CONFIG_XNU_OWNER_BOOT_MANIFEST=y
+CONFIG_XNU_OWNER_DATA_MOUNT=y
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y

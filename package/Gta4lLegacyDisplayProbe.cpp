@@ -16,10 +16,15 @@
 #include <libkern/c++/OSSerialize.h>
 #include <libkern/c++/OSData.h>
 #include <kern/task.h>
+#include <kern/thread.h>
 #include <sys/proc.h>
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
+#include <stdarg.h>
+#include <stdint.h>
+extern "C" void native_keyevents_probe(void);
+extern "C" char *proc_best_name(struct proc *);
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
@@ -303,16 +308,36 @@ void native_legacy_registration_observed(IOService *display) {
     }
     OSSafeReleaseNULL(xml);
 }
+// The open attempt and its returned status are recorded independently of the
+// interposed client so a failed open (for example, a refused user client) is
+// visible instead of disappearing behind the successful-client table.
+enum {kOpenRecords=8};
+struct PendingOpen {void *thread;int pid;uint32_t type;char name[16];};
+struct OpenRecord {int pid;uint32_t type;int status;char name[16];char cls[24];};
+static PendingOpen pendingOpens[kOpenRecords];
+static OpenRecord openRecords[kOpenRecords];
+static OpenRecord lastOpenFailure;
+static bool lastOpenFailureValid;
+static uint32_t pendingOpenNext,openAttempts,openFailures;
+static uint32_t recordOverflow(uint32_t total,uint32_t kept) {return total>kept?total-kept:0;}
 void native_legacy_client_enter(task_t task,uint32_t type) {
     native_legacy_client_calls=native_legacy_client_calls+1;native_legacy_client_task=(uintptr_t)task;
-    native_legacy_client_type=type;native_legacy_client_pid=task?proc_pid((proc_t)get_bsdtask_info(task)):0;
+    proc_t proc=task?(proc_t)get_bsdtask_info(task):nullptr;
+    int pid=proc?proc_pid(proc):0;
+    const char *name=proc?proc_best_name(proc):nullptr;
+    native_legacy_client_type=type;native_legacy_client_pid=pid;
+    PendingOpen &pending=pendingOpens[pendingOpenNext++%kOpenRecords];
+    pending.thread=current_thread();pending.pid=pid;pending.type=type;
+    if(name)strlcpy(pending.name,name,sizeof(pending.name));else pending.name[0]=0;
 }
 // Every framebuffer user client seen (object, pid), with what it does: the original client's vtable is copied and two entries (externalMethod, slot 168,
 // and registerNotificationPort(port,type,refCon), slot 175) are pointed at wrappers that count and forward to the original function. The original code
 // is not touched; only this object's vptr names the copy. XNU's ARM64 vptr points at slot 0 (the original code dispatches with ldr x8,[vptr,#slot*8]).
 enum {kSeenClients=8,kSelectors=96,kRegEvents=8,kVtableSlots=256};
 struct ClientStat {
-    uintptr_t object;int pid;uint32_t calls,fails;uint32_t selector_calls[kSelectors],selector_fails[kSelectors],selector_status[kSelectors];
+    uintptr_t object;int pid;uint32_t type;char name[16];uint32_t calls,fails;
+    uint32_t selector_calls[kSelectors],selector_fails[kSelectors],selector_status[kSelectors];
+    uint32_t first_fail_selector,first_fail_status,selector_overflow;
     unsigned regs;struct {uint32_t type;uint64_t port;uint32_t ref,status;} reg[kRegEvents];
     uint64_t sel6_first[3],sel6_last[3];uint32_t sel6_distinct;uint64_t sel6_seen[8][3];uint32_t sel6_calls[8],sel6_fails[8],sel6_status[8];
     uint32_t seq_count;struct {uint32_t a,b,c,status,done,presented;} seq[24];
@@ -345,6 +370,8 @@ static IOReturn wrappedExternal(IOUserClient *client,uint32_t selector,IOExterna
         }
         ++stat->calls;if(status)++stat->fails;
         if(selector<kSelectors){++stat->selector_calls[selector];if(status)++stat->selector_fails[selector];stat->selector_status[selector]=(uint32_t)status;}
+        else ++stat->selector_overflow;
+        if(status && stat->first_fail_selector==UINT32_MAX){stat->first_fail_selector=selector;stat->first_fail_status=(uint32_t)status;}
     }
     return status;
 }
@@ -354,7 +381,7 @@ static IOReturn wrappedRegister(IOUserClient *client,mach_port_t port,UInt32 typ
     if(stat && stat->regs<kRegEvents){auto &e=stat->reg[stat->regs++];e.type=type;e.port=(uint64_t)(uintptr_t)port;e.ref=refCon;e.status=(uint32_t)status;}
     return status;
 }
-static void interpose(IOUserClient *client,int pid) {
+static void interpose(IOUserClient *client,int pid,uint32_t type,const char *name) {
     if(seenClientCount>=kSeenClients)return;
     ClientStat &stat=seenClients[seenClientCount];
     memset(&stat,0,sizeof stat);
@@ -362,7 +389,10 @@ static void interpose(IOUserClient *client,int pid) {
     uintptr_t *copy=static_cast<uintptr_t *>(IOMalloc(kVtableSlots*sizeof(uintptr_t)));
     if(!copy)return;
     memcpy(copy,vtable,kVtableSlots*sizeof(uintptr_t));
-    stat.object=(uintptr_t)client;stat.pid=pid;stat.original_external=copy[168];stat.original_register=copy[175];
+    stat.object=(uintptr_t)client;stat.pid=pid;stat.type=type;
+    if(name)strlcpy(stat.name,name,sizeof(stat.name));
+    stat.first_fail_selector=UINT32_MAX;stat.first_fail_status=0;
+    stat.original_external=copy[168];stat.original_register=copy[175];
     copy[168]=(uintptr_t)&wrappedExternal;copy[175]=(uintptr_t)&wrappedRegister;
     ++seenClientCount;
     *reinterpret_cast<uintptr_t **>(client)=copy;
@@ -374,6 +404,67 @@ extern "C" unsigned native_legacy_state_words(char *out,unsigned cap) {
     if(!object)return 0;
     unsigned at=snprintf(out,cap,"d+5808:");
     for(unsigned o=5808;o<5872 && at+16<cap;o+=4){uint32_t v;memcpy(&v,object+o,4);at+=snprintf(out+at,cap-at," %x",v);}
+    return at;
+}
+// Bounded panic-time display/client summary.  It reads the same immutable
+// counters as native_legacy_clients_dump but never walks the vtable or calls
+// back into the original code.  Raw object pointers are deliberately omitted:
+// the pid/name/type and selector result are the actionable fields.
+static unsigned diagAppendf(char *out,unsigned cap,unsigned at,const char *format,...) {
+    va_list arguments;int written;
+    if(at>=cap)return cap;
+    va_start(arguments,format);
+    written=vsnprintf(out+at,cap-at,format,arguments);
+    va_end(arguments);
+    if(written<0)return cap;
+    if((unsigned)written>=cap-at)return cap;
+    return at+(unsigned)written;
+}
+static bool selBetter(const ClientStat *client,uint32_t a,uint32_t b) {
+    bool af=client->selector_fails[a]!=0,bf=client->selector_fails[b]!=0;
+    if(af!=bf)return af;
+    if(client->selector_calls[a]!=client->selector_calls[b])return client->selector_calls[a]>client->selector_calls[b];
+    return a<b;
+}
+extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
+    if(!out || !cap)return 0;
+    out[0]=0;unsigned at=0;
+    at=diagAppendf(out,cap,at,"%u/%d/%u/%u/%u/%u/%u %ux%u s%d/%u p%u/%u w%u/%u/%u f%u v%llu/%u/%llu/%llu/%llu/%llu/%llu x%x/%llu/%u",
+        native_legacy_stage,native_legacy_meta_status,native_legacy_init_result,native_legacy_start_result,
+        native_legacy_probe_match,native_legacy_dt_attached,native_legacy_released,
+        native_legacy_gop_width,native_legacy_gop_height,native_legacy_surface_status,native_legacy_surface_found,
+        native_legacy_prepare_calls,native_legacy_prepare_failures,
+        native_legacy_swap_validation_calls,native_legacy_swap_accepted_count,native_legacy_swap_rejected_count,
+        native_legacy_frame_count,(unsigned long long)native_legacy_vsync_sent,native_legacy_vsync_hz,
+        (unsigned long long)vsyncEvents[0],(unsigned long long)vsyncEvents[2],(unsigned long long)vsyncEvents[3],
+        (unsigned long long)vsyncEvents[4],(unsigned long long)vsyncEvents[5],
+        (unsigned)native_legacy_transfer_status,(unsigned long long)native_legacy_transfer_bytes,
+        native_legacy_retirement_calls);
+    at=diagAppendf(out,cap,at," cli=%u/%u",openAttempts,openFailures);
+    if(!seenClientCount) {
+        at=diagAppendf(out,cap,at," none");
+    } else {
+        const ClientStat *top=&seenClients[0];
+        for(unsigned i=1;i<seenClientCount;++i)if(seenClients[i].calls>top->calls)top=&seenClients[i];
+        at=diagAppendf(out,cap,at," %d:%.12s:%u:%u/%u",top->pid,top->name[0]?top->name:"?",top->type,top->calls,top->fails);
+        const ClientStat *failed=nullptr;
+        for(unsigned i=0;i<seenClientCount;++i)if(seenClients[i].first_fail_selector!=UINT32_MAX){failed=&seenClients[i];break;}
+        if(top->first_fail_selector!=UINT32_MAX)failed=top;
+        if(failed)at=diagAppendf(out,cap,at," ff=%d:%u:%x",failed->pid,failed->first_fail_selector,failed->first_fail_status);
+        else at=diagAppendf(out,cap,at," ff=none");
+        uint32_t order[kSelectors];unsigned count=0;
+        for(uint32_t selector=0;selector<kSelectors;++selector)if(top->selector_calls[selector])order[count++]=selector;
+        for(unsigned i=1;i<count;++i){uint32_t key=order[i];unsigned j=i;while(j&&selBetter(top,key,order[j-1])){order[j]=order[j-1];--j;}order[j]=key;}
+        at=diagAppendf(out,cap,at," sel=");
+        if(!count)at=diagAppendf(out,cap,at,"none");
+        for(unsigned i=0;i<count && i<2;++i){
+            uint32_t selector=order[i];
+            at=diagAppendf(out,cap,at,"%s%u:%u/%u/%x",i?",":"",selector,top->selector_calls[selector],top->selector_fails[selector],top->selector_status[selector]);
+        }
+        if(top->selector_overflow)at=diagAppendf(out,cap,at," ov=%u",top->selector_overflow);
+    }
+    if(lastOpenFailureValid)at=diagAppendf(out,cap,at," fo=%d:%.12s:%u:%x",lastOpenFailure.pid,lastOpenFailure.name[0]?lastOpenFailure.name:"?",lastOpenFailure.type,(unsigned)lastOpenFailure.status);
+    if(openAttempts>kOpenRecords)at=diagAppendf(out,cap,at," oo=%u",recordOverflow(openAttempts,kOpenRecords));
     return at;
 }
 extern "C" unsigned native_legacy_clients_dump(char *out,unsigned cap) {
@@ -400,7 +491,19 @@ extern "C" unsigned native_legacy_clients_dump(char *out,unsigned cap) {
     return at;
 }
 void native_legacy_client_observed(IOReturn status,IOUserClient *client) {
-    if(client && !status)interpose(client,native_legacy_client_pid);
+    void *thread=current_thread();PendingOpen *pending=nullptr;
+    for(unsigned i=0;i<kOpenRecords;++i)if(pendingOpens[i].thread==thread){pending=&pendingOpens[i];break;}
+    int pid=pending?pending->pid:native_legacy_client_pid;
+    uint32_t type=pending?pending->type:native_legacy_client_type;
+    char name[16];name[0]=0;if(pending)strlcpy(name,pending->name,sizeof(name));
+    if(pending)pending->thread=nullptr;
+    OpenRecord &record=openRecords[openAttempts%kOpenRecords];
+    record.pid=pid;record.type=type;record.status=(int)status;strlcpy(record.name,name,sizeof(record.name));
+    record.cls[0]=0;
+    if(client){const OSMetaClass *meta=client->getMetaClass();const char *cls=meta?meta->getClassName():nullptr;if(cls)strlcpy(record.cls,cls,sizeof(record.cls));}
+    ++openAttempts;
+    if(status){++openFailures;lastOpenFailure=record;lastOpenFailureValid=true;}
+    if(client && !status)interpose(client,pid,type,name);
     native_legacy_client_status=status;native_legacy_client_object=(uintptr_t)client;
     if(client)strlcpy(native_legacy_client_class,client->getMetaClass()->getClassName(),sizeof(native_legacy_client_class));
     native_legacy_client_checkpoint();
@@ -463,6 +566,10 @@ __attribute__((noreturn,noinline)) void native_legacy_backend_guard(unsigned slo
 }
 void native_legacy_display_probe(void);
 void native_legacy_display_probe(void) {
+    // The key-store gate is independent of the display stage and has its own
+    // one-shot guard.  It is inert unless its complete ephemeral-only boot
+    // contract is present.
+    native_keyevents_probe();
     // The registration path and optional original-userclient inspection both
     // reach this boot-thread entry. Run class constructors only once; a second
     // postModLoad would attempt to register the same metaclasses again.

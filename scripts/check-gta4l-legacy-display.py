@@ -43,6 +43,9 @@ parser.add_argument('--reference', type=Path,
 parser.add_argument('--build', type=Path, default=BUILD)
 parser.add_argument('--output', type=Path,
                     default=DEVICE_ROOT / 'out/gta4l/legacy-display-check.json')
+parser.add_argument('--require-key-store', action='store_true',
+                    help='also require the S5t AppleKeyStoreState archive, '
+                         'symbols and panic field')
 args = parser.parse_args()
 
 sys.path.insert(0, str(PRELINK))
@@ -204,14 +207,48 @@ def main():
     for name in ('_native_legacy_display_probe',
                  '_native_legacy_display_late_probe',
                  '_native_legacy_vsync_sent',
+                 '_native_legacy_diagnostics',
                  '_gta4l_legacy_display_summary',
                  '_boot_progress_prepare_scanout'):
         require(name in found, f'final kernel lacks {name}')
     require(found['_native_legacy_display_probe'][0] != 0 and
             found['_native_legacy_display_late_probe'][0] != 0,
             'final kernel display probe symbols are not real definitions')
-    require(b'dsp=%s brk=%s ' in kernel.read_bytes(),
-            'final kernel panic summary lacks the display field')
+    require(b'dsp=%s wait=%s brk=%s ' in kernel.read_bytes(),
+            'final kernel panic summary lacks the display/wait fields')
+    key_store_info = None
+    if args.require_key_store:
+        for name in ('_native_keyevents_probe', '_native_aks_summary',
+                     '_native_aks_state_enabled',
+                     '_native_aks_encode_state',
+                     '_native_keyevents_allocate'):
+            require(name in found, f'final kernel lacks {name}')
+        require(b' aks=' in kernel.read_bytes(),
+                'final kernel panic summary lacks the AKS field')
+        key_store_build = build.parent / 'gta4l-key-store'
+        key_store_report = key_store_build / 'build-report.json'
+        key_store_archive = key_store_build / 'libGta4lKeyStore.a'
+        for path in (key_store_report, key_store_archive):
+            require(path.is_file(), f'missing key-store input: {path}')
+        key_store = json.loads(key_store_report.read_text())
+        require(key_store.get('key_store_linked') is True,
+                'key-store report is a bootstrap stub')
+        require(key_store.get('ephemeral_only') is True and
+                key_store.get('original_sep_load') is False and
+                key_store.get('secure_storage') is False,
+                'key-store report weakens the safety boundary')
+        require(key_store.get('archive', {}).get('sha256') ==
+                sha(key_store_archive),
+                'key-store archive hash does not match its report')
+        key_store_info = {
+            'linked': True,
+            'archive_sha256': sha(key_store_archive),
+            'report_sha256': sha(key_store_report),
+            'ephemeral_only': True,
+            'original_sep_load': False,
+            'secure_storage': False,
+            'service_published_at_runtime': False,
+        }
 
     result = {
         'schema_version': 1,
@@ -230,6 +267,7 @@ def main():
         'original_family_unchanged': True,
         'probe_symbols_present': True,
         'panic_display_field_present': True,
+        'key_store': key_store_info,
         'original_instructions_modified': False,
         'display_presented': False,
         'hardware_tested': False,
@@ -237,7 +275,8 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + '\n')
     print('PASS: final kernel keeps the exact original display family and '
-          'carries the qualified S5s probe and panic field')
+          'carries the qualified display probe, panic fields' +
+          (' and key-store archive' if key_store_info else ''))
     print(json.dumps(result, indent=2))
 
 

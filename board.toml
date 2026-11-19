@@ -9,7 +9,7 @@ description = "Samsung Galaxy Tab A7 10.4 (2020)"
 kit = "gta4l"
 
 [components]
-include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer"]
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "AppleKeyStoreState"]
 
 [kernel]
 defconfig = "gta4l_defconfig"
@@ -39,6 +39,15 @@ archives = [
   # The shared build force-loads build/native-legacy-display when
   # CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y and re-verifies this report.
   "build-gta4l-legacy-display.py",
+  # S5t: ephemeral-only AppleKeyStoreState behind the board gate.  It is
+  # inert unless offline-key-events=1 sheng-aks=1 and the handoff declares
+  # ephemeral storage; no SEP load, keys, keybag or secure storage.
+  "build-gta4l-key-store.py",
+  # The catalog recipe is listed so the kernel archive planner sees the
+  # component.  The board key-store archive above carries the late object
+  # with its automatic initializer removed; it is linked first, so the
+  # catalog archive's original initializer is not pulled into this kernel.
+  "component:AppleKeyStoreState",
 ]
 
 [device_tree]
