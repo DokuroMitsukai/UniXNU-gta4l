@@ -43,7 +43,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  #if CONFIG_EXCLAVES
  		if (task_inherit_conclave(old_task, new_task, imgp->ip_vp,
  		    (int64_t)imgp->ip_arch_offset) != KERN_SUCCESS) {
-@@ -5123,25 +5144,189 @@
+@@ -5123,25 +5144,231 @@
   * TODO:	Dynamic linker header address on stack is copied via suword()
   */
  /* Device diagnostic: total exec/exit activity for the boot deadline. */
@@ -79,6 +79,14 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +volatile int gta4l_sb_last_ns = 0;
 +volatile uint64_t gta4l_sb_last_code = 0;
 +static uint64_t gta4l_exit_ns_count[GTA4L_EXIT_NS];
++/* Jetsam is OS_REASON_JETSAM (namespace 1); its subcode is a
++ * JETSAM_REASON_* value 1-15 or 100 for the CPU limit. */
++#define GTA4L_JETSAM_REASONS 16
++static uint64_t gta4l_jetsam_reason[GTA4L_JETSAM_REASONS];
++static uint64_t gta4l_jetsam_cpulimit;
++static char gta4l_jetsam_name[32] = "none";
++static int gta4l_jetsam_pid = -1;
++static uint64_t gta4l_jetsam_code;
 +static struct gta4l_exit_seen gta4l_abn_seen[GTA4L_EXIT_RING];
 +static int gta4l_abn_seen_count, gta4l_abn_seen_next;
 +static struct gta4l_exit_top gta4l_abn_top[GTA4L_EXIT_TOP];
@@ -136,6 +144,26 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +		dst[i] = (c >= 0x20 && c < 0x7f) ? (char)c : '.';
 +	}
 +	dst[n] = '\0';
++}
++
++/* Highest observed jetsam reason; 0 means none.  Codes 1-15 use their own
++ * slot and 100 (CPU limit) is counted separately. */
++static uint64_t
++gta4l_jetsam_top_reason(void)
++{
++	uint64_t top = 0;
++	unsigned i, reason = 0;
++
++	for (i = 0; i < GTA4L_JETSAM_REASONS; i++) {
++		if (gta4l_jetsam_reason[i] > top) {
++			top = gta4l_jetsam_reason[i];
++			reason = i;
++		}
++	}
++	if (gta4l_jetsam_cpulimit > top) {
++		reason = 100;
++	}
++	return reason;
 +}
 +
 +static void
@@ -224,6 +252,20 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 -	__atomic_fetch_add(&gta4l_exit_count, 1, __ATOMIC_RELAXED);
 +	__atomic_fetch_add(&gta4l_exit_ns_count[index], 1, __ATOMIC_RELAXED);
 +
++	if (ns == 1) {
++		if (code < GTA4L_JETSAM_REASONS) {
++			__atomic_fetch_add(&gta4l_jetsam_reason[code], 1,
++			    __ATOMIC_RELAXED);
++		} else if (code == 100) {
++			__atomic_fetch_add(&gta4l_jetsam_cpulimit, 1,
++			    __ATOMIC_RELAXED);
++		}
++		strlcpy(gta4l_jetsam_name, name,
++		    sizeof(gta4l_jetsam_name));
++		gta4l_jetsam_pid = pid;
++		gta4l_jetsam_code = code;
++	}
++
 +	if (strcmp(name, "SpringBoard") == 0) {
 +		__atomic_fetch_add(&gta4l_sb_exits, 1, __ATOMIC_RELAXED);
 +		gta4l_sb_last_status = status;
@@ -253,7 +295,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
  done:
-@@ -7974,50 +8161,224 @@
+@@ -7974,50 +8161,271 @@
  	gta4l_first_sample_valid = 1;
  }
  
@@ -295,6 +337,53 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	}
 +	proc_list_unlock();
 +	return pid;
++}
++
++/* Sample only the first thread's wait class.  proc_find supplies a proc
++ * reference, proc_lock plus proc_thread is the documented BSD pattern, and
++ * thread_reference keeps the thread alive while state/block_hint are read.
++ * No stack, wait event, turnstile, owner or user address is touched. */
++static int
++gta4l_proc_wait_class(const char *name, unsigned *hint, int *waiting)
++{
++	extern proc_t proc_find(int);
++	extern int proc_rele(proc_t);
++	extern thread_t proc_thread(proc_t);
++	extern void thread_reference(thread_t);
++	extern void thread_deallocate(thread_t);
++	extern void gta4l_thread_wait_class(thread_t, unsigned *, int *)
++	    __attribute__((weak_import));
++	proc_t p;
++	thread_t t = THREAD_NULL;
++	int pid;
++
++	pid = gta4l_proc_pid_named(name);
++	if (pid < 0) {
++		return 0;
++	}
++	p = proc_find(pid);
++	if (p == PROC_NULL) {
++		return 0;
++	}
++	proc_lock(p);
++	t = proc_thread(p);
++	if (t != THREAD_NULL) {
++		thread_reference(t);
++	}
++	proc_unlock(p);
++	if (t == THREAD_NULL) {
++		proc_rele(p);
++		return 0;
++	}
++	if (gta4l_thread_wait_class != NULL) {
++		gta4l_thread_wait_class(t, hint, waiting);
++	} else {
++		*hint = 255;
++		*waiting = 9;
++	}
++	thread_deallocate(t);
++	proc_rele(p);
++	return 1;
 +}
 +
  static void
@@ -929,3 +1018,34 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
 +	gta4l_brk_sr_base = sr->sr_base_address;
 +	gta4l_brk_sr_size = sr->sr_size;
 +}
+diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
+--- a/osfmk/kern/thread.c
++++ b/osfmk/kern/thread.c
+@@ -2031,6 +2031,27 @@
+ 	return;
+ }
+ 
++/*
++ * Board diagnostic: classify a thread's wait state for the deadline summary.
++ * Reads only state and block_hint under the thread lock; no stack, wait
++ * event, turnstile or owner is touched.
++ */
++void
++gta4l_thread_wait_class(thread_t thread, unsigned *hint, int *waiting)
++{
++	spl_t s;
++
++	if (thread == THREAD_NULL) {
++		return;
++	}
++	s = splsched();
++	thread_lock(thread);
++	*waiting = (thread->state & TH_WAIT) ? 1 : 0;
++	*hint = (unsigned)thread->block_hint;
++	thread_unlock(thread);
++	splx(s);
++}
++
+ kern_return_t
+ thread_info_internal(
+ 	thread_t                thread,

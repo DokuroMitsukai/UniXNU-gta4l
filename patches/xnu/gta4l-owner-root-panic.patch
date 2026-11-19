@@ -50,7 +50,7 @@ index 7ddd310..5c506b0 100644
  
  	muap.fname = uap->fname;
  	muap.argp = uap->argp;
-@@ -7888,6 +7914,134 @@ done:
+@@ -7888,6 +7914,150 @@ done:
  }
  #endif
  
@@ -69,12 +69,21 @@ index 7ddd310..5c506b0 100644
 +    __attribute__((weak_import));
 +extern void native_gta4l_emmc_window(unsigned, uint64_t *)
 +    __attribute__((weak_import));
++extern unsigned int memorystatus_level;
++extern unsigned int vm_page_free_count;
++extern unsigned int vm_page_wire_count;
++extern unsigned int vm_page_active_count;
++extern unsigned int vm_page_inactive_count;
++extern unsigned int vm_page_speculative_count;
++extern uint32_t c_segment_pages_compressed;
 +struct gta4l_deadline_sample {
 +	uint64_t ram_ready, ram_reads, ram_writes, ram_failures;
 +	uint64_t emmc_requests, emmc_blocks;
 +	uint64_t verify_spans, verify_bytes;
 +	uint64_t repeat, last_lba, hot_lba, hot_count;
 +	uint64_t uptime;
++	unsigned int mem_free, mem_wire, mem_active, mem_inactive;
++	unsigned int mem_spec, mem_compressed, mem_level;
 +	int procs;
 +};
 +static struct gta4l_deadline_sample gta4l_first_sample;
@@ -102,6 +111,13 @@ index 7ddd310..5c506b0 100644
 +		native_gta4l_emmc_activity2(&s->verify_spans, &s->verify_bytes,
 +		    &s->repeat, &s->last_lba, &s->hot_lba, &s->hot_count);
 +	}
++	s->mem_free = vm_page_free_count;
++	s->mem_wire = vm_page_wire_count;
++	s->mem_active = vm_page_active_count;
++	s->mem_inactive = vm_page_inactive_count;
++	s->mem_spec = vm_page_speculative_count;
++	s->mem_compressed = c_segment_pages_compressed;
++	s->mem_level = memorystatus_level;
 +	s->procs = nprocs;
 +	clock_get_uptime(&s->uptime);
 +}

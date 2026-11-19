@@ -29,13 +29,14 @@ gta4l-owner-root-panic.patch
 # counts, the last four distinct abnormal exits, the top three abnormal
 # names, the leading ObjC and signal names, the last ObjC abort description,
 # SpringBoard start/exit counts, backboardd's pid, the Data volume free
-# space, free/wired pages and key daemon presence. Printing only.
+# space, free/wired pages, jetsam reasons/last victim, memory counters, the
+# deadline-only first-thread wait class and key daemon presence. Printing only.
 gta4l-owner-root-panic2.patch
 
-# S5w display/client/AKS diagnostic suffix: corrected presence, all retained
-# clients with first/last failures and in-flight calls, selector 12/79
-# arguments, power-state words, notification registration and AKS failure
-# attribution. S5w also guarantees selectors 4/5/6/72, counts every other-process trap,
-# and attributes selector-10/31 AKS failures. Compiled only with XNU_NATIVE_LEGACY_DISPLAY; the
-# caller is a weak import so other builds are unchanged. Printing only.
+# S5x display/client/AKS diagnostic suffix: corrected presence, all retained
+# clients with first/last failures, selector 12/79 arguments and power-state
+# words. S5x also guarantees selectors 4/5/6/72, counts every other-process
+# trap, trims stale histogram/registration fields and attributes selector-
+# 10/31 AKS failures. Compiled only with XNU_NATIVE_LEGACY_DISPLAY; the caller
+# is a weak import so other builds are unchanged. Printing only.
 gta4l-legacy-display-panic.patch

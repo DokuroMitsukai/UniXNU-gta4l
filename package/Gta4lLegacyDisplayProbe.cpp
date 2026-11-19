@@ -512,8 +512,8 @@ extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
     at=diagAppendf(out,cap,at," h=");
     for(unsigned i=0;i<sizeof(guaranteed)/sizeof(guaranteed[0]);++i) {
         uint32_t calls,errors,inflight;selectorTotals(guaranteed[i],calls,errors,inflight);
-        at=diagAppendf(out,cap,at,"%s%u:%u/%u/%u",i?",":"",guaranteed[i],
-            diagCount(calls),diagCount(errors),diagCount(inflight));
+        at=diagAppendf(out,cap,at,"%s%u:%u/%u",i?",":"",guaranteed[i],
+            diagCount(calls),diagCount(errors));
     }
     for(uint32_t selector=0;selector<kSelectors;++selector) {
         bool isGuaranteed=false;
@@ -546,31 +546,19 @@ extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
         }
     }
     for(unsigned i=0;i<failureCount;++i)
-        at=diagAppendf(out,cap,at,",%u:%u/%u/%u",failures[i].selector,
+        at=diagAppendf(out,cap,at,",%u:%u/%u",failures[i].selector,
             diagCount(failures[i].calls),diagCount(failures[i].errors),diagCount(failures[i].inflight));
     for(unsigned i=0;i<successCount;++i)
-        at=diagAppendf(out,cap,at,",%u:%u/%u/%u",successes[i].selector,
+        at=diagAppendf(out,cap,at,",%u:%u/%u",successes[i].selector,
             diagCount(successes[i].calls),diagCount(successes[i].errors),diagCount(successes[i].inflight));
     unsigned printedOther=failureCount+successCount;
     if(otherActive>printedOther)at=diagAppendf(out,cap,at,"+%u",otherActive-printedOther);
-    unsigned regTotal=0;uint32_t regType=0,regStatus=0;bool haveReg=false;
-    for(unsigned i=0;i<seenClientCount;++i) {
-        const ClientStat *client=&seenClients[i];
-        regTotal+=client->regs+client->reg_overflow;
-        if(client->regs){const auto &event=client->reg[client->regs-1];regType=event.type;regStatus=event.status;haveReg=true;}
-    }
-    at=diagAppendf(out,cap,at," reg=%u",diagCount(regTotal));
-    if(haveReg)at=diagAppendf(out,cap,at,"/%u/%03x",regType,diagStatus(regStatus));
     at=diagAppendf(out,cap,at," pw=%u/%u",diagCount(native_legacy_power_calls),native_legacy_power_ordinal);
     uint32_t state36=0,state40=0;
     const unsigned char *object=reinterpret_cast<const unsigned char *>(native_legacy_object);
     if(object && !native_legacy_released){memcpy(&state36,object+5836,4);memcpy(&state40,object+5840,4);}
     at=diagAppendf(out,cap,at," pm=%x/%x/%u/%d/%u/%u",state36,state40,native_legacy_pm_stage,
         native_legacy_pm_status,diagCount(native_legacy_pm_calls),diagCount(native_legacy_pm_callbacks));
-    if(native_legacy_block_calls)
-        at=diagAppendf(out,cap,at," blk=%llx/%llx/%u/%u/%u",(unsigned long long)native_legacy_block_key,
-            (unsigned long long)native_legacy_block_index,diagCount(native_legacy_block_calls),
-            diagCount(native_legacy_block_scalar_count),diagCount(native_legacy_block_out_size));
     uint32_t selectorOverflow=0;
     for(unsigned i=0;i<seenClientCount;++i)selectorOverflow+=seenClients[i].selector_overflow;
     if(selectorOverflow)at=diagAppendf(out,cap,at," ov=%u",diagCount(selectorOverflow));

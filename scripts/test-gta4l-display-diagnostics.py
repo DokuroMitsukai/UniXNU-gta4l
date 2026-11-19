@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Static host regression test for the S5w display/AKS diagnostics.
+"""Static host regression test for the S5x display/AKS diagnostics.
 
 This is a source-level test: it does not execute the probe, open a display or
 publish AppleKeyStore.  It checks the two properties that matter for the next
@@ -11,7 +11,8 @@ hardware rung:
   calls, power/block arguments, AKS failures and per-process attribution)
   without capturing key material or raw pointers;
 * selectors 4/5/6/72 are always named, failures precede successes, and AKS
-  reports untracked callers plus the last selector-10/31 failing caller.
+  reports untracked callers plus the last selector-10/31 failing caller;
+* the selector histogram omits the deadline-stale in-flight column.
 
 The test also rejects the old always-true ``>= 0`` presence comparison, a
 missing guaranteed swap selector, a missing AKS untracked counter, missing
@@ -66,22 +67,16 @@ def check_probe(text):
         'L%u/%03x': 'last failure print',
         'native_legacy_power_calls': 'power request count',
         'native_legacy_power_ordinal': 'power request ordinal',
-        'native_legacy_block_key': 'block request key',
-        'native_legacy_block_index': 'block request index',
-        'native_legacy_block_scalar_count': 'block scalar count',
-        'native_legacy_block_out_size': 'block output size',
         'object+5836': 'requested state word',
         'object+5840': 'powered state word',
-        'reg_overflow': 'notification registration overflow',
-        'reg=%u': 'notification registration summary',
         'h=': 'selector histogram',
+        '",%u:%u/%u"': 'trimmed selector histogram',
         'static const uint32_t guaranteed[]={4,5,6,72};':
             'guaranteed swap selectors',
         'failureCount': 'failure-first selector ordering',
         'otherActive': 'bounded selector omission count',
         'pw=%u/%u': 'power request field',
         'pm=%x/%x': 'power-state field',
-        'blk=%llx/%llx': 'block request field',
         'c=%u/%u n=%u': 'client open summary',
         'no-client': 'empty-client marker',
     }
@@ -162,7 +157,7 @@ def main():
     key_probe = read(args.key_probe)
     component = read(args.component)
 
-    require('gta4l s5w:' in patch, 'panic label is not s5w')
+    require('gta4l s5x:' in patch, 'panic label is not s5x')
     require('char dsp[608]' in patch and 'char pres[96]' in patch,
             'display/presence buffer caps changed')
     require('cap > 176' in patch and 'cap - 176' in patch,
@@ -229,10 +224,11 @@ def main():
         raise SystemExit('other-process trap-counter negative control was '
                          'not rejected')
 
-    print('PASS: S5w diagnostics retain presence, guaranteed selectors '
-          '4/5/6/72, client failures, in-flight calls, power/block arguments, '
-          'AKS selector-10/31 failing-caller attribution, untracked totals and '
-          'the all-other-process trap count; negative controls rejected')
+    print('PASS: S5x diagnostics retain presence, guaranteed selectors '
+          '4/5/6/72, client failures, trimmed selector calls/errors, '
+          'power-state words, AKS selector-10/31 failing-caller attribution, '
+          'untracked totals and the all-other-process trap count; negative '
+          'controls rejected')
     return 0
 
 
