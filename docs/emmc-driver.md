@@ -11650,7 +11650,9 @@ brk=SB:27-198/14/0/0/c:19f3df2ec/c:19f3df2ec/c:19f3df2ec/c:19f3df2ec;
 - **No other process executed a user `brk`** (`X:none`). All 24
   namespace-2 SIGTRAP exits are accounted for by these two sites:
   `sb=14/14/5/2/5` and the liveactivitiesd count 10. The 46
-  namespace-9 exits are not `brk`; `locationd` accounted for 7 of the
+  namespace-9 exits are `OS_REASON_EXEC`, not traps; the full exit
+  picture closes exactly: 153 exec handoffs + 46 exec + 24 SIGTRAP +
+  39 other = 262. `locationd` accounted for 7 of the exec-related
   abnormal exits (`top3=SpringBoard/14;liveactiviti/10;locationd/7`),
   which is a separate lead.
 
@@ -11672,3 +11674,49 @@ first 4 KiB `483d13ba…`, tail `a28b4ea2…`, userdata manifest
 `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot `e3cbe583…`, EFS
 `51fa824c…`, sec_efs `3a265d58…` and RECOVERY `14e11370…`; battery
 100%. S5r is consumed; do not boot it again.
+
+### 5.4.49 S5r symbolized sites and next direction (2026-11-19)
+
+The SystemOS `.symbols` file (the linkedit local-symbol table redacts
+private names to `<redacted>`) resolves the SpringBoard site exactly:
+
+- `0x19f3df2ec` = `-[FBSDisplayMonitor
+  _initWithBookendObserver:transformer:]` + `0x47c` in
+  `FrontBoardServices` (image index 116, base `0x19f3c1000`). The
+  function's nearby constant strings are:
+  - `failed to find the main CADisplay`
+  - `failed to initialize mainDisplay source -> mainDisplay=%@`
+  - `failed to initialize display source -> display=%@`
+  - `failed to find the symbol for CADisplay`
+  - `somehow we ended up with two connected displays with the same
+    identity - this shouldn't be possible : manager=%@`
+  - source file `FBSDisplayMonitor.m`
+  The trap is the third of the method's three `brk #0` error blocks,
+  whose constant at `0x1e7a9bf68` is `failed to find the main CADisplay`.
+  SpringBoard cannot construct its display monitor because the main
+  `CADisplay` is absent.
+
+- `0x1c18f64f8` (liveactivitiesd) is an unnamed local
+  `SessionSyncEngine` initializer. At `+0x1d4a0` it calls through a
+  `SessionCore + 0x2c74` block/function at `+0x1d4c8`; the following
+  `cbz x20, +0x2c` branches to `brk #1` at `+0x1d4f8` when that call
+  returns nil/zero. The local symbol table has only the surrounding
+  `___swift_memcpy17_8` and `_block_copy_helper`/`_block_destroy_helper`
+  names, so the exact function name is not available; the guard is a
+  nil-result trap, likely secondary to the missing UI/session state.
+
+The board currently provides only the loader's **simple framebuffer**
+(`reserved-memory/framebuffer@5c000000` and the `fb-base`, `fb-width`,
+`fb-height`, `fb-stride`, `panel-rot` boot arguments). There is no
+MDSS/DSI/panel/backlight node or component in `dts/gta4l.dts`,
+`components.toml`, `soc.toml` or `package/`. A simple framebuffer can
+carry the panic screen but does not create the `IOMobileFramebuffer`
+display service that `CADisplay`/`FBSDisplayMonitor` requires.
+
+The next rung is therefore a **display-stack audit**, not another blind
+boot: inventory the shared SM6115 MDSS/DSI/panel/backlight components and
+the `IOMobileFramebuffer`/`AppleDisplay` path, decide the minimal real
+display service the board can support, and record it in the porting
+record. No daemon patching, fake VM/DT node or code-signing change is
+part of that audit. The S5r close-out matched every region and S5r is
+consumed.
