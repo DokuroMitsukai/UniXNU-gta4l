@@ -11713,10 +11713,22 @@ MDSS/DSI/panel/backlight node or component in `dts/gta4l.dts`,
 carry the panic screen but does not create the `IOMobileFramebuffer`
 display service that `CADisplay`/`FBSDisplayMonitor` requires.
 
-The next rung is therefore a **display-stack audit**, not another blind
+The shared catalog's `GopFramebuffer` is the nearest candidate, but its
+current source is a **prototype, not a ready display toggle**:
+`NativeMobileDisplay.cpp` says "Prototype only. No registry publication
+or display operation is enabled"; its create path requires the original
+parent and metaclass registration; many `IOMobileFramebuffer` ABI entries
+are `noreturn` panic stubs; and `NativeLegacyDisplay.cpp` says "this
+class is not yet a published system display" and that the platform
+subclass needed for the render server's vsync is not part of the port.
+The board's simple GOP framebuffer is therefore enough for the panic
+screen but not for `CADisplay`.
+
+The next rung is a **display-stack development/audit**, not another blind
 boot: inventory the shared SM6115 MDSS/DSI/panel/backlight components and
-the `IOMobileFramebuffer`/`AppleDisplay` path, decide the minimal real
-display service the board can support, and record it in the porting
-record. No daemon patching, fake VM/DT node or code-signing change is
-part of that audit. The S5r close-out matched every region and S5r is
-consumed.
+the `IOMobileFramebuffer`/`AppleDisplay` path, qualify which
+`GopFramebuffer` publication path can be completed, or decide on a real
+MDSS/DSI/panel/backlight port. Record the required components, DTS nodes,
+kernel arguments, ABI methods and verification in the porting record. No
+daemon patching, fake VM/DT node or code-signing change is part of that
+work. The S5r close-out matched every region and S5r is consumed.
