@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Static host check of the S5v panic-suffix bound and field order.
+"""Static host check of the S5w panic-suffix bound and field order.
 
 The panic suffix is built by ``gta4l_build_summary`` into the callers'
 1024-byte buffers.  ``snprintf`` therefore cannot emit more than 1023
@@ -65,7 +65,7 @@ def main():
             'summary signature or bound changed')
 
     # The new fields must precede the long trap record.
-    fmt_start = kern_exec.index('"gta4l s5v:')
+    fmt_start = kern_exec.index('"gta4l s5w:')
     fmt_end = kern_exec.index('"abn4=', fmt_start)
     fmt = kern_exec[fmt_start:fmt_end]
     for field in ('dsp=%s', 'pres=%s', 'brk=%s'):

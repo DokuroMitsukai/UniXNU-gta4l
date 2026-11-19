@@ -744,15 +744,16 @@ diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
 diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -1223,14 +1223,157 @@
+@@ -1223,14 +1223,158 @@
  #undef MSG_FMT
  }
  
 +/* Device diagnostic: name the deliberate user brk sites.  Printing only;
-+ * the exception is still delivered unchanged.  Record the first and last
-+ * trap of SpringBoard, liveactivitiesd and the first other process, with
-+ * the address expressed as a shared-cache offset (c:), a main-image
-+ * offset (m:) or a raw user address (a:). */
++ * the exception is still delivered unchanged.  Record every trap of
++ * SpringBoard, liveactivitiesd and other processes (the other bucket keeps
++ * the first process name but counts every later trap), with the address
++ * expressed as a shared-cache offset (c:), a main-image offset (m:) or a raw
++ * user address (a:). */
 +#define GTA4L_BRK_SITE_MAX 12
 +#define GTA4L_BRK_ADDR_MAX 20
 +#define GTA4L_MAIN_IMAGE_WINDOW 0x04000000ULL
@@ -841,7 +842,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 +		gta4l_note_brk_site(&gta4l_brk_sb, p, comment, pc, lr, task);
 +	} else if (strcmp(name, "liveactivitiesd") == 0) {
 +		gta4l_note_brk_site(&gta4l_brk_la, p, comment, pc, lr, task);
-+	} else if (!gta4l_brk_other.used) {
++	} else {
 +		gta4l_note_brk_site(&gta4l_brk_other, p, comment, pc, lr,
 +		    task);
 +	}

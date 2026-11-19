@@ -65,13 +65,29 @@ struct AksIdentity {
 	int pid;
 	char name[12];
 };
+struct AksSelectorFail {
+	bool valid;
+	uint32_t pid;
+	uint32_t count;
+	int32_t status;
+	char name[12];
+};
 static AksProc aksProcs[AKS_PROC_MAX];
 static unsigned aksProcCount;
 static uint32_t aks_untracked_opens, aks_untracked_calls, aks_untracked_errors;
-static uint32_t aks_last_fail_pid, aks_last_fail_selector;
-static int32_t aks_last_fail_status;
-static char aks_last_fail_name[12];
-static bool aks_last_fail_valid;
+static AksSelectorFail aksSelectorFail[2];
+
+static int
+aks_selector_fail_slot(uint32_t selector)
+{
+	if (selector == 10) {
+		return 0;
+	}
+	if (selector == 31) {
+		return 1;
+	}
+	return -1;
+}
 
 static void
 aks_read_identity(AksIdentity *identity)
@@ -194,13 +210,22 @@ native_aks_call(uint32_t selector, int32_t result)
 		}
 	}
 	if (result != 0) {
+		int slot = aks_selector_fail_slot(selector);
+
 		native_aks_errors = native_aks_errors + 1;
-		aks_last_fail_valid = true;
-		aks_last_fail_pid = (uint32_t)identity.pid;
-		aks_last_fail_selector = selector;
-		aks_last_fail_status = result;
-		strlcpy(aks_last_fail_name, identity.name,
-		    sizeof(aks_last_fail_name));
+		if (slot >= 0) {
+			AksSelectorFail *fail = &aksSelectorFail[slot];
+
+			if (!fail->valid || fail->pid != (uint32_t)identity.pid) {
+				fail->count = 0;
+			}
+			fail->valid = true;
+			fail->pid = (uint32_t)identity.pid;
+			fail->status = result;
+			fail->count = fail->count + 1;
+			strlcpy(fail->name, identity.name,
+			    sizeof(fail->name));
+		}
 	}
 	if (selector < 128) {
 		aks_selector_calls[selector] = aks_selector_calls[selector] + 1;
@@ -250,12 +275,6 @@ native_aks_summary(char *out, unsigned capacity)
 	    native_keyevents_stage, (int)native_keyevents_status,
 	    native_keyevents_refused_opens, native_aks_opens,
 	    native_aks_calls, native_aks_errors);
-	if (native_aks_last_selector == UINT32_MAX) {
-		at = aks_appendf(out, capacity, at, " last=none");
-	} else {
-		at = aks_appendf(out, capacity, at, " last=%u/%x",
-		    native_aks_last_selector, (unsigned)native_aks_last_status);
-	}
 	at = aks_appendf(out, capacity, at, " sel=");
 	for (unsigned i = 0; i < sizeof(preferred) / sizeof(preferred[0]); ++i) {
 		uint32_t selector = preferred[i];
@@ -288,6 +307,28 @@ native_aks_summary(char *out, unsigned capacity)
 		at = aks_appendf(out, capacity, at, "+%u", omitted);
 	}
 	{
+		static const uint32_t attributed[] = {10, 31};
+
+		for (unsigned i = 0; i < sizeof(attributed) / sizeof(attributed[0]);
+		    ++i) {
+			const AksSelectorFail *fail = &aksSelectorFail[i];
+
+			if (fail->valid) {
+				at = aks_appendf(out, capacity, at,
+				    " f%u=%u:%.8s/%u/%x", attributed[i],
+				    fail->pid,
+				    fail->name[0] ? fail->name : "?",
+				    fail->count, (unsigned)fail->status);
+			}
+		}
+	}
+	if (aks_untracked_opens || aks_untracked_calls ||
+	    aks_untracked_errors) {
+		at = aks_appendf(out, capacity, at, " u=%u/%u/%u",
+		    aks_untracked_opens, aks_untracked_calls,
+		    aks_untracked_errors);
+	}
+	{
 		const AksProc *top = nullptr;
 
 		for (unsigned i = 0; i < aksProcCount; ++i) {
@@ -299,10 +340,9 @@ native_aks_summary(char *out, unsigned capacity)
 		}
 		if (top != nullptr) {
 			at = aks_appendf(out, capacity, at,
-			    " p=%d:%.8s:%u/%u/%u:10/%u/%u",
+			    " p=%d:%.8s:%u/%u/%u",
 			    top->pid, top->name[0] ? top->name : "?",
-			    top->opens, top->calls, top->errors,
-			    top->selector10_calls, top->selector10_errors);
+			    top->opens, top->calls, top->errors);
 			if (aksProcCount > 1) {
 				at = aks_appendf(out, capacity, at, "+%u",
 				    aksProcCount - 1);
@@ -310,18 +350,6 @@ native_aks_summary(char *out, unsigned capacity)
 		} else {
 			at = aks_appendf(out, capacity, at, " p=none");
 		}
-	}
-	if (aks_untracked_opens || aks_untracked_calls ||
-	    aks_untracked_errors) {
-		at = aks_appendf(out, capacity, at, " u=%u/%u/%u",
-		    aks_untracked_opens, aks_untracked_calls,
-		    aks_untracked_errors);
-	}
-	if (aks_last_fail_valid) {
-		at = aks_appendf(out, capacity, at, " lf=%u:%.8s:%u/%x",
-		    aks_last_fail_pid,
-		    aks_last_fail_name[0] ? aks_last_fail_name : "?",
-		    aks_last_fail_selector, (unsigned)aks_last_fail_status);
 	}
 	return at;
 }

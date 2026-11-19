@@ -8,7 +8,7 @@ index e23c3a7..30d07db 100644
  
 +#if (DEVELOPMENT || DEBUG) && defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
 +/*
-+ * S5v display/client/key-store diagnostic suffix. Reads only the archive's
++ * S5w display/client/key-store diagnostic suffix. Reads only the archive's
 + * immutable counters; it does not create, start or stop anything.
 + */
 +void
@@ -119,7 +119,7 @@ index d231c07..8224f5f 100644
  
  	snprintf(buffer, size,
 -	    "gta4l s5r: cache=%d/%d/%d data=%d/%d up=%llu ready=%llu "
-+	    "gta4l s5v: cache=%d/%d/%d data=%d/%d up=%llu ready=%llu "
++	    "gta4l s5w: cache=%d/%d/%d data=%d/%d up=%llu ready=%llu "
  	    "pid1=%s pb=%d "
 -	    "ram=%llu/%llu/%llu emmc=%llu/%llu vrfy=%llu/%llu np=%d "
 -	    "bad=%lu tick=rd=%llu h=%llu "
