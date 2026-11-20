@@ -73,7 +73,8 @@ for target in sorted(set(patched)):
                   .get('file', '').endswith(target)]
     if not candidates:
         if stem in {'kern_exec', 'kern_exit', 'bsd_init', 'ubc_subr',
-                    'vm_unix', 'thread', 'sleh', 'vm_shared_region'}:
+                    'vm_unix', 'thread', 'kern_event', 'sleh',
+                    'vm_shared_region'}:
             raise SystemExit(f'no compile record for critical file: {target}')
         print(f'skip {target}: no compile record')
         continue

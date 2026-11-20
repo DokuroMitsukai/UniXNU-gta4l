@@ -87,13 +87,13 @@ S5Y_REAL = (
 
 def worst_case_s5z():
     """Return the real line reflowed into the S5z order at worst width."""
-    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z2:', 1)
+    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z3:', 1)
     brk = line[line.index('brk='):line.index(' sb=')]
     fixed = line[:line.index(' brk=')] + line[line.index(' sb='):]
     fixed = fixed.replace('w=2/1/R,2/1/S',
-                          'w=255/9/R/5:123456789012,255/9/S', 1)
+                          'w=255/9/R/12345:backbo,255/9/S', 1)
     fixed = fixed.replace('a=11111 w=',
-                          'a=11111 m1=255/9/R/5:123456789012 w=', 1)
+                          'a=11111 m1=255/9/R/12345:backbo w=', 1)
     return fixed + ' brk=' + brk[4:]
 
 
@@ -357,12 +357,152 @@ def check_inner_and_owner(kern_exec, bsd_init):
         'owner-root summary argument order changed')
     return True
 
+
+def check_knote_owner(thread, kern_event):
+    """Pin the S5z3 state-2 owner read: locked, no lifetime guesses."""
+    require(re.search(
+        r'extern int\s+gta4l_knote_owner_locked\s*\(\s*struct knote \*,\s*'
+        r'int \*\)', thread),
+        'thread.c lacks the locked knote-owner declaration')
+    require(re.search(
+        r'extern void\s+gta4l_knote_owner_string\s*\(\s*int,\s*char \*,\s*'
+        r'size_t\)', thread),
+        'thread.c lacks the knote-owner string declaration')
+    helper = thread[thread.index('gta4l_thread_wait_class'):
+                    thread.index('kern_return_t\nthread_info_internal')]
+    lock = helper.index('ip_mq_lock(port);')
+    unlock = helper.index('ip_mq_unlock(port);')
+    lookup = helper.index('gta4l_knote_owner_locked(')
+    require(lock < lookup < unlock,
+            'knote owner is read outside the special-reply port lock')
+    require('PORT_SYNC_LINK_WORKLOOP_KNOTE' in helper,
+            'state-2 owner read does not test the knote linkage')
+    require(helper.count('gta4l_knote_owner_locked(') == 1 and
+            helper.count('gta4l_knote_owner_string(') == 1,
+            'state-2 owner read is duplicated')
+    require(re.search(
+        r'if \(\(state == PORT_SYNC_LINK_WORKLOOP_KNOTE\) &&\s*\n?\s*'
+        r'\(port->ip_sync_inheritor_knote != NULL\)\) \{\s*\n?\s*'
+        r'/\*.*?\*/\s*\n?\s*'
+        r'owner_valid = gta4l_knote_owner_locked\(\s*\n?\s*'
+        r'port->ip_sync_inheritor_knote, &owner_pid\);', helper, re.S),
+        'owner read is not guarded by state 2 and the linked knote')
+    require(re.search(
+        r'if \(owner_valid\) \{\s*\n?\s*'
+        r'gta4l_knote_owner_string\(owner_pid, service, service_size\);',
+        helper),
+        'owner name is not guarded or does not use the caller size')
+    require(helper.index('gta4l_knote_owner_string(') > unlock,
+            'owner name is resolved while the port lock is held')
+    require('ip_pid' not in helper,
+            'state-2 owner read uses the stale ip_pid field')
+    require(len('99999:' + 'backbo') == 12,
+            'five-digit pid and six-char name exceed the 12-char field')
+
+    marker = 'gta4l_knote_owner_locked(struct knote *kn, int *pid)'
+    require(marker in kern_event, 'kern_event.c lacks the locked helper')
+    start = kern_event.index(marker)
+    end = kern_event.index('\n}\n', start) + 3
+    locked = kern_event[start:end]
+    for token in ('knote_get_kq(kn)', 'kq->kq_p', 'proc_getpid('):
+        require(token in locked, f'locked owner helper lacks {token}')
+    for forbidden in ('ip_mq_lock(', 'ip_mq_unlock(', 'proc_lock(',
+                      'kqlock(', 'knote_lock(', 'lck_mtx_lock(',
+                      'ip_reference(', 'proc_ref('):
+        require(forbidden not in locked,
+                f'locked owner helper takes {forbidden}')
+    require('kn == NULL' in locked and 'pid == NULL' in locked,
+            'locked owner helper does not guard NULL inputs')
+
+    marker = 'gta4l_knote_owner_string(int pid, char *buffer, size_t size)'
+    require(marker in kern_event, 'kern_event.c lacks the string helper')
+    start = kern_event.index(marker)
+    end = kern_event.index('\n}\n', start) + 3
+    string = kern_event[start:end]
+    require('proc_name(pid, name, sizeof(name))' in string,
+            'owner name does not use proc_name')
+    require('snprintf(buffer, size, "%d:%.6s", pid, name)' in string,
+            'owner string is not bounded to pid plus six name characters')
+    require('p_name' not in string,
+            'owner name reads the proc name without a lookup')
+    return True
+
+
+
+def _function(text, marker):
+    start = text.index(marker)
+    end = text.index('\n}\n', start) + 3
+    return text[start:end]
+
+
+def mutate_function(text, marker, old, new):
+    """Replace text only inside one extracted function."""
+    start = text.index(marker)
+    end = text.index('\n}\n', start) + 3
+    body = text[start:end]
+    if old not in body:
+        raise AssertionError(f'function lacks {old}')
+    return text[:start] + body.replace(old, new, 1) + text[end:]
+
+
+def check_detach_lifetime(ipc_pset, kern_event):
+    """Pin the detach-before-free ordering the owner read relies on."""
+    for marker in ('filt_wldetach_sync_ipc(struct knote *kn)',
+                   'filt_portdetach(struct knote *kn)',
+                   'filt_psetdetach(struct knote *kn)'):
+        body = _function(ipc_pset, marker)
+        require('filt_machport_turnstile_complete' in body,
+                f'{marker} does not complete the sync-IPC linkage')
+    complete = _function(
+        ipc_pset, 'filt_machport_turnstile_complete_port(struct knote *kn, ipc_port_t port)')
+    require('ip_mq_lock(port);' in complete and
+            'PORT_SYNC_LINK_WORKLOOP_KNOTE' in complete and
+            'ip_sync_inheritor_knote == kn' in complete and
+            'ipc_port_adjust_special_reply_port_locked' in complete,
+            'linkage is not cleared under the port lock before detach')
+    drop = _function(kern_event, 'knote_drop(struct kqueue *kq, struct knote *kn,')
+    require(drop.index('f_detach(kn)') < drop.index('knote_free(kn)'),
+            'knote is freed before its detach clears the linkage')
+    dealloc = _function(kern_event, 'kqueue_dealloc(struct kqueue *kq)')
+    require(dealloc.index('knote_drop') < dealloc.index('kqueue_destroy'),
+            'kqueue is destroyed before its knotes are dropped')
+    return True
+
+
+def mutate_locked_owner(kern_event, old, new):
+    """Replace text only inside the locked-owner helper."""
+    marker = 'gta4l_knote_owner_locked(struct knote *kn, int *pid)'
+    start = kern_event.index(marker)
+    end = kern_event.index('\n}\n', start) + 3
+    locked = kern_event[start:end]
+    if old not in locked:
+        raise AssertionError(f'locked helper lacks {old}')
+    return kern_event[:start] + locked.replace(old, new, 1) + kern_event[end:]
+
+
+def move_lookup_outside_lock(thread):
+    """Negative control: move the owner read before the port lock."""
+    begin = thread.index('gta4l_thread_wait_class')
+    end = thread.index('kern_return_t\nthread_info_internal')
+    helper = thread[begin:end]
+    match = re.search(
+        r'\n(\s*owner_valid = gta4l_knote_owner_locked\([^;]+;)\n', helper)
+    if not match:
+        raise AssertionError('owner call not found for negative control')
+    call = match.group(1)
+    helper = helper[:match.start()] + '\n' + helper[match.end():]
+    helper = helper.replace('ip_mq_lock(port);',
+                            call + '\n\tip_mq_lock(port);', 1)
+    return thread[:begin] + helper + thread[end:]
+
 def main():
     root = args.source.resolve()
     kern_exec = read(root / 'bsd/kern/kern_exec.c')
     kern_exit = read(root / 'bsd/kern/kern_exit.c')
     bsd_init = read(root / 'bsd/kern/bsd_init.c')
     thread = read(root / 'osfmk/kern/thread.c')
+    kern_event = read(root / 'bsd/kern/kern_event.c')
+    ipc_pset = read(root / 'osfmk/ipc/ipc_pset.c')
     probe = read(args.board_probe)
     key_store = read(args.key_store_probe)
 
@@ -450,7 +590,7 @@ def main():
             f'S5z fixed fields are {len(fixed)} characters, over 1000')
     rendered = S5Z_FIXTURE[:1023]
     for needed in ('abn4=', 'objc=', 'tramp=', 's2=', 'm1=',
-                   'w=255/9/R/5:123456789012'):
+                   'w=255/9/R/12345:backbo'):
         require(needed in rendered,
                 f'S5z rendered line lost {needed}')
     labels = set(re.findall(r'[a-z][a-z0-9]*=', fmt.replace('%s', ' ')))
@@ -494,6 +634,115 @@ def main():
             'wait-class helper does not hold the thread lock')
 
     check_peer(thread)
+    check_knote_owner(thread, kern_event)
+    check_detach_lifetime(ipc_pset, kern_event)
+
+    # S5z3 negative controls: each broken owner read must be rejected.
+    try:
+        check_knote_owner(move_lookup_outside_lock(thread), kern_event)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('owner read outside the port lock was not rejected')
+    try:
+        check_knote_owner(thread.replace(
+            'PORT_SYNC_LINK_WORKLOOP_KNOTE', 'PORT_SYNC_LINK_PORT'),
+            kern_event)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('missing state-2 owner check was not rejected')
+    try:
+        check_knote_owner(thread.replace(
+            'ip_sync_inheritor_knote', 'ip_sync_inheritor_port'),
+            kern_event)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('wrong linkage field was not rejected')
+    try:
+        check_knote_owner(
+            thread.replace('owner_pid, service', 'ip_pid, service', 1),
+            kern_event)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('stale ip_pid use was not rejected')
+    try:
+        check_knote_owner(
+            thread,
+            mutate_locked_owner(
+                kern_event, 'kq = knote_get_kq(kn);',
+                'kq = knote_get_kq(kn); proc_lock(kq->kq_p);'))
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('locked owner helper taking proc_lock was not '
+                         'rejected')
+    try:
+        check_knote_owner(
+            thread,
+            kern_event.replace('"%d:%.6s"', '"%d:%.12s"', 1))
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('unbounded owner name was not rejected')
+    try:
+        check_knote_owner(thread.replace(
+            'if ((state == PORT_SYNC_LINK_WORKLOOP_KNOTE) &&\n'
+            '\t\t    (port->ip_sync_inheritor_knote != NULL)) {',
+            'if (1) {', 1), kern_event)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('unguarded state-2 owner read was not rejected')
+    try:
+        check_knote_owner(thread.replace(
+            'if (owner_valid) {', 'if (1) {', 1), kern_event)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('unguarded owner string was not rejected')
+    try:
+        check_knote_owner(thread.replace(
+            'gta4l_knote_owner_string(owner_pid, service, service_size);',
+            'gta4l_knote_owner_string(owner_pid, service, 256);', 1),
+            kern_event)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('wrong owner string size was not rejected')
+    try:
+        check_detach_lifetime(
+            ipc_pset.replace(
+                'filt_machport_turnstile_complete_port(kn, port);',
+                '', 1), kern_event)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('missing detach completion was not rejected')
+    try:
+        check_detach_lifetime(
+            ipc_pset.replace(
+                '\tip_mq_lock(port);\n\tif (port->ip_specialreply) {',
+                '\tif (port->ip_specialreply) {', 1), kern_event)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('detach without the port lock was not rejected')
+    try:
+        broken_drop = mutate_function(
+            kern_event, 'knote_drop(struct kqueue *kq, struct knote *kn,',
+            '\tknote_fops(kn)->f_detach(kn);\n', '')
+        broken_drop = mutate_function(
+            broken_drop, 'knote_drop(struct kqueue *kq, struct knote *kn,',
+            '\tknote_free(kn);',
+            '\tknote_free(kn);\n\tknote_fops(kn)->f_detach(kn);')
+        check_detach_lifetime(ipc_pset, broken_drop)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('knote free before detach was not rejected')
 
     # The sample is taken in the deadline-only path and again at gta4l-sample.
     require('gta4l_first_sample.sb_service' in kern_exec and
@@ -587,11 +836,13 @@ def main():
         else:
             raise SystemExit(f'{why} was not rejected')
 
-    print('PASS: S5z2 fixed fields fit under 1000 characters with worst-case '
-          'wait widths, the 1023-character S5x line and 961-character S5y '
-          'line are controls, the 360-byte trap record can truncate only '
-          'itself, and the peer read is reference-counted, single-port-locked, '
-          'bounded and deadline-only')
+    print('PASS: S5z3 fixed fields fit under 1000 characters with worst-case '
+          '12-character wait labels, the 1023-character S5x line and '
+          '961-character S5y line are controls, the 360-byte trap record can '
+          'truncate only itself, the peer read is reference-counted, '
+          'single-port-locked, bounded and deadline-only, and the state-2 '
+          'knote owner is read under the port lock with no lock or reference '
+          'and named only after unlock')
     return 0
 
 

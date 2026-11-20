@@ -218,7 +218,7 @@ def main():
             'final kernel panic summary lacks the display/presence fields')
     require(b'm1=%s ' in kernel.read_bytes() and
             b'tramp=%llu brk=%s' in kernel.read_bytes() and
-            b'gta4l s5z2:' in kernel.read_bytes(),
+            b'gta4l s5z3:' in kernel.read_bytes(),
             'final kernel panic summary lacks the S5z sample/tail fields')
     key_store_info = None
     if args.require_key_store:

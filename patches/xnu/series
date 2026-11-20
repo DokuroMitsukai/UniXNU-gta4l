@@ -46,3 +46,9 @@ gta4l-owner-root-panic2.patch
 # XNU_NATIVE_LEGACY_DISPLAY; the caller is a weak import so other builds are
 # unchanged. Printing only.
 gta4l-legacy-display-panic.patch
+
+# S5z3 state-2 knote-owner diagnostic: while the special reply port lock
+# keeps the linkage live, read the owning process of the kqueue/workloop
+# knote, then resolve its name after unlocking. No lock, reference or policy
+# change; printing only.
+gta4l-s5z3-knote-owner.patch
