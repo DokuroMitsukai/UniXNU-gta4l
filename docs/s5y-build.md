@@ -109,11 +109,25 @@ matches. Result:
 
 ## Device state
 
-The tablet is in TWRP 3.7.1_12-0_YFMARCO with battery 100% and
-userdata/Data unmounted. The installed p69 is the consumed S5x image: full
-`605f2daa…`, image `d04dfc0d…`, first 4 KiB `3946119d…`. No S5y write has
-occurred. The write is pre-authorized; a fresh read-only preflight must match
-the S5x post state before exactly 20,920 blocks are written and read back.
+A fresh read-only preflight on 2026-11-20 matched the S5x post state:
+full p69 `605f2daa…`, image `d04dfc0d…`, first 4 KiB `3946119d…`,
+protected partitions, manifest and both vroots. The image was pushed,
+rehashed on the device, written as exactly 20,920 x 4,096 bytes to
+`/dev/block/mmcblk0p69`, synced and read back:
+
+| Region | Post-write value |
+| --- | --- |
+| Image region | `cee13848c78c18bf12522390de40df915c642a46b3fc6d14708686466d5ee9df` |
+| First 4 KiB | `4664cd22c5459ddb0d164c130d50ce72eef2b9c4035ceee6a9a2439ceecad607` |
+| Last image block | `0c78f1b7...` |
+| After-image block | `ad7facb2...` |
+| Last partition block | `575bebc5...` |
+| Full p69 | `ae02727932c4818d9a02eee50597007cb49fbd956ac4c34672384558b1107532` |
+| RECOVERY / EFS / sec_efs | `14e11370...` / `51fa824c...` / `3a265d58...` |
+
+The device staging copy was removed. Exactly one owner boot is pending; do
+not boot the image twice. After that boot, record the `gta4l s5y:` summary
+and close out against full p69 `ae027279…`.
 
 ## Limits
 
