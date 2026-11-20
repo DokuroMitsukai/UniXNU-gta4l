@@ -119,12 +119,56 @@ vroots. The image was pushed, rehashed on the device, written as exactly
 | Full p69 | `6dbff9034b83a862593e9e84d1a68aef318166a2e7f18ea8037fd7462fa4fc2c` |
 | RECOVERY / EFS / sec_efs | `14e11370...` / `51fa824c...` / `3a265d58...` |
 
-The device staging copy was removed. Exactly one owner boot is pending; do
-not boot S5z twice. S5y is consumed and must not be booted again. After the
-boot, record the `gta4l s5z:` summary and close out against full p69
-`6dbff903…`.
+The device staging copy was removed and the owner booted S5z exactly once.
+The boot panicked in the summary formatter at the deadline; see "Owner boot
+result" below. A read-only close-out then matched full p69 `6dbff903…`, the
+image region, the boundary blocks, RECOVERY/EFS/sec_efs, the manifest and
+both vroots. **S5z is consumed; never boot or reflash it.**
 
-## How to read the S5z line
+## Owner boot result: formatter defect
+
+The owner booted S5z once. It panicked with a kernel data abort before the
+`gta4l s5z:` line was printed:
+
+```text
+pc 0xfffffff0072b6120 lr 0xfffffff0072b55ec esr 0x96000005 far 0x1
+x19 0x1 x24 0x0
+__doprnt+0xc10  <- snprintf+0x3c <- gta4l_build_summary+0x120c
+                <- gta4l_deadline_fire+0x38 <- thread_call_invoke
+```
+
+`__doprnt` was executing `ldrsb w0, [x19, x24]`, the `%s` copy loop, with
+`x19 = 1`. In `gta4l_build_summary` the argument list passed `m1` before the
+five `a=` integers, so `m1=%s` consumed `alive_media` (1) as a pointer. The
+compiler confirms the same line with two `-Wformat` errors:
+
+```text
+kern_exec.c:8669:41: format specifies type 'int' but the argument has type 'char *'
+kern_exec.c:8671:6:  format specifies type 'char *' but the argument has type 'int'
+```
+
+This is an S5z diagnostic-build defect, not a userland or display result.
+The deadline thread call panics by design after building the line, so the
+boot reached the same point as earlier rungs; the only loss is the summary,
+and therefore all display data for this rung. The same builder also serves
+the launchd failure suffix, so it would have hidden such a failure too.
+
+### Read-only close-out: PASSED
+
+| Region | Value |
+| --- | --- |
+| Full p69 | `6dbff9034b83a862593e9e84d1a68aef318166a2e7f18ea8037fd7462fa4fc2c` |
+| Image region | `d1532b33…` |
+| First 4 KiB | `a7fd4e0f…` |
+| Blocks 20,919 / 20,920 / 24,575 | `0c78f1b7…` / `ad7facb2…` / `575bebc5…` |
+| RECOVERY / EFS / sec_efs | `14e11370…` / `51fa824c…` / `3a265d58…` |
+| userdata manifest | `3ddf4d4f…` |
+| OS.vroot / SystemOS.vroot | `5f14cb46…` / `e3cbe583…` |
+
+No write, mount or reboot. The tablet is in TWRP with battery 100% and
+Data/userdata unmounted.
+
+## How to read the line (for the fixed follow-up)
 
 - `w=2/1/R/1:<name>,2/1/S`: SpringBoard's main thread waits on a special
   reply port whose request is still queued at the named service port;
@@ -174,8 +218,9 @@ uncalibrated display output is unaffected.
 
 ## Limits
 
-The wait sample is one first-thread observation per process, now at two
-times. It names the destination only in `PORT_SYNC_LINK_PORT`; it does not
+This rung produced no display data because the summary formatter
+panicked. The wait sample is one first-thread observation per process, now
+at two times. It names the destination only in `PORT_SYNC_LINK_PORT`; it does not
 prove the request is the display dependency. The service name is truncated
 to 12 characters. The summary fixture is a host reconstruction. Jetsam
 reasons are recorded only on the exit path. AKS selector 10 remains key
