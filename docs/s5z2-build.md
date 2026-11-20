@@ -91,12 +91,25 @@ S5r. Result:
 
 ## Device state
 
-The tablet is in TWRP 3.7.1_12-0_YFMARCO, battery 100%, Data/userdata
-unmounted. p69 holds the consumed S5z image: full `6dbff903…`, image
-`d1532b33…`, first 4 KiB `a7fd4e0f…`; the S5z read-only close-out passed.
-No S5z2 write has occurred. The write is pre-authorized; a fresh preflight
-must match the S5z post state before one BOOT-only write of 20,920 blocks,
-readback, and exactly one owner boot.
+A fresh preflight on 2026-11-20 matched the S5z post state (full p69
+`6dbff903…`, image `d1532b33…`, first 4 KiB `a7fd4e0f…`, protected
+partitions, manifest and both vroots). The image was pushed, rehashed on the
+device, written as exactly 20,920 x 4,096 bytes to `/dev/block/mmcblk0p69`,
+synced and read back:
+
+| Region | Post-write value |
+| --- | --- |
+| Image region | `addca74f79696708f4089635b0f60ea93374d439b780b1843b408a0155585430` |
+| First 4 KiB | `adb6ef0dcc6fdb6d55cfa82f42c6db4378f02a8ffb4bf0f794202eaa6609dfb3` |
+| Last image block | `0c78f1b7...` |
+| After-image block | `ad7facb2...` |
+| Last partition block | `575bebc5...` |
+| Full p69 | `620ef17bfd5692b1ea5ec1443545d1710ed0326530e2cf3d84a1404a57e304fa` |
+| RECOVERY / EFS / sec_efs | `14e11370...` / `51fa824c...` / `3a265d58...` |
+
+The device staging copy was removed. Exactly one owner boot is pending; do
+not boot S5z2 twice. After the boot, record the `gta4l s5z2:` summary and
+close out against full p69 `620ef17b…`.
 
 ## Independent review
 
