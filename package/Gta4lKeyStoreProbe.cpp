@@ -264,8 +264,7 @@ aks_appendf(char *out, unsigned capacity, unsigned at, const char *format, ...)
 unsigned
 native_aks_summary(char *out, unsigned capacity)
 {
-	static const uint32_t preferred[] = {7, 14, 17, 35, 101, 102};
-	unsigned at = 0, listed = 0, failed = 0, omitted = 0;
+	unsigned at = 0;
 
 	if (out == nullptr || capacity == 0) {
 		return 0;
@@ -275,37 +274,6 @@ native_aks_summary(char *out, unsigned capacity)
 	    native_keyevents_stage, (int)native_keyevents_status,
 	    native_keyevents_refused_opens, native_aks_opens,
 	    native_aks_calls, native_aks_errors);
-	at = aks_appendf(out, capacity, at, " sel=");
-	for (unsigned i = 0; i < sizeof(preferred) / sizeof(preferred[0]); ++i) {
-		uint32_t selector = preferred[i];
-
-		if (aks_selector_calls[selector] == 0) {
-			continue;
-		}
-		at = aks_appendf(out, capacity, at, "%s%u:%u/%u",
-		    listed++ ? "," : "", selector,
-		    aks_selector_calls[selector], aks_selector_errors[selector]);
-	}
-	at = aks_appendf(out, capacity, at, " err=");
-	for (uint32_t selector = 0; selector < 128; ++selector) {
-		if (aks_selector_errors[selector] == 0) {
-			continue;
-		}
-		if (failed < 4) {
-			at = aks_appendf(out, capacity, at, "%s%u:%u",
-			    failed ? "," : "", selector,
-			    aks_selector_errors[selector]);
-			failed++;
-		} else {
-			omitted++;
-		}
-	}
-	if (failed == 0) {
-		at = aks_appendf(out, capacity, at, "none");
-	}
-	if (omitted) {
-		at = aks_appendf(out, capacity, at, "+%u", omitted);
-	}
 	{
 		static const uint32_t attributed[] = {10, 31};
 
@@ -327,29 +295,6 @@ native_aks_summary(char *out, unsigned capacity)
 		at = aks_appendf(out, capacity, at, " u=%u/%u/%u",
 		    aks_untracked_opens, aks_untracked_calls,
 		    aks_untracked_errors);
-	}
-	{
-		const AksProc *top = nullptr;
-
-		for (unsigned i = 0; i < aksProcCount; ++i) {
-			if (top == nullptr || aksProcs[i].errors > top->errors ||
-			    (aksProcs[i].errors == top->errors &&
-			    aksProcs[i].calls > top->calls)) {
-				top = &aksProcs[i];
-			}
-		}
-		if (top != nullptr) {
-			at = aks_appendf(out, capacity, at,
-			    " p=%d:%.8s:%u/%u/%u",
-			    top->pid, top->name[0] ? top->name : "?",
-			    top->opens, top->calls, top->errors);
-			if (aksProcCount > 1) {
-				at = aks_appendf(out, capacity, at, "+%u",
-				    aksProcCount - 1);
-			}
-		} else {
-			at = aks_appendf(out, capacity, at, " p=none");
-		}
 	}
 	return at;
 }

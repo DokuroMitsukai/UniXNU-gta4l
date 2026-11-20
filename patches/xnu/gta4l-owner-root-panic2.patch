@@ -43,7 +43,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  #if CONFIG_EXCLAVES
  		if (task_inherit_conclave(old_task, new_task, imgp->ip_vp,
  		    (int64_t)imgp->ip_arch_offset) != KERN_SUCCESS) {
-@@ -5123,25 +5144,231 @@
+@@ -5123,25 +5144,241 @@
   * TODO:	Dynamic linker header address on stack is copied via suword()
   */
  /* Device diagnostic: total exec/exit activity for the boot deadline. */
@@ -87,6 +87,10 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +static char gta4l_jetsam_name[32] = "none";
 +static int gta4l_jetsam_pid = -1;
 +static uint64_t gta4l_jetsam_code;
++/* Last OS_REASON_SIGNAL exit; osr_code carries the signal number. */
++static char gta4l_sig_last_name[32] = "none";
++static int gta4l_sig_last_pid = -1;
++static uint64_t gta4l_sig_last_code;
 +static struct gta4l_exit_seen gta4l_abn_seen[GTA4L_EXIT_RING];
 +static int gta4l_abn_seen_count, gta4l_abn_seen_next;
 +static struct gta4l_exit_top gta4l_abn_top[GTA4L_EXIT_TOP];
@@ -265,6 +269,12 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +		gta4l_jetsam_pid = pid;
 +		gta4l_jetsam_code = code;
 +	}
++	if (ns == 2) {
++		strlcpy(gta4l_sig_last_name, name,
++		    sizeof(gta4l_sig_last_name));
++		gta4l_sig_last_pid = pid;
++		gta4l_sig_last_code = code;
++	}
 +
 +	if (strcmp(name, "SpringBoard") == 0) {
 +		__atomic_fetch_add(&gta4l_sb_exits, 1, __ATOMIC_RELAXED);
@@ -295,7 +305,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
  done:
-@@ -7974,50 +8161,271 @@
+@@ -7974,50 +8161,274 @@
  	gta4l_first_sample_valid = 1;
  }
  
@@ -341,18 +351,20 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +
 +/* Sample only the first thread's wait class.  proc_find supplies a proc
 + * reference, proc_lock plus proc_thread is the documented BSD pattern, and
-+ * thread_reference keeps the thread alive while state/block_hint are read.
-+ * No stack, wait event, turnstile, owner or user address is touched. */
++ * thread_reference keeps the thread alive while state/block_hint and the
++ * waitq class are read.  No stack, wait event, turnstile, owner or user
++ * address is touched. */
 +static int
-+gta4l_proc_wait_class(const char *name, unsigned *hint, int *waiting)
++gta4l_proc_wait_class(const char *name, unsigned *hint, int *waiting,
++    unsigned *wclass)
 +{
 +	extern proc_t proc_find(int);
 +	extern int proc_rele(proc_t);
 +	extern thread_t proc_thread(proc_t);
 +	extern void thread_reference(thread_t);
 +	extern void thread_deallocate(thread_t);
-+	extern void gta4l_thread_wait_class(thread_t, unsigned *, int *)
-+	    __attribute__((weak_import));
++	extern void gta4l_thread_wait_class(thread_t, unsigned *, int *,
++	    unsigned *) __attribute__((weak_import));
 +	proc_t p;
 +	thread_t t = THREAD_NULL;
 +	int pid;
@@ -376,10 +388,11 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +		return 0;
 +	}
 +	if (gta4l_thread_wait_class != NULL) {
-+		gta4l_thread_wait_class(t, hint, waiting);
++		gta4l_thread_wait_class(t, hint, waiting, wclass);
 +	} else {
 +		*hint = 255;
 +		*waiting = 9;
++		*wclass = 0;
 +	}
 +	thread_deallocate(t);
 +	proc_rele(p);
@@ -1021,20 +1034,27 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
 diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
 --- a/osfmk/kern/thread.c
 +++ b/osfmk/kern/thread.c
-@@ -2031,6 +2031,27 @@
+@@ -2031,6 +2031,48 @@
  	return;
  }
  
 +/*
 + * Board diagnostic: classify a thread's wait state for the deadline summary.
-+ * Reads only state and block_hint under the thread lock; no stack, wait
-+ * event, turnstile or owner is touched.
++ * While the thread lock is held, a waiting thread is still on its waitq, so
++ * the containing port or port set cannot be freed; waitq_type and
++ * ip_specialreply are immutable for that live object.  Reads state,
++ * block_hint, the waitq type and ip_specialreply only, and takes no waitq or
++ * port lock.  No stack, wait event, turnstile, owner or user address is
++ * touched.
 + */
 +void
-+gta4l_thread_wait_class(thread_t thread, unsigned *hint, int *waiting)
++gta4l_thread_wait_class(thread_t thread, unsigned *hint, int *waiting,
++    unsigned *wclass)
 +{
++	ipc_port_t port;
 +	spl_t s;
 +
++	*wclass = 0;
 +	if (thread == THREAD_NULL) {
 +		return;
 +	}
@@ -1042,6 +1062,20 @@ diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
 +	thread_lock(thread);
 +	*waiting = (thread->state & TH_WAIT) ? 1 : 0;
 +	*hint = (unsigned)thread->block_hint;
++	if (*waiting && !(thread->state & TH_WAKING) &&
++	    !waitq_is_null(thread->waitq)) {
++		switch (waitq_type(thread->waitq)) {
++		case WQT_PORT_SET:
++			*wclass = 2;
++			break;
++		case WQT_PORT:
++			port = ip_from_waitq(thread->waitq.wq_q);
++			*wclass = port->ip_specialreply ? 3 : 1;
++			break;
++		default:
++			break;
++		}
++	}
 +	thread_unlock(thread);
 +	splx(s);
 +}

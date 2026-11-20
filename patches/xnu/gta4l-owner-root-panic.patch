@@ -333,7 +333,7 @@ diff --git a/devpatch-baseline/bsd/kern/bsd_init.c b/s5h-before/bsd/kern/bsd_ini
 index dbd0d8e..e23c3a7 100644
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
-@@ -1281,6 +1281,49 @@ native_owner_root_checkpoint(int apple, int owner, dev_t device)
+@@ -1281,6 +1281,46 @@ native_owner_root_checkpoint(int apple, int owner, dev_t device)
  }
  #endif
  
@@ -350,15 +350,12 @@ index dbd0d8e..e23c3a7 100644
 +		return;
 +	}
 +	written = snprintf(buffer, size,
-+	    "owner-root: trust=%u apple=%d decision=%d accepted=%u ro=%d "
-+	    "mdev=%x sdev=%x",
++	    "owner-root: trust=%u apple=%d decision=%d accepted=%u ro=%d",
 +	    (unsigned)native_owner_root_trust_enabled,
 +	    native_owner_root_apple_autherr,
 +	    native_owner_root_decision,
 +	    (unsigned)native_owner_root_accepted,
-+	    native_owner_root_readonly,
-+	    (unsigned)native_owner_root_mount_device,
-+	    (unsigned)native_owner_root_selected_device);
++	    native_owner_root_readonly);
 +	if ((written < 0) || ((size_t)written >= size)) {
 +		return;
 +	}

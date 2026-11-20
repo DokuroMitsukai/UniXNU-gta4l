@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Static host regression test for the S5x display/AKS diagnostics.
+"""Static host regression test for the S5y display/AKS diagnostics.
 
 This is a source-level test: it does not execute the probe, open a display or
-publish AppleKeyStore.  It checks the two properties that matter for the next
+publish AppleKeyStore.  It checks the properties that matter for the next
 hardware rung:
 
 * the corrected presence fields compare the 0/1 process lookup result;
-* the summary retains the pre-swap observations (client failures, in-flight
-  calls, power/block arguments, AKS failures and per-process attribution)
-  without capturing key material or raw pointers;
+* the summary retains the pre-swap observations (client failures, selector
+  calls/errors, AKS failures and per-selector attribution) without capturing
+  key material or raw pointers;
 * selectors 4/5/6/72 are always named, failures precede successes, and AKS
   reports untracked callers plus the last selector-10/31 failing caller;
-* the selector histogram omits the deadline-stale in-flight column.
+* the stable display detail (pw=/pm=, zero-call clients, the transfer triple
+  and client in-flight counts) is gone, while a real transfer is still
+  reported.
 
 The test also rejects the old always-true ``>= 0`` presence comparison, a
 missing guaranteed swap selector, a missing AKS untracked counter, missing
-selector-31 attribution, the first-other-only trap bucket and a raw
-object-pointer print.  Those negative controls prove the checks are not
-vacuous.
+selector-31 attribution, the first-other-only trap bucket, a raw
+object-pointer print and the removed stable fields.
 """
 import argparse
 from pathlib import Path
@@ -61,30 +62,29 @@ def check_probe(text):
     required = {
         'selector_entered[kSelectors]': 'per-selector entry counter',
         'selector_returned[kSelectors]': 'per-selector return counter',
-        'statInflight': 'in-flight computation',
         'last_fail_selector': 'last returned failure selector',
         'F%u/%03x': 'first failure print',
         'L%u/%03x': 'last failure print',
-        'native_legacy_power_calls': 'power request count',
-        'native_legacy_power_ordinal': 'power request ordinal',
-        'object+5836': 'requested state word',
-        'object+5840': 'powered state word',
         'h=': 'selector histogram',
         '",%u:%u/%u"': 'trimmed selector histogram',
         'static const uint32_t guaranteed[]={4,5,6,72};':
             'guaranteed swap selectors',
         'failureCount': 'failure-first selector ordering',
         'otherActive': 'bounded selector omission count',
-        'pw=%u/%u': 'power request field',
-        'pm=%x/%x': 'power-state field',
         'c=%u/%u n=%u': 'client open summary',
         'no-client': 'empty-client marker',
+        'if(!client->calls&&!client->fails)continue;':
+            'zero-call client omission',
+        'x%x/%llu/%u': 'conditional transfer detail',
+        'native_legacy_transfer_bytes||native_legacy_retirement_calls':
+            'transfer-detail guard',
     }
     for needle, why in required.items():
         require(needle in text, f'probe lacks {why}: {needle}')
-    for banned in ('obj=%llx', 'nub=%llx', 'gop=%llx'):
+    for banned in ('obj=%llx', 'nub=%llx', 'gop=%llx', 'pw=%u/%u',
+                   'pm=%x/%x', 'object+5836', 'object+5840'):
         require(banned not in text,
-                f'probe still prints a raw pointer: {banned}')
+                f'probe still prints a removed field: {banned}')
     # AKS/display data must not capture key material or whole user buffers.
     for banned in ('scalarInput[0] == 0', 'structureInput', 'keybag',
                    'passcode', 'secret'):
@@ -100,12 +100,10 @@ def check_key_probe(text):
         'aks_proc_for': 'bounded process attribution',
         'proc_best_name': 'process name lookup',
         'aks_selector_errors': 'failed selector table',
-        'err=': 'failed selector summary',
         'AksSelectorFail': 'bounded per-selector failure record',
         'aks_selector_fail_slot': 'selector-10/31 routing',
         'attributed[] = {10, 31}': 'attributed selector set',
         'f%u=%u:%.8s/%u/%x': 'per-selector failing caller summary',
-        'p=%d:%.8s:%u/%u/%u': 'top failing process summary',
         'aks_untracked_errors': 'untracked caller errors',
         'u=%u/%u/%u': 'untracked caller summary',
         'native_keyevents_open_refused': 'gate-refused open counter',
@@ -113,6 +111,9 @@ def check_key_probe(text):
     }
     for needle, why in required.items():
         require(needle in text, f'key probe lacks {why}: {needle}')
+    for banned in ('sel=', ' err=', ' p=%d:%.8s'):
+        require(banned not in text,
+                f'key probe still prints a removed field: {banned}')
     # No secret capture in the board probe; the component owns the only
     # external-method implementation and keeps key operations refused.
     for banned in ('scalarInput', 'structureInput'):
@@ -157,13 +158,15 @@ def main():
     key_probe = read(args.key_probe)
     component = read(args.component)
 
-    require('gta4l s5x:' in patch, 'panic label is not s5x')
+    require('gta4l s5y:' in patch, 'panic label is not s5y')
     require('char dsp[608]' in patch and 'char pres[96]' in patch,
             'display/presence buffer caps changed')
     require('cap > 176' in patch and 'cap - 176' in patch,
             'AKS reserve changed')
     require('dsp=%s pres=%s brk=%s' in patch,
             'display/presence/brk field order changed')
+    require('s2=%s j=%llu' in patch and 'w=%u/%d/%c,%u/%d/%c' in patch,
+            'S5y signal/wait-class fields are missing')
     check_presence(patch)
     check_probe(probe)
     check_key_probe(key_probe)
@@ -180,11 +183,12 @@ def main():
     else:
         raise SystemExit('presence negative control was not rejected')
     try:
-        check_key_probe(key_probe.replace(' err=', ' errors=', 1))
+        check_key_probe(key_probe.replace('f%u=%u:%.8s/%u/%x',
+                                          'f%u=%u/%u', 1))
     except SystemExit:
         pass
     else:
-        raise SystemExit('AKS failure-list negative control was not rejected')
+        raise SystemExit('AKS attribution negative control was not rejected')
     try:
         check_probe(probe.replace('" c=%u/%u n=%u"',
                                   '" c=%u/%u n=%u obj=%llx"', 1))
@@ -198,6 +202,20 @@ def main():
         pass
     else:
         raise SystemExit('guaranteed-swap-selector negative control was not '
+                         'rejected')
+    try:
+        check_probe(probe + ' pw=%u/%u')
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('removed power-field negative control was not '
+                         'rejected')
+    try:
+        check_key_probe(key_probe + ' sel=7:1/0')
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('removed AKS selector-list negative control was not '
                          'rejected')
     try:
         check_key_probe(key_probe.replace(' u=%u/%u/%u', '', 1))
@@ -224,10 +242,10 @@ def main():
         raise SystemExit('other-process trap-counter negative control was '
                          'not rejected')
 
-    print('PASS: S5x diagnostics retain presence, guaranteed selectors '
-          '4/5/6/72, client failures, trimmed selector calls/errors, '
-          'power-state words, AKS selector-10/31 failing-caller attribution, '
-          'untracked totals and the all-other-process trap count; negative '
+    print('PASS: S5y diagnostics retain presence, guaranteed selectors '
+          '4/5/6/72, client failures, selector calls/errors, AKS '
+          'selector-10/31 failing-caller attribution, untracked totals and '
+          'the all-other-process trap count; stable fields and negative '
           'controls rejected')
     return 0
 
