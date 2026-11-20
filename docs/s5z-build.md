@@ -103,15 +103,26 @@ trailing data, and the expected payload hash matches. Result:
 
 ## Device state
 
-The tablet is in TWRP 3.7.1_12-0_YFMARCO with battery 100% and
-userdata/Data unmounted. The installed p69 is the consumed S5y image: full
-`ae027279…`, image `cee13848…`, first 4 KiB `4664cd22…`. No S5z write has
-occurred.
+A fresh read-only preflight on 2026-11-20 matched the S5y post state:
+full p69 `ae027279…`, image `cee13848…`, first 4 KiB `4664cd22…`, the
+partition boundaries, RECOVERY/EFS/sec_efs, the userdata manifest and both
+vroots. The image was pushed, rehashed on the device, written as exactly
+20,920 x 4,096 bytes to `/dev/block/mmcblk0p69`, synced and read back:
 
-The write is pre-authorized. A fresh read-only preflight must match the S5y
-post state before exactly 20,920 blocks are written to BOOT p69, synced and
-read back. Then exactly one owner boot. S5y is consumed and must not be
-booted again.
+| Region | Post-write value |
+| --- | --- |
+| Image region | `d1532b33684c468d9db15f30b16d54da0b8b2a11a09479e92fb5aeb01d6320d9` |
+| First 4 KiB | `a7fd4e0fa9b0f3ed27bd6ceb77c9571a6dbf86aaea7ab29184644617e4f212fe` |
+| Last image block | `0c78f1b7...` |
+| After-image block | `ad7facb2...` |
+| Last partition block | `575bebc5...` |
+| Full p69 | `6dbff9034b83a862593e9e84d1a68aef318166a2e7f18ea8037fd7462fa4fc2c` |
+| RECOVERY / EFS / sec_efs | `14e11370...` / `51fa824c...` / `3a265d58...` |
+
+The device staging copy was removed. Exactly one owner boot is pending; do
+not boot S5z twice. S5y is consumed and must not be booted again. After the
+boot, record the `gta4l s5z:` summary and close out against full p69
+`6dbff903…`.
 
 ## How to read the S5z line
 
