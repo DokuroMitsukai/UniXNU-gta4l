@@ -43,7 +43,7 @@ index e23c3a7..30d07db 100644
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8361,11 +8361,33 @@
+@@ -8406,11 +8406,33 @@
  	}
  }
  
@@ -77,7 +77,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	extern unsigned long cs_validate_page_bad_hash;
  	extern volatile int native_owner_sr_calls;
  	extern volatile int native_owner_sr_stage;
-@@ -8375,24 +8397,36 @@
+@@ -8420,24 +8442,39 @@
  	extern volatile uint64_t native_owner_sr_ready_ticks;
  	extern volatile int native_owner_cache_native_union;
  	extern volatile uint64_t native_owner_cache_actual_mount_flags;
@@ -103,6 +103,8 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	char pres[96] = "off";
 +	char boot[64] = "";
 +	char s2[40] = "none";
++	char sbw[48];
++	char m1[40] = "none";
  	struct gta4l_deadline_sample now;
  	struct vfsstatfs *sfs;
 -	uint64_t up_ns = 0, read_ns = 0, hash_ns = 0, ready_ns = 0;
@@ -116,13 +118,14 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	unsigned int mem_active = 0, mem_inactive = 0, mem_spec = 0;
 +	unsigned int mem_compressed = 0, mem_level = 0;
 +	unsigned int sb_hint = 255, bb_hint = 255;
-+	unsigned int sb_class = 0, bb_class = 0;
++	unsigned int sb_class = 0, bb_class = 0, sb_link = 0;
++	char sb_service[16] = "";
 +	int sb_wait = 9, bb_wait = 9;
 +	int sb_wait_valid, bb_wait_valid;
  	int alive_logd, alive_configd, alive_backboard;
  	int alive_spring, alive_media;
  	int bbpid;
-@@ -8410,15 +8444,29 @@
+@@ -8455,15 +8492,29 @@
  	native_owner_root_panic_summary(summary, sizeof(summary));
  	gta4l_deadline_read(&now);
  	absolutetime_to_nanoseconds(now.uptime, &up_ns);
@@ -157,7 +160,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  		pos += snprintf(abn4 + pos, sizeof(abn4) - pos,
  		    "%s%.12s/%d/%d/%d/%llx", i ? ";" : "",
-@@ -8430,12 +8478,25 @@
+@@ -8475,12 +8526,25 @@
  			break;
  		}
  	}
@@ -185,7 +188,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  	ns_1 = gta4l_exit_ns_count[1];
  	ns_2 = gta4l_exit_ns_count[2];
-@@ -8453,11 +8514,34 @@
+@@ -8498,11 +8562,61 @@
  	if (sfs != NULL) {
  		data_blocks = (uint64_t)sfs->f_blocks;
  		data_bfree = (uint64_t)sfs->f_bfree;
@@ -202,9 +205,10 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	jetsam_top = gta4l_jetsam_top_reason();
 +	if (gta4l_deadline_context) {
 +		sb_wait_valid = gta4l_proc_wait_class("SpringBoard",
-+		    &sb_hint, &sb_wait, &sb_class);
++		    &sb_hint, &sb_wait, &sb_class, &sb_link, sb_service,
++		    sizeof(sb_service));
 +		bb_wait_valid = gta4l_proc_wait_class("backboardd",
-+		    &bb_hint, &bb_wait, &bb_class);
++		    &bb_hint, &bb_wait, &bb_class, NULL, NULL, 0);
 +	} else {
 +		sb_wait_valid = 0;
 +		bb_wait_valid = 0;
@@ -213,16 +217,42 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +		sb_hint = 255;
 +		sb_wait = 9;
 +		sb_class = 0;
++		sb_link = 0;
++		sb_service[0] = '\0';
 +	}
 +	if (!bb_wait_valid) {
 +		bb_hint = 255;
 +		bb_wait = 9;
 +		bb_class = 0;
 +	}
++	if (sb_class == 3) {
++		snprintf(sbw, sizeof(sbw), "%u/%d/%c/%u:%.12s", sb_hint,
++		    sb_wait, gta4l_wait_char(sb_class), sb_link,
++		    (sb_service[0] != '\0') ? sb_service : "-");
++	} else {
++		snprintf(sbw, sizeof(sbw), "%u/%d/%c", sb_hint, sb_wait,
++		    gta4l_wait_char(sb_class));
++	}
++	if (gta4l_first_sample_valid) {
++		if (gta4l_first_sample.sb_class == 3) {
++			snprintf(m1, sizeof(m1), "%u/%d/%c/%u:%.12s",
++			    gta4l_first_sample.sb_hint,
++			    gta4l_first_sample.sb_wait,
++			    gta4l_wait_char(gta4l_first_sample.sb_class),
++			    gta4l_first_sample.sb_link,
++			    (gta4l_first_sample.sb_service[0] != '\0') ?
++			    gta4l_first_sample.sb_service : "-");
++		} else {
++			snprintf(m1, sizeof(m1), "%u/%d/%c",
++			    gta4l_first_sample.sb_hint,
++			    gta4l_first_sample.sb_wait,
++			    gta4l_wait_char(gta4l_first_sample.sb_class));
++		}
++	}
  	bbpid = gta4l_proc_pid_named("backboardd");
  	alive_backboard = (bbpid >= 0);
  	alive_logd = gta4l_proc_named("logd");
-@@ -8466,34 +8550,29 @@
+@@ -8511,34 +8625,30 @@
  	alive_media = gta4l_proc_named("mediaserverd");
  
  	snprintf(buffer, size,
@@ -230,7 +260,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 -	    "pid1=%s pb=%d "
 -	    "ram=%llu/%llu/%llu emmc=%llu/%llu vrfy=%llu/%llu np=%d "
 -	    "bad=%lu tick=rd=%llu h=%llu "
-+	    "gta4l s5y: %sup=%llu ready=%llu pid1=%s pb=%d "
++	    "gta4l s5z: %sup=%llu ready=%llu pid1=%s pb=%d "
 +	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
  	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
  	    "ex=%llu/%llu xh=%llu "
@@ -248,12 +278,13 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	    "s2=%s j=%llu/%llu/%llu/%d/%.8s "
 +	    "mem=%u/%u/%u ml=%u pg=%u/%u/%u "
 +	    "m0=%llu/%u/%u/%u a=%d%d%d%d%d "
-+	    "w=%u/%d/%c,%u/%d/%c "
-+	    "dsp=%s pres=%s brk=%s "
++	    "m1=%s "
++	    "w=%s,%u/%d/%c "
++	    "dsp=%s pres=%s "
 +	    "sb=%llu/%llu/%d/%d/%llx "
 +	    "data=%llu/%llu "
 +	    "%s "
-+	    "abn4=%s objc=%s tramp=%llu",
++	    "abn4=%s objc=%s tramp=%llu brk=%s",
 +	    boot,
  	    (unsigned long long)(up_ns / 1000000000ULL),
  	    (unsigned long long)(ready_ns / 1000000000ULL), name, pbin,
@@ -271,7 +302,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	    native_owner_sr_calls, native_owner_sr_stage,
  	    native_owner_sr_error, (unsigned)native_owner_sr_kr,
  	    native_owner_sr_files, union_root,
-@@ -8502,25 +8581,31 @@
+@@ -8547,25 +8657,30 @@
  	    (unsigned long long)gta4l_exit_count,
  	    (unsigned long long)gta4l_handoff_count,
  	    (unsigned long long)ns_1, (unsigned long long)ns_2,
@@ -287,12 +318,11 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	    mem_active, mem_inactive, mem_spec,
 +	    (unsigned long long)(first_ns / 1000000000ULL),
 +	    gta4l_first_sample.mem_free, gta4l_first_sample.mem_wire,
-+	    gta4l_first_sample.mem_compressed,
++	    gta4l_first_sample.mem_compressed, m1,
 +	    alive_logd, alive_configd, alive_backboard, alive_spring,
 +	    alive_media,
-+	    sb_hint, sb_wait, gta4l_wait_char(sb_class),
-+	    bb_hint, bb_wait, gta4l_wait_char(bb_class),
-+	    dsp, pres, brk,
++	    sbw, bb_hint, bb_wait, gta4l_wait_char(bb_class),
++	    dsp, pres,
  	    (unsigned long long)gta4l_sb_starts,
  	    (unsigned long long)gta4l_sb_exits,
  	    gta4l_sb_last_status, gta4l_sb_last_ns,
@@ -309,13 +339,13 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 -	    gta4l_objc_desc, gta4l_sb_desc);
 +	    summary,
 +	    abn4, objc,
-+	    (unsigned long long)gta4l_tramp_aborts);
++	    (unsigned long long)gta4l_tramp_aborts, brk);
  }
 -
  void gta4l_panic_suffix(char *, size_t);
  void
  gta4l_panic_suffix(char *buffer, size_t size)
-@@ -8534,6 +8619,7 @@
+@@ -8579,6 +8694,7 @@
  {
  	char line[1024];
  

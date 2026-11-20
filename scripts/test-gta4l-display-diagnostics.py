@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Static host regression test for the S5y display/AKS diagnostics.
+"""Static host regression test for the S5z display/AKS diagnostics.
 
 This is a source-level test: it does not execute the probe, open a display or
 publish AppleKeyStore.  It checks the properties that matter for the next
@@ -143,6 +143,24 @@ def check_trap(patch):
     return True
 
 
+
+def check_format(patch):
+    """Return only for the S5z label, order and bounded tail."""
+    require('gta4l s5z:' in patch, 'panic label is not s5z')
+    require('char dsp[608]' in patch and 'char pres[96]' in patch,
+            'display/presence buffer caps changed')
+    require('cap > 176' in patch and 'cap - 176' in patch,
+            'AKS reserve changed')
+    require('m1=%s' in patch, 'post-ready wait sample is missing')
+    require('w=%s,%u/%d/%c' in patch,
+            'special-reply detail or backboardd wait is missing')
+    require('abn4=%s objc=%s tramp=%llu brk=%s' in patch,
+            'fixed tail is not before the trap record')
+    require('s2=%s j=%llu' in patch,
+            'signal/jetsam fields are missing')
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--patch', type=Path, default=PATCH)
@@ -158,15 +176,7 @@ def main():
     key_probe = read(args.key_probe)
     component = read(args.component)
 
-    require('gta4l s5y:' in patch, 'panic label is not s5y')
-    require('char dsp[608]' in patch and 'char pres[96]' in patch,
-            'display/presence buffer caps changed')
-    require('cap > 176' in patch and 'cap - 176' in patch,
-            'AKS reserve changed')
-    require('dsp=%s pres=%s brk=%s' in patch,
-            'display/presence/brk field order changed')
-    require('s2=%s j=%llu' in patch and 'w=%u/%d/%c,%u/%d/%c' in patch,
-            'S5y signal/wait-class fields are missing')
+    check_format(patch)
     check_presence(patch)
     check_probe(probe)
     check_key_probe(key_probe)
@@ -182,6 +192,21 @@ def main():
         pass
     else:
         raise SystemExit('presence negative control was not rejected')
+    try:
+        check_format(patch.replace('m1=%s ', '', 1))
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('missing post-ready sample negative control was '
+                         'not rejected')
+    try:
+        check_format(patch.replace('abn4=%s objc=%s tramp=%llu brk=%s',
+                                   'brk=%s abn4=%s objc=%s tramp=%llu', 1))
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit('trap-record-order negative control was not '
+                         'rejected')
     try:
         check_key_probe(key_probe.replace('f%u=%u:%.8s/%u/%x',
                                           'f%u=%u/%u', 1))

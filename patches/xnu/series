@@ -31,14 +31,18 @@ gta4l-owner-root-panic.patch
 # SpringBoard start/exit counts, backboardd's pid, the Data volume free
 # space, free/wired pages, jetsam reasons/last victim, memory counters, the
 # last signal exit, the deadline-only first-thread wait class and key daemon
-# presence. Printing only.
+# presence. S5z also reads the special-reply destination link state and its
+# bounded launchd service label, and repeats the same sample at gta4l-sample.
+# Printing only.
 gta4l-owner-root-panic2.patch
 
-# S5y display/client/AKS diagnostic suffix: corrected presence, all retained
-# clients with first/last failures and selector 12/79 arguments. S5y also
-# guarantees selectors 4/5/6/72, counts every other-process
-# trap, trims stable histogram/client/power fields and attributes selector-
-# 10/31 AKS failures; the deadline summary adds the last signal exit and the
-# waitq class. Compiled only with XNU_NATIVE_LEGACY_DISPLAY; the caller
-# is a weak import so other builds are unchanged. Printing only.
+# S5z display/client/AKS diagnostic suffix: corrected presence, all retained
+# clients with first/last failures and selector 12/79 arguments. S5z also
+# guarantees selectors 4/5/6/72, counts every other-process trap, trims
+# stable histogram/client/power fields and attributes selector-10/31 AKS
+# failures; the deadline summary prints the post-ready wait sample and the
+# special-reply destination, and puts the trapping record last so a full
+# brk record can truncate only itself. Compiled only with
+# XNU_NATIVE_LEGACY_DISPLAY; the caller is a weak import so other builds are
+# unchanged. Printing only.
 gta4l-legacy-display-panic.patch

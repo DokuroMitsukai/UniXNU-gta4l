@@ -214,8 +214,12 @@ def main():
     require(found['_native_legacy_display_probe'][0] != 0 and
             found['_native_legacy_display_late_probe'][0] != 0,
             'final kernel display probe symbols are not real definitions')
-    require(b'dsp=%s pres=%s brk=%s ' in kernel.read_bytes(),
+    require(b'dsp=%s pres=%s ' in kernel.read_bytes(),
             'final kernel panic summary lacks the display/presence fields')
+    require(b'm1=%s ' in kernel.read_bytes() and
+            b'tramp=%llu brk=%s' in kernel.read_bytes() and
+            b'gta4l s5z:' in kernel.read_bytes(),
+            'final kernel panic summary lacks the S5z sample/tail fields')
     key_store_info = None
     if args.require_key_store:
         for name in ('_native_keyevents_probe', '_native_aks_summary',

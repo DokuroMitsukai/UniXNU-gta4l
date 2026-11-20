@@ -238,7 +238,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +
 +	if (name == NULL) {
 +		name = "?";
- 	}
++	}
 +	__atomic_fetch_add(&gta4l_exit_count, 1, __ATOMIC_RELAXED);
 +
 +	/* An exec handoff is the old proc record leaving after its successor
@@ -246,7 +246,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	if (shadow) {
 +		__atomic_fetch_add(&gta4l_handoff_count, 1, __ATOMIC_RELAXED);
 +		return;
-+	}
+ 	}
 +
 +	strlcpy(gta4l_exit_name, name, sizeof(gta4l_exit_name));
  	gta4l_exit_pid = pid;
@@ -289,7 +289,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  }
  
  /* ARGSUSED */
-@@ -7224,6 +7409,7 @@
+@@ -7224,6 +7461,7 @@
  uint64_t native_owner_data_seed_base, native_owner_data_seed_size;
  uint8_t native_owner_data_seed_sha256[32];
  char native_owner_data_device_path[64];
@@ -297,7 +297,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  
  /* Boot-time read-only union views of owner-provided GPU addon content over sealed system directories, mounted after the Data mount and
   * before launchd starts: the Adreno Metal plugin bundle over /System/Library/Extensions (the original Metal discovery loads
-@@ -7905,6 +8091,7 @@
+@@ -7905,6 +8143,7 @@
  	if (actual != device || (vfs_flags(data_mount) & MNT_RDONLY) ||
  	    strcmp(vfs_statfs(data_mount)->f_fstypename, "apfs")) error = EINVAL;
  	if (!error) native_owner_data_stage = 4;
@@ -305,7 +305,45 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
  done:
-@@ -7974,50 +8161,274 @@
+@@ -7945,6 +8184,10 @@
+ 	unsigned int mem_free, mem_wire, mem_active, mem_inactive;
+ 	unsigned int mem_spec, mem_compressed, mem_level;
+ 	int procs;
++	unsigned int sb_hint, bb_hint;
++	int sb_wait, bb_wait;
++	unsigned int sb_class, bb_class, sb_link;
++	char sb_service[16];
+ };
+ static struct gta4l_deadline_sample gta4l_first_sample;
+ static int gta4l_first_sample_valid = 0;
+@@ -7982,58 +8225,310 @@
+ 	clock_get_uptime(&s->uptime);
+ }
+ 
++static int gta4l_proc_wait_class(const char *, unsigned *, int *,
++    unsigned *, unsigned *, char *, size_t);
++
+ static void
+ gta4l_deadline_sample(thread_call_param_t p0 __unused,
+     thread_call_param_t p1 __unused)
+ {
+ 	gta4l_deadline_read(&gta4l_first_sample);
++	gta4l_first_sample.sb_hint = 255;
++	gta4l_first_sample.sb_wait = 9;
++	gta4l_first_sample.sb_class = 0;
++	gta4l_first_sample.sb_link = 0;
++	gta4l_first_sample.sb_service[0] = '\0';
++	gta4l_first_sample.bb_hint = 255;
++	gta4l_first_sample.bb_wait = 9;
++	gta4l_first_sample.bb_class = 0;
++	(void)gta4l_proc_wait_class("SpringBoard",
++	    &gta4l_first_sample.sb_hint, &gta4l_first_sample.sb_wait,
++	    &gta4l_first_sample.sb_class, &gta4l_first_sample.sb_link,
++	    gta4l_first_sample.sb_service,
++	    sizeof(gta4l_first_sample.sb_service));
++	(void)gta4l_proc_wait_class("backboardd",
++	    &gta4l_first_sample.bb_hint, &gta4l_first_sample.bb_wait,
++	    &gta4l_first_sample.bb_class, NULL, NULL, 0);
  	gta4l_first_sample_valid = 1;
  }
  
@@ -349,14 +387,15 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	return pid;
 +}
 +
-+/* Sample only the first thread's wait class.  proc_find supplies a proc
-+ * reference, proc_lock plus proc_thread is the documented BSD pattern, and
-+ * thread_reference keeps the thread alive while state/block_hint and the
-+ * waitq class are read.  No stack, wait event, turnstile, owner or user
-+ * address is touched. */
++/* Sample only the first thread's wait class and, for a special-reply
++ * receive, its sync-IPC destination.  proc_find supplies a proc reference,
++ * proc_lock plus proc_thread is the documented BSD pattern, and
++ * thread_reference keeps the thread alive while state/block_hint, the waitq
++ * class and the bounded destination label are read.  No stack, wait event,
++ * turnstile, owner or user address is touched. */
 +static int
 +gta4l_proc_wait_class(const char *name, unsigned *hint, int *waiting,
-+    unsigned *wclass)
++    unsigned *wclass, unsigned *link, char *service, size_t service_size)
 +{
 +	extern proc_t proc_find(int);
 +	extern int proc_rele(proc_t);
@@ -364,11 +403,18 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	extern void thread_reference(thread_t);
 +	extern void thread_deallocate(thread_t);
 +	extern void gta4l_thread_wait_class(thread_t, unsigned *, int *,
-+	    unsigned *) __attribute__((weak_import));
++	    unsigned *, unsigned *, char *, size_t)
++	    __attribute__((weak_import));
 +	proc_t p;
 +	thread_t t = THREAD_NULL;
 +	int pid;
 +
++	if (link != NULL) {
++		*link = 0;
++	}
++	if ((service != NULL) && (service_size != 0)) {
++		service[0] = '\0';
++	}
 +	pid = gta4l_proc_pid_named(name);
 +	if (pid < 0) {
 +		return 0;
@@ -388,7 +434,8 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +		return 0;
 +	}
 +	if (gta4l_thread_wait_class != NULL) {
-+		gta4l_thread_wait_class(t, hint, waiting, wclass);
++		gta4l_thread_wait_class(t, hint, waiting, wclass, link,
++		    service, service_size);
 +	} else {
 +		*hint = 255;
 +		*waiting = 9;
@@ -611,7 +658,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	    (unsigned long long)now.ram_reads,
  	    (unsigned long long)now.ram_writes,
  	    (unsigned long long)now.ram_failures,
-@@ -8025,20 +8386,51 @@
+@@ -8041,20 +8536,51 @@
  	    (unsigned long long)now.emmc_blocks,
  	    (unsigned long long)now.verify_spans,
  	    (unsigned long long)now.verify_bytes, now.procs,
@@ -677,7 +724,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  }
  #endif
  
-@@ -8189,8 +8581,15 @@
+@@ -8205,8 +8731,15 @@
  		    sizeof(seconds)) && seconds) {
  			static thread_call_t sample_call;
  			static thread_call_t fire_call;
@@ -1034,27 +1081,48 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
 diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
 --- a/osfmk/kern/thread.c
 +++ b/osfmk/kern/thread.c
-@@ -2031,6 +2031,48 @@
+@@ -138,6 +138,7 @@
+ 
+ #include <ipc/ipc_kmsg.h>
+ #include <ipc/ipc_port.h>
++#include <ipc/ipc_service_port.h>
+ #include <bank/bank_types.h>
+ 
+ #include <vm/vm_kern.h>
+@@ -2030,6 +2031,126 @@
  	return;
  }
  
 +/*
-+ * Board diagnostic: classify a thread's wait state for the deadline summary.
-+ * While the thread lock is held, a waiting thread is still on its waitq, so
-+ * the containing port or port set cannot be freed; waitq_type and
-+ * ip_specialreply are immutable for that live object.  Reads state,
-+ * block_hint, the waitq type and ip_specialreply only, and takes no waitq or
-+ * port lock.  No stack, wait event, turnstile, owner or user address is
-+ * touched.
++ * Board diagnostic: classify a thread's wait state for the deadline summary
++ * and, for a special-reply receive, report the sync-IPC destination.
++ * While the thread lock is held, a waiting thread is still on its waitq, and
++ * its receive path holds a reference on the containing port, so the port
++ * cannot be freed.  waitq_type and ip_specialreply are immutable for that
++ * live object.  The helper reads state, block_hint, the waitq type and
++ * ip_specialreply under the thread lock; it takes no waitq or port lock
++ * there.  After dropping the thread lock it holds only the special reply
++ * port's mq lock, reads ip_sync_link_state, and takes references on that
++ * port and on the linked destination while the linkage is valid.  The
++ * destination's service label is copied under its mq lock, bounded by both
++ * the caller's buffer and the kernel's service-name maximum.  No stack, wait
++ * event, turnstile, owner or user address is touched.
 + */
 +void
 +gta4l_thread_wait_class(thread_t thread, unsigned *hint, int *waiting,
-+    unsigned *wclass)
++    unsigned *wclass, unsigned *link, char *service, size_t service_size)
 +{
-+	ipc_port_t port;
++	ipc_port_t port = IPC_PORT_NULL;
++	ipc_port_t dest = IPC_PORT_NULL;
 +	spl_t s;
 +
 +	*wclass = 0;
++	if (link != NULL) {
++		*link = 0;
++	}
++	if ((service != NULL) && (service_size != 0)) {
++		service[0] = '\0';
++	}
 +	if (thread == THREAD_NULL) {
 +		return;
 +	}
@@ -1070,7 +1138,17 @@ diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
 +			break;
 +		case WQT_PORT:
 +			port = ip_from_waitq(thread->waitq.wq_q);
-+			*wclass = port->ip_specialreply ? 3 : 1;
++			if (port->ip_specialreply) {
++				*wclass = 3;
++				/*
++				 * Pin the port across the thread unlock.  The
++				 * waiter's receive already holds a reference,
++				 * so this is a second, short-lived one.
++				 */
++				ip_reference(port);
++			} else {
++				*wclass = 1;
++			}
 +			break;
 +		default:
 +			break;
@@ -1078,6 +1156,61 @@ diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
 +	}
 +	thread_unlock(thread);
 +	splx(s);
++
++	if ((*wclass != 3) || (port == IPC_PORT_NULL)) {
++		return;
++	}
++
++	/*
++	 * The special reply port is linked to its destination under its mq
++	 * lock, and the link holds a reference on that destination.  Take
++	 * our own reference before unlocking; never hold two port locks.
++	 */
++	ip_mq_lock(port);
++	if (ip_active(port) && port->ip_specialreply) {
++		unsigned state = (unsigned)port->ip_sync_link_state;
++
++		if (link != NULL) {
++			*link = state;
++		}
++		if ((state == PORT_SYNC_LINK_PORT) &&
++		    (port->ip_sync_inheritor_port != IPC_PORT_NULL)) {
++			dest = port->ip_sync_inheritor_port;
++			ip_reference(dest);
++		}
++	}
++	ip_mq_unlock(port);
++
++	if (dest != IPC_PORT_NULL) {
++		ip_mq_lock(dest);
++		if (ip_active(dest) && dest->ip_service_port &&
++		    !ip_is_kolabeled(dest) && (dest->ip_splabel != NULL)) {
++#if CONFIG_SERVICE_PORT_INFO
++			ipc_service_port_label_t label =
++			    (ipc_service_port_label_t)dest->ip_splabel;
++			const char *name = label->ispl_service_name;
++
++			if ((name != NULL) && (service != NULL) &&
++			    (service_size != 0)) {
++				size_t n = 0;
++
++				while ((n + 1 < service_size) &&
++				    (n < MACH_SERVICE_PORT_INFO_STRING_NAME_MAX_BUF_LEN) &&
++				    (name[n] != '\0')) {
++					service[n] = name[n];
++					n++;
++				}
++				service[n] = '\0';
++			}
++#endif /* CONFIG_SERVICE_PORT_INFO */
++		}
++		ip_mq_unlock(dest);
++	}
++
++	ip_release(port);
++	if (dest != IPC_PORT_NULL) {
++		ip_release(dest);
++	}
 +}
 +
  kern_return_t
