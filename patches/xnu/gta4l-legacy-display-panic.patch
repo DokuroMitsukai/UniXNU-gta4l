@@ -260,7 +260,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 -	    "pid1=%s pb=%d "
 -	    "ram=%llu/%llu/%llu emmc=%llu/%llu vrfy=%llu/%llu np=%d "
 -	    "bad=%lu tick=rd=%llu h=%llu "
-+	    "gta4l s5z: %sup=%llu ready=%llu pid1=%s pb=%d "
++	    "gta4l s5z2: %sup=%llu ready=%llu pid1=%s pb=%d "
 +	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
  	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
  	    "ex=%llu/%llu xh=%llu "
@@ -318,9 +318,9 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	    mem_active, mem_inactive, mem_spec,
 +	    (unsigned long long)(first_ns / 1000000000ULL),
 +	    gta4l_first_sample.mem_free, gta4l_first_sample.mem_wire,
-+	    gta4l_first_sample.mem_compressed, m1,
++	    gta4l_first_sample.mem_compressed,
 +	    alive_logd, alive_configd, alive_backboard, alive_spring,
-+	    alive_media,
++	    alive_media, m1,
 +	    sbw, bb_hint, bb_wait, gta4l_wait_char(bb_class),
 +	    dsp, pres,
  	    (unsigned long long)gta4l_sb_starts,

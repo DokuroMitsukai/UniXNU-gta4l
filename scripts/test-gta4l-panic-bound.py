@@ -87,14 +87,13 @@ S5Y_REAL = (
 
 def worst_case_s5z():
     """Return the real line reflowed into the S5z order at worst width."""
-    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z:', 1)
+    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z2:', 1)
     brk = line[line.index('brk='):line.index(' sb=')]
     fixed = line[:line.index(' brk=')] + line[line.index(' sb='):]
     fixed = fixed.replace('w=2/1/R,2/1/S',
                           'w=255/9/R/5:123456789012,255/9/S', 1)
-    fixed = fixed.replace('m0=602/6699/88899/0 ',
-                          'm0=602/6699/88899/0 '
-                          'm1=255/9/R/5:123456789012 ', 1)
+    fixed = fixed.replace('a=11111 w=',
+                          'a=11111 m1=255/9/R/5:123456789012 w=', 1)
     return fixed + ' brk=' + brk[4:]
 
 
@@ -153,6 +152,211 @@ def check_peer(thread):
 
 
 
+
+STRING_EXPRS = {'boot', 'name', 's2', 'gta4l_jetsam_name', 'm1', 'sbw',
+                'dsp', 'pres', 'summary', 'abn4', 'objc', 'brk'}
+EXPECTED_ARGS = [
+    'boot',
+    '(unsigned long long)(up_ns / 1000000000ULL)',
+    '(unsigned long long)(ready_ns / 1000000000ULL)',
+    'name',
+    'pbin',
+    '(unsigned long long)now.ram_reads',
+    '(unsigned long long)now.ram_writes',
+    '(unsigned long long)now.ram_failures',
+    '(unsigned long long)now.emmc_requests',
+    '(unsigned long long)now.verify_spans',
+    'now.procs',
+    'cs_validate_page_bad_hash',
+    'native_owner_sr_calls',
+    'native_owner_sr_stage',
+    'native_owner_sr_error',
+    '(unsigned)native_owner_sr_kr',
+    'native_owner_sr_files',
+    'union_root',
+    '(unsigned long long)union_flags',
+    '(unsigned long long)gta4l_exec_count',
+    '(unsigned long long)gta4l_exit_count',
+    '(unsigned long long)gta4l_handoff_count',
+    '(unsigned long long)ns_1',
+    '(unsigned long long)ns_2',
+    '(unsigned long long)ns_8',
+    '(unsigned long long)ns_9',
+    '(unsigned long long)ns_other',
+    's2',
+    '(unsigned long long)ns_1',
+    '(unsigned long long)jetsam_top',
+    '(unsigned long long)gta4l_jetsam_code',
+    'gta4l_jetsam_pid',
+    'gta4l_jetsam_name',
+    'mem_free',
+    'mem_wire',
+    'mem_compressed',
+    'mem_level',
+    'mem_active',
+    'mem_inactive',
+    'mem_spec',
+    '(unsigned long long)(first_ns / 1000000000ULL)',
+    'gta4l_first_sample.mem_free',
+    'gta4l_first_sample.mem_wire',
+    'gta4l_first_sample.mem_compressed',
+    'alive_logd',
+    'alive_configd',
+    'alive_backboard',
+    'alive_spring',
+    'alive_media',
+    'm1',
+    'sbw',
+    'bb_hint',
+    'bb_wait',
+    'gta4l_wait_char(bb_class)',
+    'dsp',
+    'pres',
+    '(unsigned long long)gta4l_sb_starts',
+    '(unsigned long long)gta4l_sb_exits',
+    'gta4l_sb_last_status',
+    'gta4l_sb_last_ns',
+    '(unsigned long long)gta4l_sb_last_code',
+    '(unsigned long long)data_blocks',
+    '(unsigned long long)data_bfree',
+    'summary',
+    'abn4',
+    'objc',
+    '(unsigned long long)gta4l_tramp_aborts',
+    'brk',
+]
+
+
+def split_top_level(text):
+    """Split a C argument list on top-level commas."""
+    parts = []
+    current = ''
+    depth = 0
+    quote = False
+    for index, char in enumerate(text):
+        if char == '"' and (index == 0 or text[index - 1] != '\\'):
+            quote = not quote
+        if not quote:
+            if char in '([':
+                depth += 1
+            elif char in ')]':
+                depth -= 1
+            elif char == ',' and depth == 0:
+                parts.append(current.strip())
+                current = ''
+                continue
+        current += char
+    parts.append(current.strip())
+    return parts
+
+
+def summary_call(kern_exec):
+    """Return (format, arguments) for the final chain snprintf call."""
+    start = kern_exec.index('gta4l_build_summary(char *buffer, size_t size)')
+    call = kern_exec.index('snprintf(buffer, size,', start)
+    index = call + len('snprintf(')
+    depth = 1
+    end = index
+    while depth:
+        if kern_exec[end] == '(':
+            depth += 1
+        elif kern_exec[end] == ')':
+            depth -= 1
+        end += 1
+    parts = split_top_level(kern_exec[index:end - 1])
+    require(len(parts) >= 3, 'summary snprintf has too few arguments')
+    fmt = ''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', parts[2]))
+    return fmt, parts[3:]
+
+
+def summary_pairs(kern_exec):
+    """Return [(label, conversion, argument)] for every conversion."""
+    fmt, args = summary_call(kern_exec)
+    conversions = [match for match in re.finditer(
+        r'%[-+ #0]*\d*(?:\.\d+)?(?:ll|l|h)?[diouxXcsp%]', fmt)
+        if match.group() != '%%']
+    require(len(conversions) == len(args),
+            f'summary has {len(conversions)} conversions but {len(args)} '
+            'arguments')
+    pairs = []
+    for match, argument in zip(conversions, args):
+        labels = re.findall(r'([a-z0-9]+=)', fmt[:match.start()])
+        pairs.append((labels[-1] if labels else '', match.group(), argument))
+    return fmt, pairs
+
+
+def check_pairs(fmt, pairs):
+    """G3/G4: exact argument table, text pairing and expression sentinels."""
+    actual = [argument for _, _, argument in pairs]
+    require(actual == EXPECTED_ARGS,
+            'summary argument order changed:\n  expected '
+            f'{EXPECTED_ARGS}\n  actual   {actual}')
+    for label, conversion, argument in pairs:
+        if conversion.endswith('s'):
+            require(argument in STRING_EXPRS,
+                    f'{label or "first"} {conversion} receives non-string '
+                    f'{argument}')
+
+    # One sentinel per argument expression, not per position: a swap moves
+    # the wrong sentinel under a label.
+    sentinel = {}
+    for index, argument in enumerate(EXPECTED_ARGS):
+        if argument not in sentinel:
+            sentinel[argument] = (f'S{index:02d}' if argument in STRING_EXPRS
+                                  else 1000 + index)
+    pyfmt = re.sub(r'%(?=[-+ #0]*\d*(?:\.\d+)?)ll([dux])', r'%\1', fmt)
+    pyfmt = re.sub(r'%(?=[-+ #0]*\d*(?:\.\d+)?)l([dux])', r'%\1', pyfmt)
+    pyfmt = re.sub(r'%(?=[-+ #0]*\d*(?:\.\d+)?)u', '%d', pyfmt)
+    try:
+        rendered = pyfmt % tuple(sentinel[argument]
+                                 for _, _, argument in pairs)
+    except (TypeError, ValueError) as error:
+        raise SystemExit(f'sentinel render failed: {error}')
+    for label, argument in (
+            ('pid1=', 'name'), ('s2=', 's2'), ('m1=', 'm1'),
+            ('w=', 'sbw'), ('dsp=', 'dsp'), ('pres=', 'pres'),
+            ('abn4=', 'abn4'), ('objc=', 'objc'), ('brk=', 'brk')):
+        require(f'{label}{sentinel[argument]}' in rendered,
+                f'{label} did not print the {argument} sentinel')
+    flags = ''.join(str(sentinel[argument]) for argument in
+                    ('alive_logd', 'alive_configd', 'alive_backboard',
+                     'alive_spring', 'alive_media'))
+    require(f'a={flags}' in rendered,
+            'a= did not print the five presence sentinels in order')
+    return True
+
+
+def check_summary_call(kern_exec):
+    fmt, pairs = summary_pairs(kern_exec)
+    return check_pairs(fmt, pairs)
+
+
+def check_inner_and_owner(kern_exec, bsd_init):
+    """Pin the four inner snprintf calls and the owner-root summary order."""
+    patterns = (
+        r'"%u/%d/%c/%u:%.12s",\s*sb_hint,\s*sb_wait,\s*'
+        r'gta4l_wait_char\(sb_class\),\s*sb_link,',
+        r'"%u/%d/%c",\s*sb_hint,\s*sb_wait,\s*gta4l_wait_char\(sb_class\)',
+        r'"%u/%d/%c/%u:%.12s",\s*gta4l_first_sample\.sb_hint,\s*'
+        r'gta4l_first_sample\.sb_wait,\s*'
+        r'gta4l_wait_char\(gta4l_first_sample\.sb_class\),\s*'
+        r'gta4l_first_sample\.sb_link,',
+        r'"%u/%d/%c",\s*gta4l_first_sample\.sb_hint,\s*'
+        r'gta4l_first_sample\.sb_wait,\s*'
+        r'gta4l_wait_char\(gta4l_first_sample\.sb_class\)',
+    )
+    for pattern in patterns:
+        require(re.search(pattern, kern_exec, re.S),
+                f'inner snprintf order changed: {pattern}')
+    require(re.search(
+        r'"owner-root: trust=%u apple=%d decision=%d accepted=%u ro=%d",\s*'
+        r'\(unsigned\)native_owner_root_trust_enabled,\s*'
+        r'native_owner_root_apple_autherr,\s*native_owner_root_decision,\s*'
+        r'\(unsigned\)native_owner_root_accepted,\s*'
+        r'native_owner_root_readonly', bsd_init, re.S),
+        'owner-root summary argument order changed')
+    return True
+
 def main():
     root = args.source.resolve()
     kern_exec = read(root / 'bsd/kern/kern_exec.c')
@@ -179,11 +383,10 @@ def main():
             'gta4l_build_summary(char *buffer, size_t size)' in kern_exec,
             'summary signature or bound changed')
 
-    # The fixed fields must precede the long trap record, which is last.
-    fmt_start = kern_exec.index('"gta4l s5z:')
-    fmt_end = kern_exec.index('"abn4=', fmt_start)
-    fmt = (kern_exec[fmt_start:fmt_end] +
-           kern_exec[fmt_end:kern_exec.index(');', fmt_end) + 2])
+    # G3/G4: pair every conversion with its argument and render sentinels.
+    check_summary_call(kern_exec)
+    check_inner_and_owner(kern_exec, bsd_init)
+    fmt, _ = summary_call(kern_exec)
     for field in ('mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu', 'm1=%s',
                   'j=%llu', 'w=%s', 's2=%s', 'dsp=%s', 'pres=%s',
                   'abn4=%s', 'objc=%s', 'tramp=%llu', 'brk=%s'):
@@ -360,7 +563,31 @@ def main():
     else:
         raise SystemExit('deadline-only gate negative control was not '
                          'rejected')
-    print('PASS: S5z fixed fields fit under 1000 characters with worst-case '
+    # G3/G4 negative controls operate on the parsed pairs.
+    fmt2, pairs2 = summary_pairs(kern_exec)
+    def swap(index_a, index_b):
+        changed = list(pairs2)
+        a = list(changed[index_a]); b = list(changed[index_b])
+        a[2], b[2] = b[2], a[2]
+        changed[index_a] = tuple(a); changed[index_b] = tuple(b)
+        return changed
+    def pair_index(expression):
+        return next(index for index, pair in enumerate(pairs2)
+                    if pair[2] == expression)
+    for left, right, why in (
+            ('m1', 'alive_media', 'm1 before the a= flags'),
+            ('mem_free', 'mem_wire', 'same-type mem_free/mem_wire swap'),
+            ('dsp', 'pres', 'same-type dsp/pres swap')):
+        index_a = pair_index(left)
+        index_b = pair_index(right)
+        try:
+            check_pairs(fmt2, swap(index_a, index_b))
+        except SystemExit:
+            pass
+        else:
+            raise SystemExit(f'{why} was not rejected')
+
+    print('PASS: S5z2 fixed fields fit under 1000 characters with worst-case '
           'wait widths, the 1023-character S5x line and 961-character S5y '
           'line are controls, the 360-byte trap record can truncate only '
           'itself, and the peer read is reference-counted, single-port-locked, '

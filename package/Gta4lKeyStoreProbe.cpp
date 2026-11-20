@@ -239,6 +239,10 @@ native_aks_call(uint32_t selector, int32_t result)
 
 static unsigned
 aks_appendf(char *out, unsigned capacity, unsigned at, const char *format, ...)
+    __attribute__((format(printf, 4, 5)));
+
+static unsigned
+aks_appendf(char *out, unsigned capacity, unsigned at, const char *format, ...)
 {
 	va_list arguments;
 	int written;

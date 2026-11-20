@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Static host regression test for the S5z display/AKS diagnostics.
+"""Static host regression test for the S5z2 display/AKS diagnostics.
 
 This is a source-level test: it does not execute the probe, open a display or
 publish AppleKeyStore.  It checks the properties that matter for the next
@@ -146,7 +146,7 @@ def check_trap(patch):
 
 def check_format(patch):
     """Return only for the S5z label, order and bounded tail."""
-    require('gta4l s5z:' in patch, 'panic label is not s5z')
+    require('gta4l s5z2:' in patch, 'panic label is not s5z2')
     require('char dsp[608]' in patch and 'char pres[96]' in patch,
             'display/presence buffer caps changed')
     require('cap > 176' in patch and 'cap - 176' in patch,
@@ -267,7 +267,7 @@ def main():
         raise SystemExit('other-process trap-counter negative control was '
                          'not rejected')
 
-    print('PASS: S5y diagnostics retain presence, guaranteed selectors '
+    print('PASS: S5z2 diagnostics retain presence, guaranteed selectors '
           '4/5/6/72, client failures, selector calls/errors, AKS '
           'selector-10/31 failing-caller attribution, untracked totals and '
           'the all-other-process trap count; stable fields and negative '

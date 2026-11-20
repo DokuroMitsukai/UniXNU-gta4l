@@ -36,7 +36,7 @@ gta4l-owner-root-panic.patch
 # Printing only.
 gta4l-owner-root-panic2.patch
 
-# S5z display/client/AKS diagnostic suffix: corrected presence, all retained
+# S5z2 display/client/AKS diagnostic suffix: corrected presence, all retained
 # clients with first/last failures and selector 12/79 arguments. S5z also
 # guarantees selectors 4/5/6/72, counts every other-process trap, trims
 # stable histogram/client/power fields and attributes selector-10/31 AKS

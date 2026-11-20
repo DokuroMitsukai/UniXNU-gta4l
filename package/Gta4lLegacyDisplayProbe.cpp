@@ -431,6 +431,8 @@ extern "C" unsigned native_legacy_state_words(char *out,unsigned cap) {
 // counters as native_legacy_clients_dump but never walks the vtable or calls
 // back into the original code.  Raw object pointers are deliberately omitted:
 // the pid/name/type and selector result are the actionable fields.
+static unsigned diagAppendf(char *out,unsigned cap,unsigned at,const char *format,...)
+    __attribute__((format(printf,4,5)));
 static unsigned diagAppendf(char *out,unsigned cap,unsigned at,const char *format,...) {
     va_list arguments;int written;
     if(at>=cap)return cap;
@@ -541,10 +543,10 @@ extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
     }
     for(unsigned i=0;i<failureCount;++i)
         at=diagAppendf(out,cap,at,",%u:%u/%u",failures[i].selector,
-            diagCount(failures[i].calls),diagCount(failures[i].errors),diagCount(failures[i].inflight));
+            diagCount(failures[i].calls),diagCount(failures[i].errors));
     for(unsigned i=0;i<successCount;++i)
         at=diagAppendf(out,cap,at,",%u:%u/%u",successes[i].selector,
-            diagCount(successes[i].calls),diagCount(successes[i].errors),diagCount(successes[i].inflight));
+            diagCount(successes[i].calls),diagCount(successes[i].errors));
     unsigned printedOther=failureCount+successCount;
     if(otherActive>printedOther)at=diagAppendf(out,cap,at,"+%u",otherActive-printedOther);
     uint32_t selectorOverflow=0;
