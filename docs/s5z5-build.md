@@ -173,10 +173,14 @@ and disproved as the cause of the display stall. No further seed edit is
 justified. The next change must address the `lsd` wait or the key-store
 refusal; S5z6 does both.
 
-The close-out must still be run against full p69 `a1f3b253…`, image
-`86ebefb1…`, first 4 KiB `407115bd…`, the boundary blocks, RECOVERY/EFS/
-sec_efs, the userdata manifest and both vroots when the tablet is next in
-TWRP. Do not boot S5z5 again to run it.
+The read-only close-out ran on 2026-11-21 with the tablet in TWRP
+(3.7.1_12-0_YFMARCO, battery 94%, Data unmounted) and **passed**: full p69
+`a1f3b253…`, image `86ebefb1…`, first 4 KiB `407115bd…`, last/after-image/
+last-partition blocks `0c78f1b7…`/`ad7facb2…`/`575bebc5…`, RECOVERY
+`14e11370…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata manifest
+`3ddf4d4f…`, OS.vroot `5f14cb46…` and SystemOS.vroot `e3cbe583…` all still
+match the pre-write state. The boot changed no protected partition, manifest
+or vroot. S5z5 remains consumed; do not boot it again.
 
 ## What this rung can and cannot show
 
