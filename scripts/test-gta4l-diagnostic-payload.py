@@ -12,7 +12,9 @@ import io
 import json
 import os
 import plistlib
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -26,12 +28,27 @@ import json, os, sys, tomllib
 from pathlib import Path
 record = Path(os.environ['FAKE_UNIXNU_RECORD'])
 board = Path(os.environ['FAKE_UNIXNU_BOARD'])
-record.write_text(json.dumps(sys.argv[1:]))
 args = sys.argv[1:]
 device = Path(args[args.index('-D') + 1])
 text = (device / 'board.toml').read_text()
-board.write_text(text)
 profile = tomllib.loads(text)['board']['os_profile']
+tree = Path('out/gta4l') / profile / 'gta4l/tree'
+if args[0] == 'tree' and (device / 'fail-restore').exists():
+    sys.exit(7)
+for name, source in (('kits/gta4l', 'package'),
+                     ('patches/xnu', 'patches/xnu'),
+                     ('.cache/firmware', '.cache/firmware')):
+    link = tree / name
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink():
+        link.unlink()
+    link.symlink_to(device / source)
+if args[0] == 'tree':
+    sys.exit(0)
+board.write_text(text)
+record.write_text(json.dumps(args))
+if (device / 'fail-build').exists():
+    sys.exit(8)
 out = Path('out/gta4l') / profile / 'gta4l/payload'
 out.mkdir(parents=True, exist_ok=True)
 (out / 'payload.img').write_bytes(b'fake payload')
@@ -95,6 +112,8 @@ def make_tree(base):
     device = base / 'device'
     device.mkdir()
     (device / 'board.toml').write_text(BOARD)
+    for directory in ('package', 'patches/xnu', '.cache/firmware'):
+        (device / directory).mkdir(parents=True)
     kernel = base / 'kernel.prelinked.macho'
     kernel.write_bytes(b'kernel')
     data = base / 'root.img'
@@ -2181,6 +2200,70 @@ def test_s5n_growth_policy(base):
           'pre-policy delta and lost UUID')
 
 
+def test_tree_restoration(base):
+    for mode in ('success', 'build-failure', 'checker-failure', 'keep',
+                 'restore-failure'):
+        case = base / mode
+        case.mkdir()
+        unixnu, uefi, device, kernel, data, trust, checker = make_tree(case)
+        os.environ['FAKE_UNIXNU_RECORD'] = str(case / 'argv.json')
+        os.environ['FAKE_UNIXNU_BOARD'] = str(case / 'board.json')
+        if mode == 'build-failure':
+            (device / 'fail-build').touch()
+        if mode == 'checker-failure':
+            checker.write_text('import sys; sys.exit(9)\n')
+        if mode == 'restore-failure':
+            (device / 'fail-restore').touch()
+        module = load_builder(checker)
+        argv = [*common_arguments(unixnu, uefi, device, data, trust),
+                '--kernel', str(kernel), '--output', str(case / 'payload.img'),
+                '--manifest', str(case / 'manifest.json')]
+        if mode == 'keep':
+            argv.append('--keep-workdir')
+        failed = False
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                run(module, argv)
+            except (SystemExit, subprocess.CalledProcessError):
+                failed = True
+        assert failed == (mode.endswith('failure')), mode
+        payload_args = json.loads((case / 'argv.json').read_text())
+        temporary = Path(payload_args[payload_args.index('-D') + 1]).parent
+        tree = unixnu / 'out/gta4l/test-profile/gta4l/tree'
+        for name, source in (('kits/gta4l', 'package'),
+                             ('patches/xnu', 'patches/xnu'),
+                             ('.cache/firmware', '.cache/firmware')):
+            link = tree / name
+            assert link.exists(), (mode, name, 'dangling link')
+            expected = temporary / device.name if mode == 'restore-failure' else device
+            assert link.resolve() == (expected / source).resolve(), (mode, name)
+        assert temporary.exists() == (mode in ('keep', 'restore-failure')), mode
+        if temporary.exists():
+            # This directory belongs exclusively to this fixture.
+            shutil.rmtree(temporary)
+    print('PASS tree restored on success/build/checker failure and keep; '
+          'restore failure returns error and retains temporary sources')
+
+
+def test_temporary_link_guard(base):
+    unixnu, uefi, device, _kernel, _data, _trust, checker = make_tree(base)
+    # A falsely successful tree command must not permit deleting live sources.
+    (unixnu / 'unixnu').write_text('pass\n')
+    tree = unixnu / 'out/gta4l/test-profile/gta4l/tree'
+    tree.mkdir(parents=True)
+    workdir = base / 'temporary'
+    workdir.mkdir()
+    (tree / 'leftover').symlink_to(workdir / 'missing-source')
+    module = load_builder(checker)
+    try:
+        module.restore_device_tree(unixnu, device, tree, workdir)
+    except RuntimeError as error:
+        assert 'temporary source link' in str(error)
+    else:
+        raise AssertionError('leftover temporary source link accepted')
+    print('PASS falsely successful restoration with temporary link rejected')
+
+
 def main():
     tests = (test_explicit_kernel, test_default_kernel, test_missing_kernel,
              test_emmc_probe_4, test_emmc_probe_5, test_emmc_probe_6,
@@ -2221,7 +2304,8 @@ def main():
              test_live_rejects_early_panic_fixture,
              test_partobs_rejects_missing_fixture_manifest,
              test_fixture_manifest_hold_mismatch,
-             test_diagnostic_contract)
+             test_diagnostic_contract, test_tree_restoration,
+             test_temporary_link_guard)
     for test in tests:
         with tempfile.TemporaryDirectory(prefix='gta4l-payload-test-') as tmp:
             test(Path(tmp))

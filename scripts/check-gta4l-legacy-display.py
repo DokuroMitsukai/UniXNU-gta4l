@@ -130,6 +130,11 @@ def symbol_names(path):
     return found
 
 
+def has_sample_tail(data):
+    return (b'm1=%s ' in data and b'tramp=%llu brk=%s' in data and
+            any(label in data for label in (b'gta4l s5z6:', b'gta4l s5z7:')))
+
+
 def main():
     kernel = args.kernel.resolve()
     reference = args.reference.resolve()
@@ -218,9 +223,7 @@ def main():
             'final kernel display probe symbols are not real definitions')
     require(b'dsp=%s pres=%s ' in kernel.read_bytes(),
             'final kernel panic summary lacks the display/presence fields')
-    require(b'm1=%s ' in kernel.read_bytes() and
-            b'tramp=%llu brk=%s' in kernel.read_bytes() and
-            b'gta4l s5z6:' in kernel.read_bytes(),
+    require(has_sample_tail(kernel.read_bytes()),
             'final kernel panic summary lacks the S5z sample/tail fields')
     key_store_info = None
     if args.require_key_store:

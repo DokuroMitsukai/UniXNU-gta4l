@@ -32,6 +32,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import plistlib
 import re
 import shutil
@@ -570,6 +571,22 @@ def set_diagnostic_board(board_text, size_mib, packed=False):
     return ''.join(lines)
 
 
+def restore_device_tree(unixnu, device, tree, workdir):
+    """Undo temporary-device assembly before its sources can be removed."""
+    subprocess.run(
+        [sys.executable, str(unixnu / 'unixnu'), 'tree', '-D', str(device)],
+        cwd=unixnu, check=True)
+    if not tree.is_dir():
+        raise RuntimeError('tree restoration did not produce the expected tree')
+    for directory, folders, files in os.walk(tree, followlinks=False):
+        for name in folders + files:
+            link = Path(directory) / name
+            if link.is_symlink() and link.resolve().is_relative_to(workdir.resolve()):
+                raise RuntimeError(
+                    f'tree restoration left a temporary source link: '
+                    f'{link.relative_to(tree)}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--device', type=Path, default=ROOT)
@@ -951,6 +968,17 @@ def main():
         print(f'wrote {manifest_path}')
         return 0
     finally:
+        # Preparation repoints the shared tree at temp_device. Restore even
+        # on build/checker failure and --keep-workdir. A failed restoration
+        # must retain its sources and return an error, not dangling links.
+        try:
+            restore_device_tree(
+                unixnu, device,
+                unixnu / 'out/gta4l' / os_profile / 'gta4l/tree', workdir)
+        except BaseException:
+            print('device tree restoration failed; temporary sources retained '
+                  f'at {workdir}', file=sys.stderr)
+            raise
         if args.keep_workdir:
             print(f'kept workdir {workdir}')
         else:

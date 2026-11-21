@@ -22,6 +22,7 @@ selector-31 attribution, the first-other-only trap bucket, a raw
 object-pointer print and the removed stable fields.
 """
 import argparse
+import ast
 from pathlib import Path
 import re
 import sys
@@ -161,6 +162,26 @@ def check_format(patch):
     return True
 
 
+def test_sample_tail():
+    source = read(DEVICE / 'scripts/check-gta4l-legacy-display.py')
+    function = next(node for node in ast.parse(source).body
+                    if isinstance(node, ast.FunctionDef) and
+                    node.name == 'has_sample_tail')
+    namespace = {}
+    exec(compile(ast.Module(body=[function], type_ignores=[]),
+                 '<display-summary-check>', 'exec'), namespace)
+    check = namespace['has_sample_tail']
+    fields = b'm1=%s tramp=%llu brk=%s'
+    for label in (b'gta4l s5z6:', b'gta4l s5z7:'):
+        valid = label + fields
+        require(check(valid), 'known sample/tail label rejected')
+        for field in (b'm1=%s ', b'tramp=%llu brk=%s'):
+            require(not check(valid.replace(field, b'')),
+                    'missing sample/tail field accepted')
+    for label in (b'', b'gta4l s5z:', b'gta4l s5z8:', b'gta4l s5z70:'):
+        require(not check(label + fields), 'unknown sample/tail label accepted')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--patch', type=Path, default=PATCH)
@@ -177,6 +198,7 @@ def main():
     component = read(args.component)
 
     check_format(patch)
+    test_sample_tail()
     check_presence(patch)
     check_probe(probe)
     check_key_probe(key_probe)
