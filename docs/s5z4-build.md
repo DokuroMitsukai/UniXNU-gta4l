@@ -111,13 +111,29 @@ independently on Linux and by the reviewer.
 
 ## Device state
 
-p69 still holds the consumed S5z3 image: full `83c10482…`, image
-`075aa30c…`, first 4 KiB `9a67c06f…`; the read-only close-out passed.
-TWRP, battery 100%, Data unmounted. No S5z4 write or boot has occurred.
+A fresh preflight on 2026-11-21 matched the consumed S5z3 state (full p69
+`83c10482…`, image `075aa30c…`, first 4 KiB `9a67c06f…`, protected
+partitions, manifest and both vroots). The image was pushed, rehashed on the
+device, written as exactly 20,920 x 4,096 bytes to `/dev/block/mmcblk0p69`,
+synced and read back:
 
-The write is pre-authorized for one BOOT-only write of 20,920 blocks after a
-matching preflight and readback. Exactly one owner boot follows; do not boot
-the image twice. No writes outside p69.
+| Region | Post-write value |
+| --- | --- |
+| Image region | `b9c3849c4debeeb740798de766f8e005721c09f7b4c5633c544ee9b07e3f4262` |
+| First 4 KiB | `f9f3a848016297e060c897767f60b6cc629f41b2f3879c5c3060b12834886a79` |
+| Last image block | `0c78f1b7…` |
+| After-image block | `ad7facb2…` |
+| Last partition block | `575bebc5…` |
+| Full p69 | `22f30a95440d0b0044639c0576bce23170227f83ae03a3d1029c8c5acbb4c468` |
+| RECOVERY / EFS / sec_efs | `14e11370…` / `51fa824c…` / `3a265d58…` |
+
+The device staging copy was removed. The flash helper required the all-pass
+pre-flash report at commit `179a424…`, which binds the repaired seed
+`609a4221…`, target inventory `3ce1ab01…`, manifest `c603e6e2…`, macOS
+repair report `d04e797c…`, kernel `b6e90cc3…`, payload `d22b40c3…` and
+BOOT `b9c3849c…`. Exactly one owner boot is pending; **do not boot S5z4
+twice**. After the boot, record the `gta4l s5z3:` line (the kernel label is
+reused) and close out against full p69 `22f30a95…`.
 
 ## What this rung can and cannot show
 
