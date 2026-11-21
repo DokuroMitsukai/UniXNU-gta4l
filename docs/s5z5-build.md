@@ -1,0 +1,139 @@
+# S5z5 build record: reference Skip-Setup seed
+
+Date: 2026-11-21. Scope: apply the UniXNU reference Skip-Setup seed edits to
+the S5z4 seed. This is a **non-purely-diagnostic** rung: it adds the
+preferences and container directories that the reference procedure creates
+before a device boots to SpringBoard. It changes no selector answer, daemon
+policy, AKS refusal, trust/root/storage path, kernel, deadline or 60 Hz
+policy, and it does not write an activation record.
+
+## Why this rung
+
+S5z4 restored the RAM Data metadata and changed userland, but produced no
+frame. New in S5z4: 10 signal exits, a ScreenTimeAgent abort and six
+`brk #1` traps, first in mobileactivationd. Symbolizing the original 21H461
+`usr/libexec/mobileactivationd` (`9eccf095…`) showed `main+0x1eecc0` is the
+`os_crash` after `"Failed to copy container path(s)."` (`main`, line 280).
+It is taken when `container_system_path_for_identifier`
+(`com.apple.mobileactivationd`) or
+`container_system_group_path_for_identifier` for
+`systemgroup.com.apple.regulatory_images`, `systemgroup.apple.pisco.suinfo`
+or `systemgroup.com.apple.mobileactivationd` returns NULL.
+
+The S5z4 seed contains no `/private/var/containers` and none of the
+Skip-Setup preferences. UniXNU `/guide/skip-setup` and
+`scripts/seed-data-skip-setup.py` create
+`containers/{Bundle,Data/System,Shared/SystemGroup,Temp}` and merge five
+preference domains. gta4l's `board.toml` named `scripts/seed-data-skip-setup.py`
+as `skip_setup_tool`, but that file was a print-only stub: every rung has
+`skip_setup: false` in UniXNU `payload.json`, and the directories and
+preferences were never applied. This rung applies them.
+
+## Seed change
+
+Base: the verified S5z4 seed `609a4221…` packed / `7c7cf28b…` raw.
+
+Added exactly 12 entries, with explicit owners because the reference tool's
+`-owners off` mount would store uid 99 and undo part of the S5z4 repair:
+
+| Entry | Owner | Mode |
+| --- | --- | --- |
+| `containers`, `containers/Bundle`, `containers/Data`, `containers/Data/System`, `containers/Shared`, `containers/Shared/SystemGroup`, `containers/Temp` | `0:0` | `0755` |
+| `mobile/Library/Preferences/com.apple.migration.plist` | `501:501` | `0600` |
+| `mobile/Library/Preferences/com.apple.springboard.plist` | `501:501` | `0600` |
+| `mobile/Library/Preferences/com.apple.purplebuddy.plist` | `501:501` | `0600` |
+| `mobile/Library/Preferences/com.apple.purplebuddy.notbackedup.plist` | `501:501` | `0600` |
+| `mobile/Library/Preferences/com.apple.managedconfiguration.notbackedup.plist` | `501:501` | `0600` |
+
+Values are the reference values: `com.apple.migration`
+`LastSystemVersion=21H461` and `DMUserDataDisposition` matching the IPSW;
+Setup done flags; the seven mini-buddy flags false; the managed-configuration
+flag false; and `com.apple.springboard` `BKNoWatchdogs`,
+`FBLaunchWatchdogExceptions`, `MCForceShowCloudConfigurationUI` plus
+`SBDisableAutoDim`, `SBDontDimOrLockOnAC` and `SBDisableIdleSleep`
+(`--no-auto-dim`, for a board whose key path is offline).
+
+Nothing that existed changed. The tool refuses if a target path exists,
+mounts with owners on, and after a remount requires every pre-existing
+entry to keep its type, owner, group, mode, size, symlink target and
+regular-file content, plus the same root and volume UUID. The Linux checker
+independently decoded both seeds and found the 208 S5z4 entries byte-identical
+in content and metadata, with the policy and inventory unchanged.
+
+| Field | Value |
+| --- | --- |
+| Output packed DBR | `575026c2d16deb6ebbf87bd9ebf30e29074a249ce83c9c33d17547ae3934ddf8` |
+| Output raw APFS | `8f7de1eeca80c9c895bf20381c097ab498bb1d9ae82049484d957fc670dc8f18` |
+| Entries | 220 (208 + 12) |
+| Regular files / bytes | 45 / 612720 |
+| S5z4 inventory | `3ce1ab01…`, unchanged |
+| Policy | 127 bytes, `015edbb5…`, unchanged |
+| Volume UUID | `A3168F05-0F99-42FE-AA9F-F0276C1AFBB1`, unchanged |
+| Root | `0:0`, `drwxr-xr-x` |
+| Measured free bytes | 65,499,136 before, 65,474,560 after |
+| Additions manifest | `d3bc883d5e4daf2745912fd5aee81fd2a9c465b90c9196a0a3044c8250c07329` |
+| Reference table | `416c6e12edc4ac0ce872e65558de326d9c3774f4acef7fee4536ede1a1269345` |
+| macOS report | `498935a1…` |
+| seed-build.json | `e0e41e3da4471147462a2cfbfa12029327b488977a4c53dc5d6ec1726ce9a728` |
+| seed.json | `521389c0ea0019fd5376dca1054c3f376e1a3aabb413bdd11855e132233767b2` |
+
+Reference identities: UniXNU upstream `seed-data-skip-setup.py`
+`6a1d6275…`; local `3ed867a` `f7b0313f…`; gta4l tool `f34e5405…`;
+`packed_ramdisk.py` `efb5fac2…`. The Mac and Linux emit byte-identical
+plists, so the applied preferences are the reviewed bytes.
+
+## Kernel, payload and BOOT
+
+| Field | Value |
+| --- | --- |
+| Kernel | reused S5z3 `b6e90cc3…`, label `gta4l s5z3:` |
+| Storage-ABI audit | `out/gta4l/storage-abi-b6e90cc3dc72`, 190/181/live native 4K |
+| Payload | `59935823a4b832f192a66aa7e226188a69b5fcef07e3bc5e164818e7e10c2fc8` |
+| Payload size | 80 MiB |
+| Arguments | `sheng-pmgr=2 gta4l-deadline=900 gta4l-sample=570 offline-key-events=1 sheng-aks=1` |
+| Diagnostic | `emmc-block-3-root-data` |
+| BOOT | `86ebefb10868ff5bec0ec14cbf0697f5b351f9668d9025def8caee5d864305cf` |
+| BOOT bytes / blocks | 85,688,320 / 20,920 |
+| First 4 KiB | `407115bdb48e8886e53ab0f80800603753d10251ad48792d081fced417567ea1` |
+
+The kernel is reused intentionally: the seed change needs no kernel change,
+and rebuilding only to change the panic label would add a kernel and audit
+for no behavioral gain. **S5z5 is identified by the payload/BOOT hashes,
+not the label.** Do not attribute a later line to the consumed S5z4 BOOT.
+
+## Gates
+
+- `scripts/check-gta4l-skip-setup-seed.py` (Linux, read-only): 220 entries,
+  208 S5z4 entries byte-identical and unchanged in metadata, the 12
+  additions exact (including the emitted plist bytes), policy exact, report
+  bindings to the S5z4 base, volume UUID and root.
+- `scripts/test-gta4l-skip-setup.py`: exact additions, owners and modes,
+  plist values, determinism, overwrite refusal, tampered manifest rejection,
+  and the verifier rejects changed, missing and extra entries.
+- `scripts/test-gta4l-s5z5-seed-variant.py --require`: the payload branch
+  accepts the real seed and rejects a missing record, a wrong build, a wrong
+  owner, a changed list, an S5z4 relabel, a wrong DBR and a wrong parent.
+- `scripts/check-gta4l-preflash.py --rung s5z5` requires the seed,
+  skip-setup and base arguments; runs the skip-setup checker and both new
+  self-tests; binds the seed DBR/raw, additions manifest, base seed and base
+  manifest, and the S5z4 repair report to the payload.
+- Existing gates: format, full summary pairing, display diagnostics, panic
+  format, storage ABI, payload/packager/BOOT self-tests, display post-link,
+  S5z4 seed and variant tests. All pass.
+
+## What this rung can and cannot show
+
+A frame is **not promised**. The change supplies the container root and the
+reference Setup/migration/SpringBoard preferences that the procedure
+documents. If mobileactivationd stops crashing and the containers appear,
+the missing directory was the cause of that trap. If the same lsd wait
+persists, this behavioral hypothesis is disproved for the display path and
+the next step targets lsd, not more seed edits.
+
+The preferences include `BKNoWatchdogs` and `--no-auto-dim`; both are part
+of the reference procedure, not a panic-policy change (the kernel panic at
+the deadline still fires) and not an assertion of display success.
+
+No AKS 10/31 answer, daemon policy, trust/root/storage, kernel, deadline or
+60 Hz behavior was changed. No activation record, keybag, container
+metadata or foreign LaunchServices database was written.

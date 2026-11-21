@@ -36,6 +36,12 @@ parser.add_argument('--seed-report', type=Path,
                     help='macOS repair report for the seed')
 parser.add_argument('--seed-build-report', type=Path,
                     help='seed-build.json recorded by the payload')
+parser.add_argument('--skip-setup-additions', type=Path,
+                    help='emitted S5z5 additions directory')
+parser.add_argument('--skip-setup-base-seed', type=Path,
+                    help='S5z4 seed the S5z5 seed was built from')
+parser.add_argument('--skip-setup-base-manifest', type=Path,
+                    help='S5z4 seed metadata manifest')
 parser.add_argument('--rung', required=True)
 parser.add_argument('--out', type=Path, required=True)
 args = parser.parse_args()
@@ -95,10 +101,37 @@ seed_args = (args.seed, args.seed_manifest, args.seed_report,
 if any(seed_args) and not all(seed_args):
     raise SystemExit('provide --seed, --seed-manifest, --seed-report and '
                      '--seed-build-report together')
-if args.rung.lower().startswith('s5z4') and not all(seed_args):
+rung = args.rung.lower()
+if rung.startswith('s5z4') and not all(seed_args):
     raise SystemExit('S5z4 requires the seed metadata gate')
+skip_args = (args.skip_setup_additions, args.skip_setup_base_seed,
+             args.skip_setup_base_manifest)
+if any(skip_args) and not all(skip_args):
+    raise SystemExit('provide --skip-setup-additions, --skip-setup-base-seed '
+                     'and --skip-setup-base-manifest together')
+if rung.startswith('s5z5') and not (all(seed_args) and all(skip_args)):
+    raise SystemExit('S5z5 requires the seed metadata, skip-setup and base '
+                     'arguments')
+if rung.startswith('s5z5'):
+    skip_json = args.out.with_suffix('.skip-setup.json')
+    gates.append(run('skip-setup-seed', [
+        sys.executable, '-B', 'scripts/check-gta4l-skip-setup-seed.py',
+        '--seed', str(args.seed),
+        '--base-seed', str(args.skip_setup_base_seed),
+        '--base-manifest', str(args.skip_setup_base_manifest),
+        '--additions', str(args.skip_setup_additions),
+        '--report', str(args.seed_build_report),
+        '--json', str(skip_json)]))
+    gates.append(run('skip-setup-self-test', [
+        sys.executable, '-B', 'scripts/test-gta4l-skip-setup.py']))
+    gates.append(run('s5z5-variant-self-test', [
+        sys.executable, '-B', 'scripts/test-gta4l-s5z5-seed-variant.py',
+        '--require']))
 seed_json = None
-if all(seed_args):
+skip_json = None
+if rung.startswith('s5z5'):
+    skip_json = args.out.with_suffix('.skip-setup.json')
+if rung.startswith('s5z4'):
     seed_json = args.out.with_suffix('.seed.json')
     volume_uuid = (manifest.get('data_seed') or {}).get('volume_uuid')
     seed_command = [
@@ -142,53 +175,97 @@ checks = {
     'bindings': bindings['audit_bindings'] == 181,
     'native_4k': bindings['audit_live_native_4k'] is True,
 }
+data_seed = manifest.get('data_seed') or {}
+packed = data_seed.get('packed') or {}
+bindings.update({
+    'payload_seed_dbr_sha256': packed.get('encoded_sha256'),
+    'payload_seed_raw_sha256': packed.get('sha256'),
+    'payload_seed_report_sha256': (data_seed.get('report') or {}).get(
+        'sha256'),
+    'seed_dbr_sha256': sha256(args.seed) if args.seed else None,
+    'seed_build_report_sha256': (sha256(args.seed_build_report)
+                                 if args.seed_build_report else None),
+})
+checks.update({
+    'seed_matches_payload_dbr':
+        bindings['payload_seed_dbr_sha256'] == bindings['seed_dbr_sha256'],
+    'seed_build_report_matches_payload':
+        bindings['payload_seed_report_sha256'] ==
+        bindings['seed_build_report_sha256'],
+})
 if seed_json is not None:
     seed = json.loads(seed_json.read_text())
-    data_seed = manifest.get('data_seed') or {}
-    packed = data_seed.get('packed') or {}
+    repair = data_seed.get('metadata_repair') or {}
     bindings.update({
-        'seed_dbr_sha256': sha256(args.seed),
         'seed_raw_sha256': seed.get('raw_sha256'),
-        'seed_inventory_sha256': seed.get('inventory_sha256'),
-        'seed_target_inventory_sha256': seed.get('target_inventory_sha256'),
         'seed_policy_sha256': seed.get('policy_sha256'),
-        'seed_manifest_sha256': sha256(args.seed_manifest),
-        'seed_report_sha256': sha256(args.seed_report),
-        'payload_seed_dbr_sha256': packed.get('encoded_sha256'),
         'payload_seed_raw_sha256': packed.get('sha256'),
-        'payload_seed_report_sha256': (data_seed.get('report') or {}).get(
-            'sha256'),
-        'seed_build_report_sha256': sha256(args.seed_build_report),
-        'seed_repair_report_sha256': sha256(args.seed_report),
         'seed_manifest_sha256': sha256(args.seed_manifest),
-        'payload_seed_manifest_sha256':
-            (data_seed.get('metadata_repair') or {}).get('manifest_sha256'),
-        'payload_seed_repair_report_sha256':
-            (data_seed.get('metadata_repair') or {}).get(
-                'repair_report_sha256'),
-        'seed_target_inventory_sha256':
-            seed.get('target_inventory_sha256'),
-        'payload_seed_target_inventory_sha256':
-            (data_seed.get('metadata_repair') or {}).get(
-                'target_inventory_sha256'),
+        'payload_seed_manifest_sha256': repair.get('manifest_sha256'),
+        'seed_repair_report_sha256': sha256(args.seed_report),
+        'payload_seed_repair_report_sha256': repair.get('repair_report_sha256'),
+        'seed_target_inventory_sha256': seed.get('target_inventory_sha256'),
+        'payload_seed_target_inventory_sha256': repair.get(
+            'target_inventory_sha256'),
     })
     checks.update({
-        'seed_matches_payload_dbr':
-            bindings['payload_seed_dbr_sha256'] == bindings['seed_dbr_sha256'],
         'seed_raw_matches_payload':
             bindings['payload_seed_raw_sha256'] == bindings['seed_raw_sha256'],
-        'seed_build_report_matches_payload':
-            bindings['payload_seed_report_sha256'] ==
-            bindings['seed_build_report_sha256'],
-        'seed_repair_report_matches_payload':
-            bindings['payload_seed_repair_report_sha256'] ==
-            bindings['seed_repair_report_sha256'],
         'seed_manifest_matches_payload':
             bindings['payload_seed_manifest_sha256'] ==
             bindings['seed_manifest_sha256'],
+        'seed_repair_report_matches_payload':
+            bindings['payload_seed_repair_report_sha256'] ==
+            bindings['seed_repair_report_sha256'],
         'seed_inventory_matches_payload':
             bindings['payload_seed_target_inventory_sha256'] ==
             bindings['seed_target_inventory_sha256'],
+        'seed_policy':
+            bindings['seed_policy_sha256'] ==
+            '015edbb5239dddf5c99326c6c84691eb6d3a311e78501819504303ee3a6419f4',
+    })
+elif skip_json is not None:
+    skip = json.loads(skip_json.read_text())
+    skip_setup = data_seed.get('skip_setup') or {}
+    repair = data_seed.get('metadata_repair') or {}
+    bindings.update({
+        'seed_raw_sha256': skip.get('raw_sha256'),
+        'seed_policy_sha256': skip.get('policy_sha256'),
+        'seed_manifest_sha256': sha256(
+            args.skip_setup_additions / 'additions.json'),
+        'payload_seed_manifest_sha256':
+            skip_setup.get('additions_manifest_sha256'),
+        'seed_base_dbr_sha256': sha256(args.skip_setup_base_seed),
+        'payload_seed_base_dbr_sha256': skip.get('base_dbr_sha256'),
+        'seed_base_manifest_sha256': sha256(args.skip_setup_base_manifest),
+        'payload_seed_base_manifest_sha256':
+            repair.get('manifest_sha256'),
+        'seed_additions': skip_setup.get('additions'),
+        'seed_entry_ids': skip_setup.get('entry_ids'),
+        'payload_seed_repair_report_sha256': repair.get('repair_report_sha256'),
+        'seed_target_inventory_sha256': skip.get('base_dbr_sha256'),
+    })
+    checks.update({
+        'seed_raw_matches_payload':
+            bindings['payload_seed_raw_sha256'] == bindings['seed_raw_sha256'],
+        'seed_manifest_matches_payload':
+            bindings['payload_seed_manifest_sha256'] ==
+            bindings['seed_manifest_sha256'],
+        'seed_base_seed_matches_payload':
+            bindings['payload_seed_base_dbr_sha256'] ==
+            bindings['seed_base_dbr_sha256'],
+        'seed_base_manifest_matches_payload':
+            bindings['payload_seed_base_manifest_sha256'] ==
+            bindings['seed_base_manifest_sha256'],
+        'seed_base_is_s5z4':
+            bindings['seed_base_dbr_sha256'] ==
+            '609a4221fac08f732e9b8cd4b47886ffc7b7f383be27ad97db7ded172f785602',
+        'seed_repair_report_is_s5z4':
+            bindings['payload_seed_repair_report_sha256'] ==
+            'd04e797c6742a6c7714dc3f9c526dbd263d49738bd5588d69ff68e28e533e45b',
+        'seed_additions_count':
+            len(bindings['seed_additions'] or []) == 12 and
+            len(bindings['seed_entry_ids'] or {}) == 12,
         'seed_policy':
             bindings['seed_policy_sha256'] ==
             '015edbb5239dddf5c99326c6c84691eb6d3a311e78501819504303ee3a6419f4',

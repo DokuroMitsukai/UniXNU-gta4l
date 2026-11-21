@@ -100,6 +100,49 @@ S5Z4_FIXTURE_ONLY = [
     'keybags',
     'mobile/tmp',
 ]
+S5Z5_VARIANT = 's5z5-skip-setup'
+S5Z5_SOURCE_RAW_SHA256 = S5Z4_OUTPUT_RAW_SHA256
+S5Z5_SOURCE_DBR_SHA256 = S5Z4_OUTPUT_DBR_SHA256
+S5Z5_ADDITIONS = [
+    'containers',
+    'containers/Bundle',
+    'containers/Data',
+    'containers/Data/System',
+    'containers/Shared',
+    'containers/Shared/SystemGroup',
+    'containers/Temp',
+    'mobile/Library/Preferences/com.apple.managedconfiguration.notbackedup.plist',
+    'mobile/Library/Preferences/com.apple.migration.plist',
+    'mobile/Library/Preferences/com.apple.purplebuddy.notbackedup.plist',
+    'mobile/Library/Preferences/com.apple.purplebuddy.plist',
+    'mobile/Library/Preferences/com.apple.springboard.plist',
+]
+S5Z5_OUTPUT_REGULAR_FILES = S5T_SEED_REGULAR_FILES + 5
+S5Z5_OUTPUT_REGULAR_BYTES = S5V_SEED_REGULAR_BYTES + 878
+S5Z5_OUTPUT_RAW_SHA256 = (
+    '8f7de1eeca80c9c895bf20381c097ab498bb1d9ae82049484d957fc670dc8f18')
+S5Z5_OUTPUT_DBR_SHA256 = (
+    '575026c2d16deb6ebbf87bd9ebf30e29074a249ce83c9c33d17547ae3934ddf8')
+
+
+def load_skip_setup():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        'gta4l_skip_setup', ROOT / 'scripts/seed-data-skip-setup.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def expected_skip_setup():
+    tool = load_skip_setup()
+    items = tool.additions('21H461', True)
+    return tool.describe(items, '21H461', True)
+
+
+def variant_is_skip_setup(seed):
+    policy = seed.get('launchd_disabled') or {}
+    return policy.get('variant') == S5Z5_VARIANT
 
 
 def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
@@ -111,13 +154,13 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
     policy = seed.get('launchd_disabled')
     need(isinstance(policy, dict), 'launchd_disabled must be an object')
     variant = policy.get('variant')
-    if variant in (S5V_VARIANT, S5Z4_VARIANT):
+    if variant in (S5V_VARIANT, S5Z4_VARIANT, S5Z5_VARIANT):
         expected_policy = S5V_POLICY
         expected_policy_bytes = S5V_POLICY_BYTES
         expected_policy_sha = S5V_POLICY_SHA256
-        expected_tree_added = []
-        expected_tree_changed = ([] if variant == S5Z4_VARIANT else
-                                 [WATCHDOG_POLICY_TREE_PATH])
+        expected_tree_added = (S5Z5_ADDITIONS if variant == S5Z5_VARIANT else [])
+        expected_tree_changed = ([] if variant in (S5Z4_VARIANT, S5Z5_VARIANT)
+                                 else [WATCHDOG_POLICY_TREE_PATH])
     elif variant is None:
         expected_policy = WATCHDOG_POLICY
         expected_policy_bytes = WATCHDOG_POLICY_BYTES
@@ -243,6 +286,90 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
              'S5z4 output identity differs from the approved repair')
         need(report.get('run_as_uid') == 0,
              'S5z4 report must come from a root build')
+    elif variant == S5Z5_VARIANT:
+        additions = seed.get('skip_setup')
+        need(isinstance(additions, dict), 'S5z5 seed lacks skip_setup')
+        need(report.get('skip_setup') == additions,
+             'S5z5 seed manifest and report skip_setup differ')
+        need(sorted(additions.get('additions') or []) ==
+             sorted(S5Z5_ADDITIONS),
+             'S5z5 additions differ from the reference set')
+        reference = expected_skip_setup()
+        for key in ('reference_sha256', 'build', 'no_auto_dim',
+                    'additions', 'entry_ids'):
+            need(additions.get(key) == reference[key],
+                 f'S5z5 skip_setup.{key} differs from the reference set')
+        need(len(additions.get('additions_manifest_sha256') or '') == 64,
+             'S5z5 additions manifest hash is missing')
+        ids = additions.get('entry_ids')
+        need(isinstance(ids, dict) and sorted(ids) == sorted(S5Z5_ADDITIONS),
+             'S5z5 entry identities differ')
+        for path in S5Z5_ADDITIONS:
+            entry = ids[path]
+            is_dir = path.startswith('containers')
+            want = {'kind': 'dir' if is_dir else 'file',
+                    'uid': 0 if is_dir else 501,
+                    'gid': 0 if is_dir else 501,
+                    'mode': 0o755 if is_dir else 0o600}
+            for key, value in want.items():
+                need(entry.get(key) == value,
+                     f'S5z5 {path}.{key} differs')
+            if not is_dir:
+                need(len(entry.get('sha256', '')) == 64,
+                     f'S5z5 {path} lacks a content hash')
+        need(report.get('variant') == S5Z5_VARIANT,
+             'seed report lacks the approved S5z5 variant')
+        need(report.get('source_raw_sha256') == S5Z5_SOURCE_RAW_SHA256,
+             'S5z5 report source is not the approved S5z4 raw')
+        need(report.get('source_dbr_sha256') == S5Z5_SOURCE_DBR_SHA256,
+             'S5z5 report source DBR is not the approved S5z4 image')
+        need(report.get('source_raw_logical_bytes') == 64 * 1024 ** 2,
+             'S5z5 report source is not the 64 MiB seed')
+        need(report.get('source_policy') == {
+                 'path': WATCHDOG_POLICY_PATH,
+                 'plist': S5V_POLICY,
+                 'uid': 0, 'gid': 0, 'mode': '0644',
+                 'bytes': len(S5V_POLICY_BYTES),
+                 'sha256': S5V_POLICY_SHA256},
+             'S5z5 source policy is not the approved S5v file')
+        need(report.get('tree_added') == S5Z5_ADDITIONS and
+             report.get('tree_removed') == [] and
+             report.get('tree_changed') == [],
+             'S5z5 must add exactly the reference set and change nothing')
+        parent = seed.get('parent')
+        need(isinstance(parent, dict), 'S5z5 seed lacks parent provenance')
+        need(parent.get('raw_sha256') == S5Z5_SOURCE_RAW_SHA256 and
+             parent.get('dbr_sha256') == S5Z5_SOURCE_DBR_SHA256 and
+             parent.get('policy_sha256') == S5V_POLICY_SHA256,
+             'S5z5 parent provenance differs from the approved S5z4 seed')
+        need(report.get('output_regular_files') == S5Z5_OUTPUT_REGULAR_FILES and
+             report.get('output_regular_bytes') == S5Z5_OUTPUT_REGULAR_BYTES,
+             'S5z5 regular-file totals differ from the approved additions')
+        need(seed.get('source_regular_files') == S5T_SEED_REGULAR_FILES and
+             seed.get('source_regular_bytes') == S5V_SEED_REGULAR_BYTES and
+             seed.get('output_regular_files') == S5Z5_OUTPUT_REGULAR_FILES and
+             seed.get('output_regular_bytes') == S5Z5_OUTPUT_REGULAR_BYTES,
+             'S5z5 file totals differ from the approved parent/delta')
+        repair = report.get('metadata_repair')
+        need(isinstance(repair, dict) and
+             repair.get('output_dbr_sha256') == S5Z4_OUTPUT_DBR_SHA256 and
+             repair.get('output_raw_sha256') == S5Z4_OUTPUT_RAW_SHA256 and
+             repair.get('target_inventory_sha256') == S5Z4_TARGET_INVENTORY,
+             'S5z5 does not descend from the approved S5z4 repair')
+        need(seed.get('metadata_repair') == repair,
+             'S5z5 seed manifest and report metadata_repair differ')
+        need(report.get('root') == report.get('root_before') and
+             report.get('root', {}).get('User ID') == '0' and
+             report.get('root', {}).get('Group ID') == '0' and
+             report.get('root', {}).get('Mode') == 'drwxr-xr-x',
+             'S5z5 volume root is not 0:0 0755')
+        need(report.get('output_raw_sha256') == S5Z5_OUTPUT_RAW_SHA256 and
+             report.get('output_dbr_sha256') == S5Z5_OUTPUT_DBR_SHA256,
+             'S5z5 output identity differs from the approved seed')
+        need(report.get('run_as_uid') == 0 and
+             report.get('mounted_with_owners') is True,
+             'S5z5 report must come from a root owners-on build')
+        need(report.get('verified') is True, 'S5z5 report is not verified')
     else:
         s5n_growth = report.get('source_raw_sha256') == S5N_SEED_RAW_SHA256
         need(s5n_growth or
@@ -308,9 +435,9 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
     need(report.get('output_dbr_sha256') ==
          hashlib.sha256(dbr.read_bytes()).hexdigest(),
          'seed report packed hash does not match the DBRDISK1 file')
-    if variant in (S5V_VARIANT, S5Z4_VARIANT):
+    if variant in (S5V_VARIANT, S5Z4_VARIANT, S5Z5_VARIANT):
         need(report.get('apfs_container_bytes') == seed.get('bytes'),
-             'S5v/S5z4 container does not match the seed logical size')
+             'S5v/S5z4/S5z5 container does not match the seed logical size')
         need(report.get('volume_uuid') == seed.get('volume_uuid'),
              'S5v/S5z4 volume UUID differs from the manifest')
     reported = report.get('policy')
@@ -458,6 +585,8 @@ def main():
     parser.add_argument('--data-seed-manifest', type=Path,
                         help='seed.json describing the packed owner Data seed; '
                              'required for emmc-block-3-root-data')
+    parser.add_argument('--skip-setup-additions', type=Path,
+                        help='emitted S5z5 additions directory')
     parser.add_argument('--data-seed-report', type=Path,
                         help='seed-build.json from the root seed builder; '
                              'required when the seed declares launchd_disabled')
@@ -633,6 +762,36 @@ def main():
                 raise SystemExit(
                     f'{args.data_seed_report}: a seed report requires a seed '
                     'that declares launchd_disabled')
+            if variant_is_skip_setup(data_seed):
+                if args.skip_setup_additions is None:
+                    raise SystemExit(
+                        'the S5z5 seed requires --skip-setup-additions naming '
+                        'the emitted reference additions')
+                directory = args.skip_setup_additions
+                additions_path = directory / 'additions.json'
+                if not additions_path.is_file():
+                    raise SystemExit(f'{additions_path}: not found')
+                tool = load_skip_setup()
+                try:
+                    tool.load_additions(directory, '21H461', True)
+                except SystemExit as error:
+                    raise SystemExit(f'{directory}: {error}')
+                emitted = json.loads(additions_path.read_text())
+                if ({k: v for k, v in emitted.items() if k != 'files'} !=
+                        expected_skip_setup()):
+                    raise SystemExit(
+                        f'{directory}: additions differ from the reference set')
+                data_seed['skip_setup'] = {
+                    'reference_sha256': emitted['reference_sha256'],
+                    'build': emitted['build'],
+                    'no_auto_dim': emitted['no_auto_dim'],
+                    'additions': emitted['additions'],
+                    'entry_ids': emitted['entry_ids'],
+                    'additions_manifest_sha256': sha(additions_path),
+                    'reference_table_sha256': hashlib.sha256(
+                        json.dumps(expected_skip_setup(), sort_keys=True,
+                                   separators=(',', ':')).encode()).hexdigest(),
+                }
             if data_seed.get('launchd_disabled'):
                 if args.data_seed_report is None:
                     raise SystemExit(
@@ -768,6 +927,7 @@ def main():
                 'packed': data_seed.get('packed'),
                 'launchd_disabled': data_seed.get('launchd_disabled'),
                 'metadata_repair': data_seed.get('metadata_repair'),
+                'skip_setup': data_seed.get('skip_setup'),
                 'report': data_seed.get('report'),
             } if data_seed else None),
             'trust_cache': {
