@@ -197,5 +197,5 @@ with S5z5.
 - Board implementation: the commit recorded by
   `preflash-report.json` `git_head`.
 - Shared fork: merge `b1ce461`, component/test follow-up `f7b0c1c`.
-- The full UniXNU and device records are updated with the sync; the fork
-  branch is not pushed yet.
+- The fork branch `gta4l-sync-20261121` is pushed to the owner fork
+  (upstream `b1ce461`, pins/tests `f7b0c1c`).
