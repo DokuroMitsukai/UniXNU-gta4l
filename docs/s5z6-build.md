@@ -185,12 +185,25 @@ argument name.
 
 ## Device state
 
-Nothing was written. S5z5 is consumed (`86ebefb1…`, full p69 `a1f3b253…`)
-and its read-only TWRP close-out is still pending; do not boot it again.
-A BOOT-only write of S5z6 to p69 and one owner boot need a separate go
-naming the BOOT hash above. After that boot, record the `gta4l s5z6:` line and
-compare `w=`, `l0=`/`l=`, selectors 4/5/72, `dsp=`/frames and the AKS fields
-with S5z5.
+The S5z6 BOOT was written to p69 on 2026-11-21 after the S5z5 close-out
+passed, the preflight report matched the current commit and the owner
+authorized the single write. The tablet was in TWRP (3.7.1_12-0_YFMARCO,
+battery 94% and charging, Data unmounted).
+
+| Region | Value |
+| --- | --- |
+| Image region | `b5518be409d3c68ada1a2afc4eae616ee8786ee56406732495f5bc664721e9d8` |
+| First 4 KiB | `2bbced58f382bb186e50041437b7d54f0011339aeafadf80d6bc1efb99108a2a` |
+| Last image / after-image / last partition | `0c78f1b7…` / `ad7facb2…` / `575bebc5…` |
+| Full p69 after write | `3bf4dd050f6c79cad0f2ac7b6484bd92c47ca34c53d8f82e4188d45ef946ec2f` |
+| RECOVERY / EFS / sec_efs | `14e11370…` / `51fa824c…` / `3a265d58…`, unchanged |
+| Userdata manifest / OS.vroot / SystemOS.vroot | `3ddf4d4f…` / `5f14cb46…` / `e3cbe583…`, unchanged |
+
+Exactly 20,920 blocks were written and read back; the device staging copy was
+removed. **Exactly one owner boot is pending; do not boot S5z6 twice.** After
+the boot, record the `gta4l s5z6:` line and compare `w=`, `l0=`/`l=`,
+selectors 4/5/72, `dsp=`/frames and the AKS fields with S5z5, then close out
+against full p69 `3bf4dd05…`.
 
 ## Revisions
 
