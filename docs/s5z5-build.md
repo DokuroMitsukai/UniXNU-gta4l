@@ -121,6 +121,31 @@ not the label.** Do not attribute a later line to the consumed S5z4 BOOT.
   format, storage ABI, payload/packager/BOOT self-tests, display post-link,
   S5z4 seed and variant tests. All pass.
 
+## Device state
+
+A fresh read-only preflight on 2026-11-21 matched the consumed S5z4 state:
+full p69 `22f30a95…`, image `b9c3849c…`, first 4 KiB `f9f3a848…`,
+protected partitions, userdata manifest and both vroots. The image was
+pushed, rehashed on the device, written as exactly 20,920 x 4,096 bytes to
+`/dev/block/mmcblk0p69`, synced and read back:
+
+| Region | Post-write value |
+| --- | --- |
+| Image region | `86ebefb10868ff5bec0ec14cbf0697f5b351f9668d9025def8caee5d864305cf` |
+| First 4 KiB | `407115bdb48e8886e53ab0f80800603753d10251ad48792d081fced417567ea1` |
+| Last image block | `0c78f1b7…` |
+| After-image block | `ad7facb2…` |
+| Last partition block | `575bebc5…` |
+| Full p69 | `a1f3b253c63a50dab150d54e5b5a1f1855b6a3d7810f0d7037e0cdf6d3ce895f` |
+| RECOVERY / EFS / sec_efs | `14e11370…` / `51fa824c…` / `3a265d58…` |
+
+The device staging copy was removed. The flash helper required the all-pass
+pre-flight report at commit `10e1d7b…`, which binds seed `575026c2…`, base
+`609a4221…`, additions manifest `d3bc883d…`, kernel `b6e90cc3…`, payload
+`59935823…` and BOOT `86ebefb1…`. Exactly one owner boot is pending;
+**do not boot S5z5 twice**. After the boot, record the `gta4l s5z3:` line
+(the kernel label is reused) and close out against full p69 `a1f3b253…`.
+
 ## What this rung can and cannot show
 
 A frame is **not promised**. The change supplies the container root and the
