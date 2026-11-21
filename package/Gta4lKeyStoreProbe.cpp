@@ -4,14 +4,16 @@
 // This is deliberately narrower than the reference probe it is adapted from
 // (xVanTuring/UniXNU-tb128fu a9c3863 package/KeyStoreProbe.cpp): it publishes
 // the owned AppleKeyStore only for an explicit ephemeral offline fixture.  It
-// never loads or substitutes AppleSEPKeyStore, never supplies a key, keybag,
+// never loads or substitutes AppleSEPKeyStore, never supplies a keybag,
 // passcode or data-protection operation, and never writes boot-progress
-// extension rows.  The component itself refuses every selector outside the
-// qualified state/bookkeeping set and supplies no secure storage.
+// extension rows.  The component wraps keys in software from the platform
+// identity returned below; that is not hardware protection and secures
+// nothing.  The component refuses selector 31 and every other selector
+// outside the qualified state/bookkeeping/wrapping set.
 //
 // The publication gate requires all of:
 //   offline-key-events=1  - explicit request for this offline probe
-//   sheng-aks=1           - state answers enabled by the component
+//   aks=1                 - state answers and software wrapping enabled
 //   /chosen/ephemeral-storage == u32 1
 //   offline-keystore absent/0
 //   no AppleKeyStore metaclass already registered
@@ -129,7 +131,7 @@ native_keyevents_open_refused(void)
 	native_keyevents_refused_opens = native_keyevents_refused_opens + 1;
 }
 
-// sheng-aks=1 enables the state answers.  It is cached because this is read
+// aks=1 enables the state answers.  It is cached because this is read
 // from every user-client open.
 bool
 native_aks_state_enabled(void)
@@ -139,13 +141,13 @@ native_aks_state_enabled(void)
 	if (cached < 0) {
 		unsigned value = 0;
 
-		cached = PE_parse_boot_argn("sheng-aks", &value,
+		cached = PE_parse_boot_argn("aks", &value,
 		    sizeof(value)) && value == 1;
 	}
 	return cached == 1;
 }
 
-// sheng-aks-sls=<0..7> overrides the reported lock state.  The default is
+// aks-sls=<0..7> overrides the reported lock state.  The default is
 // 0 (unlocked), matching the reference state convention; 3 is MobileKeyBag's
 // "no passcode" value and is available only as an explicit diagnostic.
 uint32_t
@@ -156,13 +158,50 @@ native_aks_lock_state(void)
 	if (cached < 0) {
 		unsigned value = 0;
 
-		if (!PE_parse_boot_argn("sheng-aks-sls", &value,
+		if (!PE_parse_boot_argn("aks-sls", &value,
 		    sizeof(value)) || value > 7) {
 			value = 0;
 		}
 		cached = (int)value;
 	}
 	return (uint32_t)cached;
+}
+
+// The upstream component derives its software wrap key from the device identity
+// the board returns here.  /chosen/unique-chip-id is the payload's declared
+// platform identity; it is public and predictable on this fixture, so the
+// wrapping protects nothing.  At least 8 non-zero bytes are required.
+size_t
+native_aks_device_id(uint8_t *out, size_t capacity)
+{
+	IORegistryEntry *chosen;
+	OSData *id;
+	size_t length = 0;
+
+	if ((out == nullptr) || (capacity == 0)) {
+		return 0;
+	}
+	chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+	id = (chosen != nullptr) ?
+	    OSDynamicCast(OSData, chosen->getProperty("unique-chip-id")) : nullptr;
+	if ((id != nullptr) && (id->getLength() >= 8) &&
+	    (id->getLength() <= capacity)) {
+		const uint8_t *bytes =
+		    static_cast<const uint8_t *>(id->getBytesNoCopy());
+		bool nonzero = false;
+
+		for (unsigned i = 0; i < id->getLength(); ++i) {
+			out[i] = bytes[i];
+			nonzero |= bytes[i] != 0;
+		}
+		if (nonzero) {
+			length = id->getLength();
+		}
+	}
+	if (chosen != nullptr) {
+		chosen->release();
+	}
+	return length;
 }
 
 void
@@ -294,6 +333,11 @@ native_aks_summary(char *out, unsigned capacity)
 			}
 		}
 	}
+	if (aks_selector_calls[10] || aks_selector_calls[11]) {
+		at = aks_appendf(out, capacity, at, " w=%u/%u/%u/%u",
+		    aks_selector_calls[10], aks_selector_errors[10],
+		    aks_selector_calls[11], aks_selector_errors[11]);
+	}
 	if (aks_untracked_opens || aks_untracked_calls ||
 	    aks_untracked_errors) {
 		at = aks_appendf(out, capacity, at, " u=%u/%u/%u",
@@ -315,7 +359,7 @@ native_keyevents_probe_once(void)
 	    sizeof(enabled)) || enabled != 1) {
 		return;
 	}
-	if (!PE_parse_boot_argn("sheng-aks", &state, sizeof(state)) ||
+	if (!PE_parse_boot_argn("aks", &state, sizeof(state)) ||
 	    state != 1) {
 		return;
 	}

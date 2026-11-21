@@ -91,6 +91,7 @@ gates.append(run('boot-image-self-test', [
 gates.append(run('display-post-link', [
     sys.executable, '-B', 'scripts/check-gta4l-legacy-display.py',
     '--kernel', str(args.kernel),
+    '--source-root', str(TREE),
     '--build', str(TREE / 'build/native-legacy-display'),
     '--require-key-store',
     '--output', str(args.out.with_suffix('.display.json'))]))
@@ -102,6 +103,7 @@ if any(seed_args) and not all(seed_args):
     raise SystemExit('provide --seed, --seed-manifest, --seed-report and '
                      '--seed-build-report together')
 rung = args.rung.lower()
+seed_rung = rung.startswith(('s5z5', 's5z6'))
 if rung.startswith('s5z4') and not all(seed_args):
     raise SystemExit('S5z4 requires the seed metadata gate')
 skip_args = (args.skip_setup_additions, args.skip_setup_base_seed,
@@ -109,10 +111,13 @@ skip_args = (args.skip_setup_additions, args.skip_setup_base_seed,
 if any(skip_args) and not all(skip_args):
     raise SystemExit('provide --skip-setup-additions, --skip-setup-base-seed '
                      'and --skip-setup-base-manifest together')
-if rung.startswith('s5z5') and not (all(seed_args) and all(skip_args)):
-    raise SystemExit('S5z5 requires the seed metadata, skip-setup and base '
+if seed_rung and not (all(seed_args) and all(skip_args)):
+    raise SystemExit('S5z5/S5z6 requires the seed metadata, skip-setup and base '
                      'arguments')
-if rung.startswith('s5z5'):
+gates.append(run('s5z6-census-variant-self-test', [
+    sys.executable, '-B', 'scripts/test-gta4l-s5z6-census-variant.py',
+    '--require']))
+if seed_rung:
     skip_json = args.out.with_suffix('.skip-setup.json')
     gates.append(run('skip-setup-seed', [
         sys.executable, '-B', 'scripts/check-gta4l-skip-setup-seed.py',
@@ -129,7 +134,7 @@ if rung.startswith('s5z5'):
         '--require']))
 seed_json = None
 skip_json = None
-if rung.startswith('s5z5'):
+if seed_rung:
     skip_json = args.out.with_suffix('.skip-setup.json')
 if rung.startswith('s5z4'):
     seed_json = args.out.with_suffix('.seed.json')

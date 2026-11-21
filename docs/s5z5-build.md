@@ -142,9 +142,41 @@ pushed, rehashed on the device, written as exactly 20,920 x 4,096 bytes to
 The device staging copy was removed. The flash helper required the all-pass
 pre-flight report at commit `10e1d7b…`, which binds seed `575026c2…`, base
 `609a4221…`, additions manifest `d3bc883d…`, kernel `b6e90cc3…`, payload
-`59935823…` and BOOT `86ebefb1…`. Exactly one owner boot is pending;
-**do not boot S5z5 twice**. After the boot, record the `gta4l s5z3:` line
-(the kernel label is reused) and close out against full p69 `a1f3b253…`.
+`59935823…` and BOOT `86ebefb1…`. The owner booted it once; S5z5 is
+consumed and **must never be booted or reflashed again**. Its read-only TWRP
+close-out is still pending because the tablet was disconnected. The boot line
+and its decode are below.
+
+## Owner boot result (consumed)
+
+The boot printed the reused `gta4l s5z3:` label (the kernel is unchanged),
+so S5z5 is identified by payload `59935823…` and BOOT `86ebefb1…`, never by
+the label.
+
+```text
+gta4l s5z3: up=932 ready=297 pid1=launchd pb=1 ram=84/9431/0 emmc=203791 vrfy=1008026 np=163 bad=0 sr=1/3/0/0/54 union=1/14809021 ex=3/383 xh=260 ns=1/2/8/9/o=0/2/0/0/121 s2=profiled/177/6 j=0/0/0/-1/none mem=6504/87973/0 ml=70 pg=112990/71053/208246 m0=602/6233/89156/0 a=11111 m1=2/1/R/2:98:lsd w=2/1/R/2:98:lsd,2/1/S dsp=10/0/1/1/1/1/0 1200x2000 s0/1 p0/0 w0/0/0 f0 v0/60/0/0/0/1/0 c=4/0 n=4 C55:backboar:0:15/12 F57/2c7 L50/2c7 C90:MobileGe:0:2/1 F28/2f0 L28/2f0 +2 h=4:0/0,5:0/0,6:1/0,72:0/0,79:2/2,12:1/1,15:1/1,22:1/1,27:1/1,28:1/1,29:1/1,33:1/1,8:2/0,88:1/0+4 aks=3/0/0/109/517/30 f10=119:security/20/e00002c7 f31=226:profiled/8/e00002c7 u=105/506/30 pres=cd1/la1/cs1/loc0/ids0/kbd1 sb=1/0/0/0/0 data=16384/9917 owner-root: trust=1 apple=80 decision=1 accepted=1 ro=1 drv=online=1 win=2 errors=0 recov=0 offline=0 mount=1 abn4=profiled/177/6/2/6;findmydevice/141/6/2/6 objc=none/0 tramp=0 brk=SB:none;LA:none;X:none @kern_exec.c:8699
+```
+
+| Field | S5z4 | S5z5 | Reading |
+| --- | --- | --- | --- |
+| `brk X:` | mobileactivationd x6 at `main+0x1eecc0` | `none` | The container-path trap is **gone**: the missing `/private/var/containers` and group directories caused it. |
+| signal exits `o=` | 10 | 2 | Crash-looping fell sharply; total exits 443 -> 383. |
+| `s2` / `abn4` | ScreenTimeAgent abort; transparencyd exit 1 | `profiled/177/6`, `findmydevice/141/6` | Both SIGABRT. The last selector-31 caller was pid 226, so profiled was relaunched and kept being refused; a link to the AKS refusals is a hypothesis, not an observed cause. |
+| Data free blocks | 10,400 | 9,917 | 483 blocks more used, consistent with the new container directories being populated. |
+| `m1` / `w` | `2:100:lsd` | `2:98:lsd` | **Same state-2 special-reply wait.** The PID change is not progress. |
+| selectors 4/5/72; prepare/swap/frame | 0 | 0 | No display lifecycle and no frame. |
+| AKS | 23 errors | 30: selector 10 x20 at `security`, selector 31 x8 at `profiled` | The old state-only component still refuses key wrapping. |
+| storage, root, trust | clean | clean | `bad=0`, owner-root accepted, `ro=1`, no recovery/offline. |
+
+**Conclusion:** the container hypothesis is confirmed for mobileactivationd
+and disproved as the cause of the display stall. No further seed edit is
+justified. The next change must address the `lsd` wait or the key-store
+refusal; S5z6 does both.
+
+The close-out must still be run against full p69 `a1f3b253…`, image
+`86ebefb1…`, first 4 KiB `407115bd…`, the boundary blocks, RECOVERY/EFS/
+sec_efs, the userdata manifest and both vroots when the tablet is next in
+TWRP. Do not boot S5z5 again to run it.
 
 ## What this rung can and cannot show
 

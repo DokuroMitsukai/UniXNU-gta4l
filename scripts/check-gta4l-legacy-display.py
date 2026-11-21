@@ -38,6 +38,8 @@ else:
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--kernel', type=Path, default=KERNEL)
+parser.add_argument('--source-root', type=Path, default=SOURCE_ROOT,
+                    help='tree whose staged sources the build report names')
 parser.add_argument('--reference', type=Path,
                     default=DEVICE_ROOT / 'out/gta4l/legacy-class-reference')
 parser.add_argument('--build', type=Path, default=BUILD)
@@ -166,7 +168,7 @@ def main():
             'archive was built for another runtime observation')
 
     for name, digest in build_report.get('source_sha256', {}).items():
-        source = SOURCE_ROOT / name
+        source = args.source_root / name
         require(source.is_file(), f'reported source is missing: {name}')
         require(sha(source) == digest, f'source changed after the archive build: {name}')
 
@@ -218,7 +220,7 @@ def main():
             'final kernel panic summary lacks the display/presence fields')
     require(b'm1=%s ' in kernel.read_bytes() and
             b'tramp=%llu brk=%s' in kernel.read_bytes() and
-            b'gta4l s5z3:' in kernel.read_bytes(),
+            b'gta4l s5z6:' in kernel.read_bytes(),
             'final kernel panic summary lacks the S5z sample/tail fields')
     key_store_info = None
     if args.require_key_store:

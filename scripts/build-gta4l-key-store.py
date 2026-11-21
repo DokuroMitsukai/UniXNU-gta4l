@@ -5,7 +5,7 @@
 The archive contains two owned objects:
 
 * ``Gta4lKeyStoreProbe.o`` - the board publication gate.  It publishes the
-  catalog component only when ``offline-key-events=1 sheng-aks=1``, the
+  catalog component only when ``offline-key-events=1 aks=1``, the
   handoff says ``/chosen/ephemeral-storage`` is u32 1, no original keystore
   load was requested and no AppleKeyStore metaclass is already registered.
 * ``NativeKeyStoreEvents.late.o`` - the unchanged catalog component with its

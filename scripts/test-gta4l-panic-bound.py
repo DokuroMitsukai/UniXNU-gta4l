@@ -87,11 +87,13 @@ S5Y_REAL = (
 
 def worst_case_s5z():
     """Return the real line reflowed into the S5z order at worst width."""
-    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z3:', 1)
+    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z6:', 1)
     brk = line[line.index('brk='):line.index(' sb=')]
     fixed = line[:line.index(' brk=')] + line[line.index(' sb='):]
     fixed = fixed.replace('w=2/1/R,2/1/S',
-                          'w=255/9/R/12345:backbo,255/9/S', 1)
+                          'w=255/9/R/12345:backbo,255/9/S '
+                          'l0=32:32/32/32/32+ r=5:99999:abcdef '
+                          'l=32:32/32/32/32+ r=5:99999:abcdef', 1)
     fixed = fixed.replace('a=11111 w=',
                           'a=11111 m1=255/9/R/12345:backbo w=', 1)
     return fixed + ' brk=' + brk[4:]
@@ -154,7 +156,8 @@ def check_peer(thread):
 
 
 STRING_EXPRS = {'boot', 'name', 's2', 'gta4l_jetsam_name', 'm1', 'sbw',
-                'dsp', 'pres', 'summary', 'abn4', 'objc', 'brk'}
+                'l0', 'census', 'dsp', 'pres', 'summary', 'abn4', 'objc',
+                'brk'}
 EXPECTED_ARGS = [
     'boot',
     '(unsigned long long)(up_ns / 1000000000ULL)',
@@ -210,6 +213,8 @@ EXPECTED_ARGS = [
     'bb_hint',
     'bb_wait',
     'gta4l_wait_char(bb_class)',
+    'l0',
+    'census',
     'dsp',
     'pres',
     '(unsigned long long)gta4l_sb_starts',
@@ -314,7 +319,8 @@ def check_pairs(fmt, pairs):
         raise SystemExit(f'sentinel render failed: {error}')
     for label, argument in (
             ('pid1=', 'name'), ('s2=', 's2'), ('m1=', 'm1'),
-            ('w=', 'sbw'), ('dsp=', 'dsp'), ('pres=', 'pres'),
+            ('w=', 'sbw'), ('l0=', 'l0'), ('l=', 'census'),
+            ('dsp=', 'dsp'), ('pres=', 'pres'),
             ('abn4=', 'abn4'), ('objc=', 'objc'), ('brk=', 'brk')):
         require(f'{label}{sentinel[argument]}' in rendered,
                 f'{label} did not print the {argument} sentinel')
@@ -324,6 +330,48 @@ def check_pairs(fmt, pairs):
     require(f'a={flags}' in rendered,
             'a= did not print the five presence sentinels in order')
     return True
+
+
+def check_census(kern_exec, kern_event, task_c):
+    """S5z6: the one-hop census holds the task lock only for the bounded walk."""
+    start = kern_exec.index('gta4l_task_census(int pid')
+    end = kern_exec.index('static void\ngta4l_build_summary', start)
+    census = kern_exec[start:end]
+    require('#define GTA4L_CENSUS_MAX 32' in kern_exec,
+            'census thread bound is not 32')
+    require('thread_t threads[GTA4L_CENSUS_MAX];' in census,
+            'census threads are not a fixed array')
+    require('gta4l_task_thread_refs(task, threads, GTA4L_CENSUS_MAX' in
+            census, 'census does not use the bounded osfmk walk')
+    helper = task_c[task_c.index('gta4l_task_thread_refs(task_t task'):]
+    helper = helper[:helper.index('\n}\n') + 3]
+    walk = helper[helper.index('task_lock(task);'):
+                  helper.index('task_unlock(task);')]
+    require('queue_iterate(&task->threads' in walk,
+            'census does not walk the task thread list')
+    require('thread_reference(t);' in walk,
+            'census does not reference a thread under the task lock')
+    require('count < max' in walk,
+            'census reference walk is not bounded')
+    for lock in ('thread_lock(', 'ip_mq_lock(', 'proc_lock('):
+        require(lock not in walk, f'census takes {lock} under the task lock')
+    require('gta4l_thread_wait_class(threads[i]' in census and
+            'task_unlock(task);' not in census,
+            'census classifies a thread while holding the task lock')
+    require(census.count('thread_deallocate(threads[i]);') == 1,
+            'census does not release every referenced thread')
+    require('(total > count) ? "+" : ""' in census,
+            'census does not mark truncation')
+    require("first_owner[0] == '\\0'" in census and 'r=%u:%s' in census,
+            'census does not keep the first special-reply chain')
+    require('char census[48]' in kern_exec, 'census buffer cap changed')
+    require(kern_exec.count('gta4l_task_census(') >= 4,
+            'census is not taken at both samples and in the summary')
+    require('if (sb_owner_pid > 0) {' in kern_exec and
+            'if (gta4l_first_sample.sb_owner_pid > 0) {' in kern_exec,
+            'census is not gated on a resolved knote owner')
+    require('gta4l_knote_owner_last = pid;' in kern_event,
+            'knote owner pid is not recorded for the census')
 
 
 def check_summary_call(kern_exec):
@@ -501,6 +549,7 @@ def main():
     kern_exit = read(root / 'bsd/kern/kern_exit.c')
     bsd_init = read(root / 'bsd/kern/bsd_init.c')
     thread = read(root / 'osfmk/kern/thread.c')
+    task_c = read(root / 'osfmk/kern/task.c')
     kern_event = read(root / 'bsd/kern/kern_event.c')
     ipc_pset = read(root / 'osfmk/ipc/ipc_pset.c')
     probe = read(args.board_probe)
@@ -525,16 +574,17 @@ def main():
 
     # G3/G4: pair every conversion with its argument and render sentinels.
     check_summary_call(kern_exec)
+    check_census(kern_exec, kern_event, task_c)
     check_inner_and_owner(kern_exec, bsd_init)
     fmt, _ = summary_call(kern_exec)
     for field in ('mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu', 'm1=%s',
-                  'j=%llu', 'w=%s', 's2=%s', 'dsp=%s', 'pres=%s',
-                  'abn4=%s', 'objc=%s', 'tramp=%llu', 'brk=%s'):
+                  'j=%llu', 'w=%s', 'l0=%s', 'l=%s', 's2=%s', 'dsp=%s',
+                  'pres=%s', 'abn4=%s', 'objc=%s', 'tramp=%llu', 'brk=%s'):
         require(field in fmt, f'format lacks {field}')
     order = [fmt.index(field) for field in
              ('s2=%s', 'j=%llu', 'mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu',
-              'm1=%s', 'w=%s', 'dsp=%s', 'pres=%s', 'abn4=%s',
-              'objc=%s', 'tramp=%llu', 'brk=%s')]
+              'm1=%s', 'w=%s', 'l0=%s', 'l=%s', 'dsp=%s', 'pres=%s',
+              'abn4=%s', 'objc=%s', 'tramp=%llu', 'brk=%s')]
     require(order == sorted(order),
             'signal/jetsam/memory/wait/display/exit fields are out of order')
     require(fmt.index('tramp=%llu') < fmt.index('brk=%s'),
@@ -836,13 +886,15 @@ def main():
         else:
             raise SystemExit(f'{why} was not rejected')
 
-    print('PASS: S5z3 fixed fields fit under 1000 characters with worst-case '
+    print('PASS: S5z6 fixed fields fit under 1000 characters with worst-case '
           '12-character wait labels, the 1023-character S5x line and '
           '961-character S5y line are controls, the 360-byte trap record can '
           'truncate only itself, the peer read is reference-counted, '
           'single-port-locked, bounded and deadline-only, and the state-2 '
           'knote owner is read under the port lock with no lock or reference '
-          'and named only after unlock')
+          'and named only after unlock; the one-hop census holds the task lock '
+          'only for the bounded walk, releases every reference and is gated on '
+          'a resolved state-2 owner')
     return 0
 
 

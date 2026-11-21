@@ -52,3 +52,11 @@ gta4l-legacy-display-panic.patch
 # knote, then resolve its name after unlocking. No lock, reference or policy
 # change; printing only.
 gta4l-s5z3-knote-owner.patch
+
+# S5z6 bounded one-hop census: when SpringBoard waits on a state-2 special
+# reply, classify at most 32 threads of the owning process under its task lock
+# (the task_threads_internal reference pattern), release the lock, then
+# classify each referenced thread and release it. Prints the current and the
+# 570 s census plus the first special-reply chain. No task suspension, stack
+# walk or second hop. Printing only.
+gta4l-s5z6-lsd-census.patch

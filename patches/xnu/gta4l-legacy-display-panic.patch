@@ -260,7 +260,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 -	    "pid1=%s pb=%d "
 -	    "ram=%llu/%llu/%llu emmc=%llu/%llu vrfy=%llu/%llu np=%d "
 -	    "bad=%lu tick=rd=%llu h=%llu "
-+	    "gta4l s5z3: %sup=%llu ready=%llu pid1=%s pb=%d "
++	    "gta4l s5z6: %sup=%llu ready=%llu pid1=%s pb=%d "
 +	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
  	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
  	    "ex=%llu/%llu xh=%llu "

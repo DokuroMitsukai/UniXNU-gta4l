@@ -146,7 +146,7 @@ def check_trap(patch):
 
 def check_format(patch):
     """Return only for the S5z label, order and bounded tail."""
-    require('gta4l s5z3:' in patch, 'panic label is not s5z3')
+    require('gta4l s5z6:' in patch, 'panic label is not s5z6')
     require('char dsp[608]' in patch and 'char pres[96]' in patch,
             'display/presence buffer caps changed')
     require('cap > 176' in patch and 'cap - 176' in patch,

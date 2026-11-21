@@ -40,7 +40,7 @@ archives = [
   # CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y and re-verifies this report.
   "build-gta4l-legacy-display.py",
   # S5t: ephemeral-only AppleKeyStoreState behind the board gate.  It is
-  # inert unless offline-key-events=1 sheng-aks=1 and the handoff declares
+  # inert unless offline-key-events=1 aks=1 and the handoff declares
   # ephemeral storage; no SEP load, keys, keybag or secure storage.
   "build-gta4l-key-store.py",
   # The catalog recipe is listed so the kernel archive planner sees the
