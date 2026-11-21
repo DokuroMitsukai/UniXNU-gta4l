@@ -79,6 +79,27 @@ S5T_SEED_REGULAR_BYTES = 611784
 S5V_SEED_REGULAR_BYTES = S5T_SEED_REGULAR_BYTES - len(
     WATCHDOG_POLICY_BYTES) + len(S5V_POLICY_BYTES)
 S5V_VARIANT = 's5v-location-ids'
+S5Z4_VARIANT = 's5z4-owner-repair'
+S5Z4_MANIFEST_SHA256 = (
+    'c603e6e220e2ac6ed8593fda3a546a615d25b15c813f2392a4ea8d6a94528006')
+S5Z4_TARGET_INVENTORY = (
+    '3ce1ab01398d37da8a0bca0ec57b27f2d19217bfa7ec32863d9d925e005bded9')
+S5Z4_SOURCE_RAW_SHA256 = (
+    '73e9f0cd49a912bffb7e954d1c37b8ee4270e19cd8b36f1e059a5a531ae34335')
+S5Z4_SOURCE_DBR_SHA256 = (
+    'a19fe3f49f765b47a697edebdf5f1f296b250d1ba68e55c4adb3db5f895b657b')
+S5Z4_OUTPUT_RAW_SHA256 = (
+    '7c7cf28bf08b074e0881f3c81c4f0a773b178222401607297f6062e426eb21f5')
+S5Z4_OUTPUT_DBR_SHA256 = (
+    '609a4221fac08f732e9b8cd4b47886ffc7b7f383be27ad97db7ded172f785602')
+S5Z4_REPAIR_REPORT_SHA256 = (
+    'd04e797c6742a6c7714dc3f9c526dbd263d49738bd5588d69ff68e28e533e45b')
+S5Z4_CHANGES = 205
+S5Z4_FIXTURE_ONLY = [
+    'db/com.apple.xpc.launchd/disabled.plist',
+    'keybags',
+    'mobile/tmp',
+]
 
 
 def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
@@ -90,12 +111,13 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
     policy = seed.get('launchd_disabled')
     need(isinstance(policy, dict), 'launchd_disabled must be an object')
     variant = policy.get('variant')
-    if variant == S5V_VARIANT:
+    if variant in (S5V_VARIANT, S5Z4_VARIANT):
         expected_policy = S5V_POLICY
         expected_policy_bytes = S5V_POLICY_BYTES
         expected_policy_sha = S5V_POLICY_SHA256
         expected_tree_added = []
-        expected_tree_changed = [WATCHDOG_POLICY_TREE_PATH]
+        expected_tree_changed = ([] if variant == S5Z4_VARIANT else
+                                 [WATCHDOG_POLICY_TREE_PATH])
     elif variant is None:
         expected_policy = WATCHDOG_POLICY
         expected_policy_bytes = WATCHDOG_POLICY_BYTES
@@ -124,6 +146,9 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
          'launchd_disabled changed entries differ')
 
     if variant == S5V_VARIANT:
+        need(seed.get('metadata_repair') is None and
+             report.get('metadata_repair') is None,
+             'S5v seed must not carry S5z4 metadata_repair')
         need(report.get('variant') == S5V_VARIANT,
              'seed report lacks the approved S5v variant')
         need(report.get('source_raw_sha256') == S5T_SEED_RAW_SHA256,
@@ -159,6 +184,65 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
         need(seed.get('output_regular_files') == S5T_SEED_REGULAR_FILES and
              seed.get('output_regular_bytes') == S5V_SEED_REGULAR_BYTES,
              'S5v output file totals differ from the approved delta')
+    elif variant == S5Z4_VARIANT:
+        need(report.get('variant') == S5Z4_VARIANT,
+             'seed report lacks the approved S5z4 variant')
+        need(report.get('source_raw_sha256') == S5Z4_SOURCE_RAW_SHA256,
+             'S5z4 report source is not the approved S5v raw')
+        need(report.get('source_dbr_sha256') == S5Z4_SOURCE_DBR_SHA256,
+             'S5z4 report source DBR is not the approved S5v image')
+        need(report.get('source_raw_logical_bytes') == 64 * 1024 ** 2,
+             'S5z4 report source is not the 64 MiB seed')
+        need(report.get('source_policy') == {
+                 'path': WATCHDOG_POLICY_PATH,
+                 'plist': S5V_POLICY,
+                 'uid': 0, 'gid': 0, 'mode': '0644',
+                 'bytes': len(S5V_POLICY_BYTES),
+                 'sha256': S5V_POLICY_SHA256},
+             'S5z4 source policy is not the approved S5v file')
+        need(report.get('tree_added') == [] and
+             report.get('tree_removed') == [] and
+             report.get('tree_changed') == [],
+             'S5z4 must not add, remove or change any file')
+        parent = seed.get('parent')
+        need(isinstance(parent, dict), 'S5z4 seed lacks parent provenance')
+        need(parent.get('raw_sha256') == S5Z4_SOURCE_RAW_SHA256 and
+             parent.get('dbr_sha256') == S5Z4_SOURCE_DBR_SHA256 and
+             parent.get('policy_sha256') == S5V_POLICY_SHA256,
+             'S5z4 parent provenance differs from the approved S5v seed')
+        need(report.get('output_regular_files') == S5T_SEED_REGULAR_FILES and
+             report.get('output_regular_bytes') == S5V_SEED_REGULAR_BYTES,
+             'S5z4 changed the regular-file totals')
+        need(seed.get('source_regular_files') == S5T_SEED_REGULAR_FILES and
+             seed.get('source_regular_bytes') == S5V_SEED_REGULAR_BYTES and
+             seed.get('output_regular_files') == S5T_SEED_REGULAR_FILES and
+             seed.get('output_regular_bytes') == S5V_SEED_REGULAR_BYTES,
+             'S5z4 file totals differ from the approved parent/delta')
+        repair = report.get('metadata_repair')
+        need(isinstance(repair, dict), 'S5z4 report lacks metadata_repair')
+        need(repair.get('manifest_sha256') == S5Z4_MANIFEST_SHA256,
+             'S5z4 manifest hash differs')
+        need(repair.get('target_inventory_sha256') == S5Z4_TARGET_INVENTORY and
+             repair.get('output_inventory_sha256') == S5Z4_TARGET_INVENTORY,
+             'S5z4 inventory does not match the approved target')
+        need(repair.get('changes') == S5Z4_CHANGES and
+             repair.get('fixture_only') == S5Z4_FIXTURE_ONLY,
+             'S5z4 change/fixture counts differ')
+        need(repair.get('repair_report_sha256') == S5Z4_REPAIR_REPORT_SHA256,
+             'S5z4 repair report hash differs')
+        need(seed.get('metadata_repair') == repair,
+             'S5z4 seed manifest and report metadata_repair differ')
+        need(report.get('root_target') == report.get('root_after') and
+             report['root_after'].get('User ID') == '0' and
+             report['root_after'].get('Group ID') == '0' and
+             report['root_after'].get('Mode') == 'drwxr-xr-x' and
+             report.get('root_changed') is True,
+             'S5z4 volume root is not repaired to 0:0 0755')
+        need(report.get('output_raw_sha256') == S5Z4_OUTPUT_RAW_SHA256 and
+             report.get('output_dbr_sha256') == S5Z4_OUTPUT_DBR_SHA256,
+             'S5z4 output identity differs from the approved repair')
+        need(report.get('run_as_uid') == 0,
+             'S5z4 report must come from a root build')
     else:
         s5n_growth = report.get('source_raw_sha256') == S5N_SEED_RAW_SHA256
         need(s5n_growth or
@@ -224,11 +308,11 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
     need(report.get('output_dbr_sha256') ==
          hashlib.sha256(dbr.read_bytes()).hexdigest(),
          'seed report packed hash does not match the DBRDISK1 file')
-    if variant == S5V_VARIANT:
+    if variant in (S5V_VARIANT, S5Z4_VARIANT):
         need(report.get('apfs_container_bytes') == seed.get('bytes'),
-             'S5v container does not match the seed logical size')
+             'S5v/S5z4 container does not match the seed logical size')
         need(report.get('volume_uuid') == seed.get('volume_uuid'),
-             'S5v volume UUID differs from the manifest')
+             'S5v/S5z4 volume UUID differs from the manifest')
     reported = report.get('policy')
     need(isinstance(reported, dict), 'seed report policy must be an object')
     for key, value in expected.items():
@@ -683,6 +767,7 @@ def main():
                 'seed': data_seed.get('seed'),
                 'packed': data_seed.get('packed'),
                 'launchd_disabled': data_seed.get('launchd_disabled'),
+                'metadata_repair': data_seed.get('metadata_repair'),
                 'report': data_seed.get('report'),
             } if data_seed else None),
             'trust_cache': {
