@@ -34,17 +34,18 @@ FILES = (
 # (name, file, old text, new text, gate message)
 MUTATIONS = (
     ('unbounded-walk', 'osfmk/kern/task.c',
-     'if (count < max) {', 'if (count <= max) {', 'not bounded'),
+     'if (count == max) {', 'if (count > max) {', 'not bounded'),
     ('missing-thread-reference', 'osfmk/kern/task.c',
      'thread_reference(t);\n', '', 'does not reference'),
     ('lock-nesting', 'osfmk/kern/task.c',
-     '(*total)++;', 'thread_lock(t);\n\t\t\t(*total)++;', 'under the task lock'),
+     '*total = task->thread_count;',
+     'thread_lock(t);\n\t\t*total = task->thread_count;', 'under the task lock'),
     ('missing-thread-release', 'bsd/kern/kern_exec.c',
      'thread_deallocate(threads[i]);\n', '', 'does not release'),
     ('ungated-census', 'bsd/kern/kern_exec.c',
      'if (sb_owner_pid > 0) {', 'if (1) {', 'not gated'),
     ('owner-not-recorded', 'bsd/kern/kern_event.c',
-     'gta4l_knote_owner_last = pid;\n', '', 'not recorded'),
+      '*pid = proc_getpid(kq->kq_p);\n', '', 'not recorded'),
 )
 
 parser = argparse.ArgumentParser(description=__doc__)

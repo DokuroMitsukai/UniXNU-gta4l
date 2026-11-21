@@ -1,0 +1,34 @@
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -10288,9 +10288,10 @@
+ 
+ /*
+  * Board diagnostic: reference at most `max` threads of `task` for the gta4l
+- * special-reply census and report the total thread count.  This is the
+- * task_threads_internal reference pattern: the task lock is held only for the
+- * walk and thread_reference, never across a thread or port lock.  The caller
++ * special-reply census and snapshot the total from task->thread_count.
++ * Both the snapshot and the bounded walk use the task_threads_internal lock
++ * and reference pattern.  Never hold the task lock across a thread or port
++ * lock.  Do not visit an extra list entry to discover truncation.  The caller
+  * owns every returned reference and must thread_deallocate it.
+  */
+ unsigned int
+@@ -10307,11 +10308,14 @@
+ 	if (task->active) {
+ 		thread_t t;
+ 
+-		queue_iterate(&task->threads, t, thread_t, task_threads) {
+-			(*total)++;
+-			if (count < max) {
++		*total = task->thread_count;
++		if (max != 0) {
++			queue_iterate(&task->threads, t, thread_t, task_threads) {
+ 				thread_reference(t);
+ 				threads[count++] = t;
++				if (count == max) {
++					break;
++				}
+ 			}
+ 		}
+ 	}

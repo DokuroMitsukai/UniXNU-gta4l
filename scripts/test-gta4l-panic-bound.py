@@ -351,8 +351,12 @@ def check_census(kern_exec, kern_event, task_c):
             'census does not walk the task thread list')
     require('thread_reference(t);' in walk,
             'census does not reference a thread under the task lock')
-    require('count < max' in walk,
+    require('if (max != 0)' in walk and
+            re.search(r'if \(count == max\)\s*\{\s*break;', walk),
             'census reference walk is not bounded')
+    require('*total = task->thread_count;' in walk and
+            '(*total)++' not in walk,
+            'census total requires a full-list traversal')
     for lock in ('thread_lock(', 'ip_mq_lock(', 'proc_lock('):
         require(lock not in walk, f'census takes {lock} under the task lock')
     require('gta4l_thread_wait_class(threads[i]' in census and
@@ -370,8 +374,15 @@ def check_census(kern_exec, kern_event, task_c):
     require('if (sb_owner_pid > 0) {' in kern_exec and
             'if (gta4l_first_sample.sb_owner_pid > 0) {' in kern_exec,
             'census is not gated on a resolved knote owner')
-    require('gta4l_knote_owner_last = pid;' in kern_event,
-            'knote owner pid is not recorded for the census')
+    require('*pid = proc_getpid(kq->kq_p);' in kern_event,
+             'knote owner pid is not recorded for the census')
+    require('gta4l_knote_owner_last' not in kern_exec + kern_event,
+            'census still uses a shared owner PID relay')
+    require('service, service_size, owner_pid, owner_version);' in kern_exec,
+            'census owner is not returned per call')
+    require('if (proc_pidversion(p) != version)' in census and
+            census.index('proc_pidversion(p)') < census.index('proc_task(p)'),
+            'census does not reject process-generation mismatch')
 
 
 def check_summary_call(kern_exec):
@@ -410,10 +421,10 @@ def check_knote_owner(thread, kern_event):
     """Pin the S5z3 state-2 owner read: locked, no lifetime guesses."""
     require(re.search(
         r'extern int\s+gta4l_knote_owner_locked\s*\(\s*struct knote \*,\s*'
-        r'int \*\)', thread),
+        r'int \*,\s*int \*\)', thread),
         'thread.c lacks the locked knote-owner declaration')
     require(re.search(
-        r'extern void\s+gta4l_knote_owner_string\s*\(\s*int,\s*char \*,\s*'
+        r'extern int\s+gta4l_knote_owner_string\s*\(\s*int,\s*int,\s*char \*,\s*'
         r'size_t\)', thread),
         'thread.c lacks the knote-owner string declaration')
     helper = thread[thread.index('gta4l_thread_wait_class'):
@@ -433,11 +444,12 @@ def check_knote_owner(thread, kern_event):
         r'\(port->ip_sync_inheritor_knote != NULL\)\) \{\s*\n?\s*'
         r'/\*.*?\*/\s*\n?\s*'
         r'owner_valid = gta4l_knote_owner_locked\(\s*\n?\s*'
-        r'port->ip_sync_inheritor_knote, &owner_pid\);', helper, re.S),
+        r'port->ip_sync_inheritor_knote, &owner_pid, &owner_version\);', helper, re.S),
         'owner read is not guarded by state 2 and the linked knote')
     require(re.search(
         r'if \(owner_valid\) \{\s*\n?\s*'
-        r'gta4l_knote_owner_string\(owner_pid, service, service_size\);',
+        r'owner_valid = gta4l_knote_owner_string\(owner_pid, owner_version,\s*'
+        r'service, service_size\);',
         helper),
         'owner name is not guarded or does not use the caller size')
     require(helper.index('gta4l_knote_owner_string(') > unlock,
@@ -447,32 +459,39 @@ def check_knote_owner(thread, kern_event):
     require(len('99999:' + 'backbo') == 12,
             'five-digit pid and six-char name exceed the 12-char field')
 
-    marker = 'gta4l_knote_owner_locked(struct knote *kn, int *pid)'
+    marker = 'gta4l_knote_owner_locked(struct knote *kn, int *pid, int *version)'
     require(marker in kern_event, 'kern_event.c lacks the locked helper')
     start = kern_event.index(marker)
     end = kern_event.index('\n}\n', start) + 3
     locked = kern_event[start:end]
-    for token in ('knote_get_kq(kn)', 'kq->kq_p', 'proc_getpid('):
+    for token in ('knote_get_kq(kn)', 'kq->kq_p', 'proc_getpid(',
+                  '*version = proc_pidversion(kq->kq_p);'):
         require(token in locked, f'locked owner helper lacks {token}')
     for forbidden in ('ip_mq_lock(', 'ip_mq_unlock(', 'proc_lock(',
                       'kqlock(', 'knote_lock(', 'lck_mtx_lock(',
                       'ip_reference(', 'proc_ref('):
         require(forbidden not in locked,
                 f'locked owner helper takes {forbidden}')
-    require('kn == NULL' in locked and 'pid == NULL' in locked,
+    require('kn == NULL' in locked and 'pid == NULL' in locked and
+            'version == NULL' in locked,
             'locked owner helper does not guard NULL inputs')
 
-    marker = 'gta4l_knote_owner_string(int pid, char *buffer, size_t size)'
+    marker = 'gta4l_knote_owner_string(int pid, int version, char *buffer, size_t size)'
     require(marker in kern_event, 'kern_event.c lacks the string helper')
     start = kern_event.index(marker)
     end = kern_event.index('\n}\n', start) + 3
     string = kern_event[start:end]
-    require('proc_name(pid, name, sizeof(name))' in string,
-            'owner name does not use proc_name')
-    require('snprintf(buffer, size, "%d:%.6s", pid, name)' in string,
+    require('p = proc_find(pid);' in string and
+            'if (proc_pidversion(p) != version)' in string and
+            'strlcpy(name, proc_best_name(p), sizeof(name));' in string,
+            'owner name lacks a referenced generation-checked long-name lookup')
+    require('snprintf(buffer, size, "%d:%.6s", pid, label)' in string and
+            '(size_t)used >= size' in string and 'used > 12' in string,
             'owner string is not bounded to pid plus six name characters')
-    require('p_name' not in string,
-            'owner name reads the proc name without a lookup')
+    require('strcmp(name, "containermanagerd") == 0' in string and
+            'strcmp(name, "containermanagerd_system") == 0' in string and
+            'label = "mcm-u";' in string and 'label = "mcm-s";' in string,
+            'owner name does not distinguish exact container-manager names')
     return True
 
 
@@ -519,7 +538,7 @@ def check_detach_lifetime(ipc_pset, kern_event):
 
 def mutate_locked_owner(kern_event, old, new):
     """Replace text only inside the locked-owner helper."""
-    marker = 'gta4l_knote_owner_locked(struct knote *kn, int *pid)'
+    marker = 'gta4l_knote_owner_locked(struct knote *kn, int *pid, int *version)'
     start = kern_event.index(marker)
     end = kern_event.index('\n}\n', start) + 3
     locked = kern_event[start:end]
@@ -712,7 +731,7 @@ def main():
         raise SystemExit('wrong linkage field was not rejected')
     try:
         check_knote_owner(
-            thread.replace('owner_pid, service', 'ip_pid, service', 1),
+            thread.replace('owner_pid, owner_version', 'ip_pid, owner_version', 1),
             kern_event)
     except SystemExit:
         pass
@@ -755,8 +774,10 @@ def main():
         raise SystemExit('unguarded owner string was not rejected')
     try:
         check_knote_owner(thread.replace(
-            'gta4l_knote_owner_string(owner_pid, service, service_size);',
-            'gta4l_knote_owner_string(owner_pid, service, 256);', 1),
+            'gta4l_knote_owner_string(owner_pid, owner_version,\n'
+            '\t\t    service, service_size);',
+            'gta4l_knote_owner_string(owner_pid, owner_version,\n'
+            '\t\t    service, 256);', 1),
             kern_event)
     except SystemExit:
         pass

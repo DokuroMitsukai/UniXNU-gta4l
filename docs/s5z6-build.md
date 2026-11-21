@@ -6,9 +6,10 @@ bounded one-hop census of the `lsd` threads that own SpringBoard's state-2
 special reply. The kernel is `b6e90cc3`'s successor `cb44c9f6` and the label
 is `gta4l s5z6:`.
 
-**Not flashed.** Building, host gating and the pre-flash report are done. A
-BOOT-only write needs an owner go naming the final BOOT hash, followed by one
-owner boot. S5z5 remains consumed and must not be booted again.
+**Consumed: flashed and booted once; read-only close-out passed. Never boot
+or reflash S5z6 or an earlier consumed image.** Software wrapping calls
+succeeded, but selectors 4/5/72 and frames remained zero. See the result below
+and [the subsequent host-only traversal repair](census-bounded-walk.md).
 
 ## Why this rung
 
@@ -146,8 +147,9 @@ argument name.
 
 ## Gates
 
-`out/gta4l/ram-root-emmc-s5z6-census-evidence/preflash-report.json` records
-14/14 gates at the final commit:
+`out/gta4l/ram-root-emmc-s5z6-census-evidence/preflash-report.json` contains
+30 gate/check records and an overall passing result, bound to
+`4e7d2ab455b7555b7cabdc451ba94f764a2acbb8`:
 
 - format and the negative control, full summary pairing/argument table,
   display diagnostics, panic format, storage-ABI positive/negative, payload
@@ -156,6 +158,9 @@ argument name.
 - `test-gta4l-s5z6-census-variant.py --require` rejects six broken variants
   (unbounded walk, missing reference, lock nesting, missing release, ungated
   census, owner not recorded) and accepts the unmutated sparse tree.
+  This was the historical gate: its "unbounded walk" mutation changed the
+  reference cap, but did not detect the original full-list traversal. The
+  subsequent compiled traversal test rejects that actual legacy body.
 - the upstream AppleKeyStoreState `test_closed_boundary.py` passes: closed by
   default, state mode answers state/bookkeeping and wraps/unwraps keys, and
   every other selector is rejected. The test's generated `test.cpp` needs
@@ -173,9 +178,10 @@ argument name.
 - If selector-10 failures fall to zero and `w=` shows successful wraps, the
   software wrapping is active. If the `lsd` wait then clears, or selectors
   4/5/72 or frames move, the display path advanced.
-- If wrapping works but `lsd` still waits, the census names what lsd's own
-  threads wait on and who owns the next special reply. That picks the next
-  fix instead of another seed edit.
+- If wrapping works but `lsd` still waits, the census supplies a dependency
+  lead, not a causal fix. Its original shared PID relay can race, and its
+  short process label cannot distinguish the target's two container-manager
+  executables.
 - The census is one instant per sample, one process, at most 32 threads. It
   does not prove a request is continuous or that lsd is the display
   dependency.
@@ -200,10 +206,36 @@ battery 94% and charging, Data unmounted).
 | Userdata manifest / OS.vroot / SystemOS.vroot | `3ddf4d4f…` / `5f14cb46…` / `e3cbe583…`, unchanged |
 
 Exactly 20,920 blocks were written and read back; the device staging copy was
-removed. **Exactly one owner boot is pending; do not boot S5z6 twice.** After
-the boot, record the `gta4l s5z6:` line and compare `w=`, `l0=`/`l=`,
-selectors 4/5/72, `dsp=`/frames and the AKS fields with S5z5, then close out
-against full p69 `3bf4dd05…`.
+removed. The owner booted it once. The existing read-only TWRP close-out
+passed against full p69 `3bf4dd05…`: image, first 4 KiB, boundary blocks,
+RECOVERY/EFS/sec_efs, userdata manifest and both vroots matched. Data was
+unmounted; the close-out performed no device write or reboot. This is a
+record of the already completed operation, not an instruction to repeat it.
+
+## Owner boot result (consumed)
+
+Source: the owner's transcribed panic line, not a newly captured photo or
+serial log. The apparent `10=` field is read as `l0=` from the exact format
+string in `kern_exec.c`; no other field correction is assumed.
+
+| Field | Result and limit |
+| --- | --- |
+| Uptime / root ready / first sample | 930 / 295 / 600 seconds |
+| SpringBoard dependency | `m1=2/1/R/2:100:lsd` and final `w=2/1/R/2:100:lsd,2/1/S`; same sampled owner, not proof of one continuous request |
+| First census | `l0=6:0/0/0/6`; six other-class threads, not necessarily runnable |
+| Final census | `l=6:1/0/0/5 r=2:61:contai`; one special-reply wait; PID 61's exact executable/request remains unknown |
+| AKS wrapping | `w=11/0/4/0`: 11 wrap and four unwrap calls, zero reported errors; cross-boot persistence not tested |
+| Remaining AKS errors | Eight, accounted for by `f31=177:profiled/8/e00002c7`; not demonstrated to cause the `lsd` dependency |
+| Display | Selectors 4/5/72, prepare/swap and frames remain zero; no real display frame |
+| Root/storage/trust | `bad=0`, root accepted, storage `errors=0 recov=0 offline=0` |
+| Memory | 1,588 free pages, matching `free=0x634`; inactive/speculative pages remain and no jetsam exit is recorded; OOM is not established |
+| Data | `16384/9917` is cached mount-stat headroom, not a fresh APFS query excluding ENOSPC |
+| Traps | SpringBoard/liveactivitiesd buckets empty; financed has the previously observed Swift assertion address `0x1812e12f0` |
+
+The API-level wrapping refusal is removed but was insufficient to explain the
+display stall. Link state 2 means a server-dequeued request, not proven
+deadlock. Neither changing AKS answers, inventing container metadata,
+increasing Data nor extending the deadline follows from this result.
 
 ## Revisions
 

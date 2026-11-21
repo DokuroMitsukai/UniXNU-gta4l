@@ -60,3 +60,14 @@ gta4l-s5z3-knote-owner.patch
 # 570 s census plus the first special-reply chain. No task suspension, stack
 # walk or second hop. Printing only.
 gta4l-s5z6-lsd-census.patch
+
+# Correct the S5z6 traversal bound: snapshot the total in O(1), visit at most
+# the requested number of entries, and retain the existing lock/ref contract.
+gta4l-census-bounded-walk.patch
+
+# Per-call PID/generation propagation, reuse rejection and exact compact
+# container-manager process-name aliases; no shared PID relay.
+gta4l-census-owner-identity.patch
+
+# Keep the fresh candidate distinguishable from consumed S5z6.
+gta4l-s5z7-label.patch
