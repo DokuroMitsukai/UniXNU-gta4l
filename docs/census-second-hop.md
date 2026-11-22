@@ -1,10 +1,12 @@
-# Host-tested, unselected second-hop census
+# Host-tested second-hop census
 
 Date: 2026-11-22. Baseline device commit
 `f867c29929ba563a480973b7fc8b6986b2e13da2`, prepared XNU 10063.141.1.
-**This patch is not in `patches/xnu/series`, not kernel-built, not included
-in S5z7 and not hardware-tested.** Activation belongs to a separately
-qualified future candidate, not an incremental edit to the S5z7 image.
+The prototype was first tested while unselected. It is now selected in
+`patches/xnu/series` for the separately labelled **S5z8 host candidate**,
+not included in S5z7 and not hardware-tested. Full kernel/image qualification
+is recorded separately in [the S5z8 build record](s5z8-build.md), not implied
+by the tests below.
 
 ## Why this is a useful diagnostic
 
@@ -123,10 +125,19 @@ kernel files passed syntax/format checks; logs are
 same evidence directory. This is stronger than a host-mock compile, but
 still not a kernel link/prelink or hardware result.
 
+Candidate-mode tests in `second-hop-required-mode.json` additionally bind
+the current test-script hash: unpatched source is rejected, while applied
+source passes with both compilers. This exposed and fixed an argument leak
+from loading the sibling panic-bound fixture: its parser now receives an
+isolated argument vector instead of consuming this suite's `--require`.
+
 ## Before activation
 
-Add the patch in order only for a new candidate, give that candidate a new
-label, make this runtime suite mandatory in preflash **against its prepared
-source**, and retain the original gates. Rebuild/qualify the kernel, storage
+The S5z8 series follows the S5z7 patches with this patch and a distinct S5z8
+label. Preflash makes this runtime suite mandatory **against its prepared
+source with `--require`** and checks the S5z8 kernel label, retaining the
+original gates. That mode rejects
+an unpatched candidate rather than silently applying a test-only patch.
+The default mode remains the isolated prototype test. Rebuild/qualify the kernel, storage
 ABI fixed point, payload and BOOT. No old preflash report qualifies new code.
 No second-hop-only boot is promised to solve the display stall.

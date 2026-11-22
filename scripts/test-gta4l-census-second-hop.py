@@ -8,6 +8,7 @@ import runpy
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,8 +114,13 @@ def check_budget():
                         text += ' r=7:abcdefghijklmno'
                     maximum = max(maximum, len(text))
     assert maximum <= 42, maximum
-    bounds = runpy.run_path(str(ROOT / 'scripts/test-gta4l-panic-bound.py'),
-                            run_name='budget')
+    path = ROOT / 'scripts/test-gta4l-panic-bound.py'
+    argv = sys.argv
+    sys.argv = [str(path)]
+    try:
+        bounds = runpy.run_path(str(path), run_name='budget')
+    finally:
+        sys.argv = argv
     fixed = bounds['S5Z_FIXTURE'].split(' brk=', 1)[0]
     old = '32:32/32/32/32+ r=5:99999:abcdef'
     assert fixed.count(old) == 2
@@ -128,6 +134,8 @@ def check_budget():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=owner.SOURCE)
+    parser.add_argument('--require', action='store_true',
+                        help='require the patch in candidate source; never self-apply it')
     args = parser.parse_args()
     original_main = owner.MAIN
     owner.MAIN = original_main.replace('int main(void)', 'int owner_tests(void)', 1) + EXTRA
@@ -166,6 +174,8 @@ def main():
             shutil.copyfile(args.source / name, target)
         execute = source / 'bsd/kern/kern_exec.c'
         if 'gta4l_task_census_second(int pid' not in execute.read_text():
+            if args.require:
+                raise SystemExit('candidate source lacks the second-hop helper')
             patch = ROOT / 'patches/xnu/gta4l-census-second-hop.patch'
             subprocess.run(['git', 'apply', '--check', str(patch)], cwd=source, check=True)
             subprocess.run(['git', 'apply', str(patch)], cwd=source, check=True)

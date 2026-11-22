@@ -71,3 +71,7 @@ gta4l-census-owner-identity.patch
 
 # Keep the fresh candidate distinguishable from consumed S5z6.
 gta4l-s5z7-label.patch
+
+# S5z8: final-sample-only, generation-qualified container-manager second hop.
+gta4l-census-second-hop.patch
+gta4l-s5z8-label.patch
