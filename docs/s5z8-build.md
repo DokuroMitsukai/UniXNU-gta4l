@@ -1,6 +1,7 @@
 # S5z8 host candidate: container-manager dependency census
 
-Status: host qualification in progress; **not flashed or hardware-booted**.
+Status: kernel and storage-ABI qualification passed on the host; payload,
+BOOT and preflash are in progress. **Not flashed or hardware-booted.**
 S5z6 is consumed. S5z7 remains preserved and deliberately unflashed.
 
 ## Question and scope
@@ -54,5 +55,50 @@ Local build/results/logs belong under
 `out/gta4l/s5z8-host-qualification-20261122/` and artifacts under
 `out/gta4l/ram-root-emmc-s5z8-second-hop-evidence/`. Failed attempts are
 retained; no success is implied until those reports pass.
+
+## Kernel and storage-ABI qualification (2026-11-22)
+
+Source: the S5z8 series (`patches/xnu/series`, SHA-256 `d2e21399…`), whose
+tree is the one committed as the second-hop and S5z8 selection commits.
+Commit rewrites since then changed only messages, not trees.
+
+| Item | Result |
+| --- | --- |
+| Preserved S5z7 kernel | `c558f8bf…` (51,937,280 bytes), `preserved-s5z7/` |
+| Bootstrap build against S5z7 audit | exit 0 |
+| Storage-ABI fixed point | audit `storage-abi-c558f8bf2c8c0f` → build → `9e706482…` → same kernel, pass |
+| Kernel | `9e70648254ba538c5da4f6a4ed1f2f95a40b80a9cff79b85653277dcfa7e8c94`, 51,937,280 bytes |
+| Storage-ABI audit | `out/gta4l/storage-abi-9e70648254ba53` |
+| ABI controls (`test-gta4l-storage-abi.py --artifacts`) | pass |
+
+Patch digests in the fixed-point record: second hop `7151c865…`, S5z8 label
+`faec5ba1…`, plus the bounded-walk, owner-identity and S5z7 label patches
+unchanged. Logs and `s5z8-fixedpoint.json` are in the local evidence
+directory `out/gta4l/s5z8-host-qualification-20261122/`.
+
+The gate suite runs `build-and-gate-s5z8.py`: payload, BOOT packaging against
+the pinned v5 baseline, and preflash with rung `s5z8-second-hop`. Its
+preflash must include the applied-source second-hop runtime suite and the
+`gta4l s5z8:` kernel-label check.
+
+## Host preflash result (2026-11-22)
+
+| Item | Result |
+| --- | --- |
+| Gates | 34 of 34 pass, including `census-second-hop-runtime`, `s5z8-kernel-label`, `display-post-link`, `census-owner-runtime`, `census-bounded-walk-runtime`, `storage-abi-test` and `skip-setup-seed` |
+| Report | `out/gta4l/ram-root-emmc-s5z8-second-hop-evidence/preflash-report.json`, SHA-256 `e4e28fcf…`, `git_head` `8863162` |
+| Payload | `41954e8c…`, 80 MiB, same args, seed and trust bundle as S5z7 |
+| BOOT | `8ee04ca6…` (85,688,320 bytes), packaged against the pinned v5 baseline |
+| Kernel | `9e706482…` |
+
+Limits: the report binds the code commit `8863162`. The docs commit that
+records this result moves HEAD, so the report must be regenerated at the final
+commit before any flash decision. Two self-referential symlinks
+(`mach.development.bcm2837.link` under `build/xnu`) are dangling. They come from
+the XNU link step, sit outside the kit, patch and firmware links the
+restoration fix covers, and were not investigated further.
+
+No flash helper was run. No device access, flash or owner boot occurred.
+This is host qualification only, not a display or hardware result.
 
 No flash helper, device access or owner boot is authorized by this record.
