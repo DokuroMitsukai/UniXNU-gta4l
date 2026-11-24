@@ -86,17 +86,24 @@ S5Y_REAL = (
 
 
 def worst_case_s5z():
-    """Return the real line reflowed into the S5z order at worst width."""
-    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z6:', 1)
+    """Return the real line reflowed into the S5z10 order at worst width.
+
+    S5z10 retires sb= and objc= and adds lc= (CPU, saturated at 9999 s per
+    sample) and lo= (turnstile owner, at most 7 characters) before tramp=.
+    """
+    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z10:', 1)
     brk = line[line.index('brk='):line.index(' sb=')]
-    fixed = line[:line.index(' brk=')] + line[line.index(' sb='):]
+    fixed = line[:line.index('brk=')] + line[line.index(' sb='):]
+    fixed = fixed.replace(' sb=1/0/0/0/0', '', 1)
+    fixed = fixed[:fixed.index(' objc=none/0')]
     fixed = fixed.replace('w=2/1/R,2/1/S',
                           'w=255/9/R/12345:backbo,255/9/S '
                           'l0=32:32/32/32/32+ r=5:99999:abcdef '
                           'l=32:32/32/32/32+ r=5:99999:abcdef', 1)
     fixed = fixed.replace('a=11111 w=',
                           'a=11111 m1=255/9/R/12345:backbo w=', 1)
-    return fixed + ' brk=' + brk[4:]
+    fixed += ' lc=9999/9999 lo=10>s0fw tramp=0'
+    return fixed + ' ' + brk
 
 
 S5Z_FIXTURE = worst_case_s5z()
@@ -156,7 +163,7 @@ def check_peer(thread):
 
 
 STRING_EXPRS = {'boot', 'name', 's2', 'gta4l_jetsam_name', 'm1', 'sbw',
-                'l0', 'census', 'dsp', 'pres', 'summary', 'abn4', 'objc',
+                'l0', 'census', 'dsp', 'pres', 'summary', 'abn4', 'lc1', 'lc2', 'lo',
                 'brk'}
 EXPECTED_ARGS = [
     'boot',
@@ -217,16 +224,13 @@ EXPECTED_ARGS = [
     'census',
     'dsp',
     'pres',
-    '(unsigned long long)gta4l_sb_starts',
-    '(unsigned long long)gta4l_sb_exits',
-    'gta4l_sb_last_status',
-    'gta4l_sb_last_ns',
-    '(unsigned long long)gta4l_sb_last_code',
     '(unsigned long long)data_blocks',
     '(unsigned long long)data_bfree',
     'summary',
     'abn4',
-    'objc',
+    'lc1',
+    'lc2',
+    'lo',
     '(unsigned long long)gta4l_tramp_aborts',
     'brk',
 ]
@@ -321,7 +325,7 @@ def check_pairs(fmt, pairs):
             ('pid1=', 'name'), ('s2=', 's2'), ('m1=', 'm1'),
             ('w=', 'sbw'), ('l0=', 'l0'), ('l=', 'census'),
             ('dsp=', 'dsp'), ('pres=', 'pres'),
-            ('abn4=', 'abn4'), ('objc=', 'objc'), ('brk=', 'brk')):
+            ('abn4=', 'abn4'), ('lo=', 'lo'), ('brk=', 'brk')):
         require(f'{label}{sentinel[argument]}' in rendered,
                 f'{label} did not print the {argument} sentinel')
     flags = ''.join(str(sentinel[argument]) for argument in
@@ -369,7 +373,7 @@ def check_census(kern_exec, kern_event, task_c):
     require("first_owner[0] == '\\0'" in census and 'r=%u:%s' in census,
             'census does not keep the first special-reply chain')
     require('char census[48]' in kern_exec, 'census buffer cap changed')
-    require(kern_exec.count('gta4l_task_census(') >= 4,
+    require(kern_exec.count('gta4l_task_census_hints(') >= 3,
             'census is not taken at both samples and in the summary')
     require('if (sb_owner_pid > 0) {' in kern_exec and
             'if (gta4l_first_sample.sb_owner_pid > 0) {' in kern_exec,
@@ -598,12 +602,12 @@ def main():
     fmt, _ = summary_call(kern_exec)
     for field in ('mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu', 'm1=%s',
                   'j=%llu', 'w=%s', 'l0=%s', 'l=%s', 's2=%s', 'dsp=%s',
-                  'pres=%s', 'abn4=%s', 'objc=%s', 'tramp=%llu', 'brk=%s'):
+                  'pres=%s', 'abn4=%s', 'lc=%s/%s', 'lo=%s', 'tramp=%llu', 'brk=%s'):
         require(field in fmt, f'format lacks {field}')
     order = [fmt.index(field) for field in
              ('s2=%s', 'j=%llu', 'mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu',
               'm1=%s', 'w=%s', 'l0=%s', 'l=%s', 'dsp=%s', 'pres=%s',
-              'abn4=%s', 'objc=%s', 'tramp=%llu', 'brk=%s')]
+              'abn4=%s', 'lc=%s/%s', 'lo=%s', 'tramp=%llu', 'brk=%s')]
     require(order == sorted(order),
             'signal/jetsam/memory/wait/display/exit fields are out of order')
     require(fmt.index('tramp=%llu') < fmt.index('brk=%s'),
@@ -658,7 +662,7 @@ def main():
     require(len(fixed) <= 1000,
             f'S5z fixed fields are {len(fixed)} characters, over 1000')
     rendered = S5Z_FIXTURE[:1023]
-    for needed in ('abn4=', 'objc=', 'tramp=', 's2=', 'm1=',
+    for needed in ('abn4=', 'lc=', 'lo=', 'tramp=', 's2=', 'm1=',
                    'w=255/9/R/12345:backbo'):
         require(needed in rendered,
                 f'S5z rendered line lost {needed}')

@@ -48,6 +48,15 @@ def expected_overflow():
 
 
 EXTRA = r'''
+#define hints4(p, v, o, n) gta4l_task_census_hints((p), (v), (o), (n), lo, sizeof(lo))
+static int fake_owner_kind;
+int gta4l_thread_turnstile_owner(thread_t t, thread_t *o) {
+    (void)t; *o = THREAD_NULL;
+    if (fake_owner_kind == 1) { *o = &threads[1]; thread_reference(*o); }
+    return fake_owner_kind;
+}
+task_t get_threadtask(thread_t t) { return (task_t)t; }
+static char lo[24];
 static struct thread extra[32];
 static unsigned int fake_total = 1, fake_count = 1, fake_mode;
 static void reset(void) {
@@ -72,41 +81,53 @@ int main(void) {
     CHECK(owner_tests() == 0);
     char out[48];
     reset(); fake_count = 32; fake_total = 32;
-    CHECK(gta4l_task_census_hints(100, 9, out, sizeof(out)) == 1);
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
     CHECK(!strcmp(out, "32:0f16,0a8,n6,x2")); extra_balanced();
     reset(); fake_count = 32; fake_total = 32; threads[0].block_hint = 0x14;
-    CHECK(gta4l_task_census_hints(100, 9, out, sizeof(out)) == 1);
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
     CHECK(!strcmp(out, "32:1416,0a8,n6,x2")); extra_balanced();
     reset(); fake_count = 32; fake_total = 40;
-    CHECK(gta4l_task_census_hints(100, 9, out, sizeof(out)) == 1);
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
     CHECK(!strcmp(out, "40:0f16,0a8,n6,x2+")); extra_balanced();
     reset(); fake_count = 32; fake_total = UINT32_MAX; fake_mode = 1;
-    CHECK(gta4l_task_census_hints(100, 9, out, sizeof(out)) == 1);
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
     CHECK(strlen(out) <= 40);
     CHECK(!strcmp(out, OVERFLOW_EXPECTED)); extra_balanced();
     reset(); fake_count = 0; fake_total = 0;
-    CHECK(gta4l_task_census_hints(100, 9, out, sizeof(out)) == 1);
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
     CHECK(!strcmp(out, "0:")); extra_balanced();
     reset();
-    CHECK(gta4l_task_census_hints(100, 99, out, sizeof(out)) == 0);
+    CHECK(hints4(100, 99, out, sizeof(out)) == 0);
     CHECK(!out[0] && enumerations == 0); extra_balanced();
     reset(); procs[2].task = NULL;
-    CHECK(gta4l_task_census_hints(100, 9, out, sizeof(out)) == 0);
+    CHECK(hints4(100, 9, out, sizeof(out)) == 0);
     CHECK(!out[0] && enumerations == 0); extra_balanced();
     reset(); missing = true;
-    CHECK(gta4l_task_census_hints(100, 9, out, sizeof(out)) == 0);
+    CHECK(hints4(100, 9, out, sizeof(out)) == 0);
     CHECK(!out[0] && enumerations == 0); extra_balanced();
     reset(); procs[2].pid = 1;
-    CHECK(gta4l_task_census_hints(1, 9, out, sizeof(out)) == 0);
+    CHECK(hints4(1, 9, out, sizeof(out)) == 0);
     CHECK(!out[0] && enumerations == 0); extra_balanced();
     reset(); fake_count = 32; fake_total = UINT32_MAX; fake_mode = 1;
-    CHECK(gta4l_task_census_hints(100, 9, out, 40) == 0);
+    CHECK(hints4(100, 9, out, 40) == 0);
     CHECK(!out[0] && enumerations == 0); extra_balanced();
     out[0] = 'X';
-    CHECK(gta4l_task_census_hints(100, 9, out, 0) == 0 && out[0] == 'X');
-    CHECK(gta4l_task_census_hints(100, 9, NULL, 48) == 0); extra_balanced();
+    CHECK(hints4(100, 9, out, 0) == 0 && out[0] == 'X');
+    CHECK(hints4(100, 9, NULL, 48) == 0); extra_balanced();
+    reset(); threads[0].block_hint = 0x0a; threads[1].block_hint = 0x0a;
+    threads[1].state = 0; fake_owner_kind = 1; fake_count = 1; fake_total = 1;
+    fake_mode = 2;
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
+    CHECK(!strcmp(lo, "0a>f0an")); extra_balanced();
+    reset(); threads[0].block_hint = 0x10; fake_owner_kind = 2; fake_count = 1;
+    fake_total = 1; fake_mode = 2;
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
+    CHECK(!strcmp(lo, "10>w")); extra_balanced();
+    reset(); fake_owner_kind = 0; fake_count = 1; fake_total = 1; fake_mode = 2;
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
+    CHECK(!strcmp(lo, "-")); extra_balanced();
     reset(); on_deallocate = reuse_origin; fake_count = 32; fake_total = 32;
-    CHECK(gta4l_task_census_hints(100, 9, out, sizeof(out)) == 1);
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
     CHECK(enumerations == 1); extra_balanced();
     return 0;
 }
@@ -141,6 +162,8 @@ def main():
     owner.MAIN = owner.MAIN.replace(
         'static struct thread extra[32];\n'
         'static unsigned int fake_total = 1, fake_count = 1, fake_mode;\n', '')
+    owner.PRELUDE += ('\nint gta4l_thread_turnstile_owner(thread_t, thread_t *);\n'
+                      'task_t get_threadtask(thread_t);\n')
     compiler = shlex.split(os.environ.get('CC', 'cc'))
     with tempfile.TemporaryDirectory(prefix='gta4l-census-hints-') as directory:
         work = Path(directory)
@@ -164,7 +187,7 @@ def main():
             subprocess.run(['git', 'apply', str(patch)], cwd=source, check=True)
         text = execute.read_text()
         assert 'gta4l_task_census_hints(sb_owner_pid, sb_owner_version,' in text
-        assert 'gta4l_task_census(gta4l_first_sample.sb_owner_pid,' in text
+        assert '(void)gta4l_task_census_hints(gta4l_first_sample.sb_owner_pid,' in text
         assert 'gta4l_task_census_second' not in text, 'second hop must be deselected'
         assert '#define GTA4L_HINT_BUCKETS 23' in text
         parts = owner.bodies(source)
@@ -200,6 +223,7 @@ def main():
 
 
 def check_budget():
+    """Prove the S5z10 worst-case fixed prefix from the panic-bound fixture."""
     path = ROOT / 'scripts/test-gta4l-panic-bound.py'
     argv = sys.argv
     sys.argv = [str(path)]
@@ -208,13 +232,9 @@ def check_budget():
     finally:
         sys.argv = argv
     fixed = bounds['S5Z_FIXTURE'].split(' brk=', 1)[0]
-    old = '32:32/32/32/32+ r=5:99999:abcdef'
-    assert fixed.count(old) == 2
-    fixed = fixed.replace('l0=' + old, 'l0=' + 'X' * 42)
-    fixed = fixed.replace('l=' + old, 'l=' + 'X' * 40)
-    fixed = fixed.replace('gta4l s5z6:', 'gta4l s5z9:')
+    assert ' lc=9999/9999 lo=10>s0fw tramp=0' in fixed, 'S5z10 lc/lo worst case missing'
     assert len(fixed) < 1000, len(fixed)
-    print(f'PASS first census <=42, final hints <=40 bytes; fixed panic prefix {len(fixed)}/1000')
+    print(f'PASS S5z10 worst-case fixed panic prefix {len(fixed)}/1000')
 
 
 if __name__ == '__main__':

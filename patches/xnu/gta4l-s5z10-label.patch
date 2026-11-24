@@ -1,0 +1,11 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9132,7 +9132,7 @@ gta4l_build_summary(char *buffer, size_t size)
+ 	    lc1, sizeof(lc1));
+ 	gta4l_format_cpu(cpu_now_ok, cpu_now, lc2, sizeof(lc2));
+ 	snprintf(buffer, size,
+-	    "gta4l s5z9: %sup=%llu ready=%llu pid1=%s pb=%d "
++	    "gta4l s5z10: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+ 	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
+ 	    "ex=%llu/%llu xh=%llu "

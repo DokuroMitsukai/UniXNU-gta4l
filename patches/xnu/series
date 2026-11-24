@@ -78,3 +78,8 @@ gta4l-s5z7-label.patch
 # S5z9: final-sample block-hint histogram of the state-2 owner's threads.
 gta4l-census-hints.patch
 gta4l-s5z9-label.patch
+
+# S5z10: lsd turnstile-owner read (lo=) and per-owner CPU (lc=), with
+# objc= and sb= retired from the panic summary.
+gta4l-census-owner-lock.patch
+gta4l-s5z10-label.patch

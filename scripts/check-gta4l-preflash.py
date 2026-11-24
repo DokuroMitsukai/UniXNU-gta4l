@@ -103,7 +103,7 @@ if any(seed_args) and not all(seed_args):
     raise SystemExit('provide --seed, --seed-manifest, --seed-report and '
                      '--seed-build-report together')
 rung = args.rung.lower()
-seed_rung = rung.startswith(('s5z5', 's5z6', 's5z7', 's5z8', 's5z9'))
+seed_rung = rung.startswith(('s5z5', 's5z6', 's5z7', 's5z8', 's5z9', 's5z10'))
 if rung.startswith('s5z4') and not all(seed_args):
     raise SystemExit('S5z4 requires the seed metadata gate')
 skip_args = (args.skip_setup_additions, args.skip_setup_base_seed,
@@ -112,7 +112,7 @@ if any(skip_args) and not all(skip_args):
     raise SystemExit('provide --skip-setup-additions, --skip-setup-base-seed '
                      'and --skip-setup-base-manifest together')
 if seed_rung and not (all(seed_args) and all(skip_args)):
-    raise SystemExit('S5z5-S5z9 requires seed metadata, skip-setup and base '
+    raise SystemExit('S5z5-S5z10 requires seed metadata, skip-setup and base '
                      'arguments')
 gates.append(run('s5z6-census-variant-self-test', [
     sys.executable, '-B', 'scripts/test-gta4l-s5z6-census-variant.py',
@@ -121,6 +121,17 @@ gates.append(run('census-bounded-walk-runtime', [
     sys.executable, '-B', 'scripts/test-gta4l-census-walk.py', '--require']))
 gates.append(run('census-owner-runtime', [
     sys.executable, '-B', 'scripts/test-gta4l-census-owner.py', '--require']))
+if rung.startswith('s5z10'):
+    label_ok = b'gta4l s5z10:' in args.kernel.read_bytes()
+    print(('PASS' if label_ok else 'FAIL') + ' s5z10-kernel-label')
+    gates.append({'name': 's5z10-kernel-label', 'pass': label_ok, 'tail': []})
+    gates.append(run('census-owner-lock-runtime', [
+        sys.executable, '-B', 'scripts/test-gta4l-census-owner-lock.py',
+        '--source', str(TREE / '.cache/xnu-work'), '--require']))
+if rung.startswith('s5z10'):
+    gates.append(run('census-hints-runtime', [
+        sys.executable, '-B', 'scripts/test-gta4l-census-hints.py',
+        '--source', str(TREE / '.cache/xnu-work'), '--require']))
 if rung.startswith('s5z9'):
     label_ok = b'gta4l s5z9:' in args.kernel.read_bytes()
     print(('PASS' if label_ok else 'FAIL') + ' s5z9-kernel-label')
