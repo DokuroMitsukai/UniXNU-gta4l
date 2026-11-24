@@ -152,3 +152,28 @@ still pending. Local evidence: `out/gta4l/s5z9-host-qualification-20261124/`
 and `out/gta4l/ram-root-emmc-s5z9-block-hint-evidence/`.
 
 No flash helper was run. No device access, flash or owner boot occurred.
+
+## Owner-boot result (consumed, 2026-11-24)
+
+Source: owner transcription of the panic line, not a captured serial log.
+Flashed once to p69 and booted once; S5z9 is consumed.
+
+| Field | Value | Reading |
+| --- | --- | --- |
+| `m1` / `w` | `2/1/R/2:99:lsd` at both samples | SpringBoard still waits on lsd's state-2 reply |
+| `l0` (first, classes) | `7:0/0/0/7` | All "other" class |
+| `l` (final, hints) | `7:0f3,0a2,101,n1` | 3 parked workers (0x0f), 2 user-lock waits (0x0a), 1 workloop sync wait (hint 0x10), 1 runnable |
+| `s2` / `brk X` | `none` / `none` | No mobileactivationd trap this boot |
+| `abn4` | `IOMFB_FDR_Lo/82/256`, `prng_seedctl/21/3328` | Plain non-zero exits |
+| `data` (cached) | `16384/8072` | Not an ENOSPC test |
+| `mem` | free `1183` pages | Lowest so far; pressure not proven |
+| AKS | `w=11/0/3/0`, f31 profiled x8 | Unchanged |
+| display | selectors 4/5/72, prepare/swap, frames all 0 | No frame |
+
+Interpretation: lsd is neither an idle server nor short of workers. Its
+request threads are queued inside it: one busy holder (rebuild-like) or an
+intra-lsd chain. Next diagnostic: S5z10 (`lc=` lsd CPU time, `lo=` lock owner),
+see the plan file `gta4l-s5z9-result-audit-s5z10-plan.md`.
+
+S5z8 close-out: performed implicitly by S5z9's read-only preflight, which
+confirmed p69 held S5z8's post-write state `0ddef710…` before the write.
