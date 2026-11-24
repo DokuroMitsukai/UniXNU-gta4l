@@ -1,7 +1,7 @@
 # S5z10 host candidate: lsd CPU time and the turnstile owner
 
-Status: source and host seam tests pass; kernel, ABI and preflash in
-progress. **Not flashed or hardware-booted.** S5z9 is consumed (flashed once,
+Status: kernel, storage-ABI fixed point, payload, BOOT and 35/35 host preflash
+pass. **Not flashed or hardware-booted.** S5z9 is consumed (flashed once,
 booted once); its read-only close-out is pending the tablet. Never reboot or
 reflash S5z9.
 
@@ -70,8 +70,19 @@ owner lookup are bounded and deadline-only.
 
 ## Qualification
 
-Kernel, storage-ABI fixed point, payload, BOOT and preflash are recorded below
-once their reports exist. Preflash rung `s5z10` requires the
+| Item | Result |
+| --- | --- |
+| Preserved S5z9 kernel | `8ff3c989…`, `preserved-s5z9/` |
+| Kernel | `79cd3a3b9a4b4f531dc11955e26d3b4f0e6e4ef4e97b049efdfdb091dddbee51`, 51,937,280 bytes |
+| Storage ABI | `out/gta4l/storage-abi-79cd3a3b9a4b4f`, fixed point reached, ABI controls pass |
+| Payload | 80 MiB, same seed `575026c2…`, trust bundle and args as S5z9 |
+| BOOT | `9273e489c576c1ac…` (85,688,320 bytes), pinned v5 baseline |
+| Preflash | 35/35 including `s5z10-kernel-label`, `census-owner-lock-runtime`, `census-hints-runtime`; `git_head` `f2225c2`; report `out/gta4l/ram-root-emmc-s5z10-owner-lock-evidence/preflash-report.json` |
+
+The report binds `f2225c2`. Any later commit moves HEAD, so preflash must be
+regenerated at the final commit before a flash decision. The S5z9 pre-write
+state will be S5z9's post-write `e3764697…`, which still needs the read-only
+close-out on the tablet. Preflash rung `s5z10` requires the
 `gta4l s5z10:` kernel label, the owner-lock and hints runtime suites against
 the prepared tree, and the S5z8/S5z9 gates it inherits.
 
