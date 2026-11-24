@@ -1,8 +1,12 @@
 # S5z8 host candidate: container-manager dependency census
 
-Status: kernel and storage-ABI qualification passed on the host; payload,
-BOOT and preflash are in progress. **Not flashed or hardware-booted.**
-S5z6 is consumed. S5z7 remains preserved and deliberately unflashed.
+Status: **consumed.** Flashed once to p69 (BOOT `8ee04ca6…`, post-write
+`0ddef710…`) and booted once by the owner; the owner-boot result is
+transcribed in the S5z9 record. The read-only close-out has no separate
+record; S5z9's pre-write read matched `0ddef710…`, which establishes that
+readback only. Never reboot or reflash S5z8. The host qualification below
+(kernel `9e706482…`, preflash 34/34) is unchanged. S5z6 is consumed; S5z7 was
+never flashed.
 
 ## Question and scope
 

@@ -1,3 +1,10 @@
+> **Superseded by [docs/s5z11-build.md](s5z11-build.md).** S5z10 was never
+> flashed. Its owner read was not rechecked under the waitq lock (`lo=` could
+> describe a wait that had changed), `lc=` did not require one owner generation,
+> and the 982/1000 budget used a fixture shorter than the real census
+> strings. S5z11 revises the same patch in place. The S5z10 source is
+> preserved in commit `f2225c2`.
+
 # S5z10 host candidate: lsd CPU time and the turnstile owner
 
 Status: kernel, storage-ABI fixed point, payload, BOOT and 35/35 host preflash

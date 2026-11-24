@@ -1,9 +1,10 @@
 # S5z9 host candidate: why are lsd's threads waiting?
 
-Status: source, kernel, ABI fixed point and 34/34 host preflash pass.
-**Not flashed or hardware-booted.** S5z8 is consumed (flashed once, booted
-once); its read-only close-out is still pending because the tablet is not
-connected. Never reboot or reflash S5z8.
+Status: **consumed.** Flashed once to p69 (BOOT `f235c846…`, post-write
+`e3764697…`) and booted once; the owner transcription is in the section
+below. The post-boot read-only close-out is pending. Never reboot or reflash
+S5z9. Its diagnosis is superseded by S5z11
+([docs/s5z11-build.md](s5z11-build.md)). S5z8 is consumed (see its record).
 
 ## Motivation from the S5z8 owner boot
 
