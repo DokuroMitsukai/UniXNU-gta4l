@@ -86,23 +86,24 @@ S5Y_REAL = (
 
 
 def worst_case_s5z():
-    """Return the real line reflowed into the S5z10 order at worst width.
+    """Return the real line reflowed into the S5z11 order at worst width.
 
-    S5z10 retires sb= and objc= and adds lc= (CPU, saturated at 9999 s per
-    sample) and lo= (turnstile owner, at most 7 characters) before tramp=.
+    S5z10 retired sb= and objc=.  S5z11 prints l0= and l= as census strings of
+    at most 40 characters, lc= (CPU, saturated at 9999 s per sample, or g for a
+    changed owner), lo= (at most 7 characters) and tramp= saturated at 99.
     """
     line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z10:', 1)
     brk = line[line.index('brk='):line.index(' sb=')]
     fixed = line[:line.index('brk=')] + line[line.index(' sb='):]
     fixed = fixed.replace(' sb=1/0/0/0/0', '', 1)
     fixed = fixed[:fixed.index(' objc=none/0')]
+    width40 = '0123456789' * 4
     fixed = fixed.replace('w=2/1/R,2/1/S',
                           'w=255/9/R/12345:backbo,255/9/S '
-                          'l0=32:32/32/32/32+ r=5:99999:abcdef '
-                          'l=32:32/32/32/32+ r=5:99999:abcdef', 1)
+                          'l0=' + width40 + ' l=' + width40, 1)
     fixed = fixed.replace('a=11111 w=',
                           'a=11111 m1=255/9/R/12345:backbo w=', 1)
-    fixed += ' lc=9999/9999 lo=10>s0fw tramp=0'
+    fixed += ' lc=9999/9999 lo=10>s0fw tramp=99'
     return fixed + ' ' + brk
 
 
@@ -231,7 +232,7 @@ EXPECTED_ARGS = [
     'lc1',
     'lc2',
     'lo',
-    '(unsigned long long)gta4l_tramp_aborts',
+    '(unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts)',
     'brk',
 ]
 
@@ -572,6 +573,7 @@ def main():
     kern_exit = read(root / 'bsd/kern/kern_exit.c')
     bsd_init = read(root / 'bsd/kern/bsd_init.c')
     thread = read(root / 'osfmk/kern/thread.c')
+    turnstile = read(root / 'osfmk/kern/turnstile.c')
     task_c = read(root / 'osfmk/kern/task.c')
     kern_event = read(root / 'bsd/kern/kern_event.c')
     ipc_pset = read(root / 'osfmk/ipc/ipc_pset.c')
@@ -610,6 +612,14 @@ def main():
               'abn4=%s', 'lc=%s/%s', 'lo=%s', 'tramp=%llu', 'brk=%s')]
     require(order == sorted(order),
             'signal/jetsam/memory/wait/display/exit fields are out of order')
+    require('snprintf(lc2, sizeof(lc2), "g");' in kern_exec,
+            'lc2 does not mark a changed owner as g')
+    require('gta4l_thread_turnstile_owner(threads[i], hint, &owner)' in kern_exec
+            and 'gta4l_thread_turnstile_owner(thread_t thread, unsigned int hint'
+            in turnstile,
+            'lo= does not call the rechecked turnstile helper with its hint')
+    require('(gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts' in kern_exec,
+            'tramp= is not bounded at two digits')
     require(fmt.index('tramp=%llu') < fmt.index('brk=%s'),
             'trap record is not the last field')
     require('char dsp[608]' in kern_exec and 'char pres[96]' in kern_exec,
@@ -911,7 +921,7 @@ def main():
         else:
             raise SystemExit(f'{why} was not rejected')
 
-    print('PASS: S5z6 fixed fields fit under 1000 characters with worst-case '
+    print('PASS: S5z11 fixed fields fit under 1000 characters with worst-case '
           '12-character wait labels, the 1023-character S5x line and '
           '961-character S5y line are controls, the 360-byte trap record can '
           'truncate only itself, the peer read is reference-counted, '

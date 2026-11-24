@@ -79,7 +79,10 @@ gta4l-s5z7-label.patch
 gta4l-census-hints.patch
 gta4l-s5z9-label.patch
 
-# S5z10: lsd turnstile-owner read (lo=) and per-owner CPU (lc=), with
-# objc= and sb= retired from the panic summary.
+# S5z10 (never flashed) introduced lsd turnstile-owner
+# read (lo=) and per-owner CPU (lc=).  S5z11 revises both in place: the owner
+# read moves to turnstile.c and rechecks generation, waiter identity and hint;
+# lc= is comparable only for one owner generation; tramp= saturates at 99.
+# S5z10 label retained as a file, deselected.
 gta4l-census-owner-lock.patch
-gta4l-s5z10-label.patch
+gta4l-s5z11-label.patch

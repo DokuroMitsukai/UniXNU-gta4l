@@ -134,7 +134,8 @@ def has_sample_tail(data):
     return (b'm1=%s ' in data and b'tramp=%llu brk=%s' in data and
             any(label in data for label in (
                 b'gta4l s5z6:', b'gta4l s5z7:', b'gta4l s5z8:',
-                b'gta4l s5z9:', b'gta4l s5z10:')))
+                b'gta4l s5z9:', b'gta4l s5z10:',
+                b'gta4l s5z11:')))
 
 
 def main():

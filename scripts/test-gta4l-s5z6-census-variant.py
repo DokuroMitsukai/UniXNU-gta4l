@@ -28,6 +28,7 @@ FILES = (
     'bsd/kern/bsd_init.c',
     'bsd/kern/kern_event.c',
     'osfmk/kern/thread.c',
+    'osfmk/kern/turnstile.c',
     'osfmk/kern/task.c',
     'osfmk/ipc/ipc_pset.c',
 )

@@ -50,8 +50,9 @@ def expected_overflow():
 EXTRA = r'''
 #define hints4(p, v, o, n) gta4l_task_census_hints((p), (v), (o), (n), lo, sizeof(lo))
 static int fake_owner_kind;
-int gta4l_thread_turnstile_owner(thread_t t, thread_t *o) {
-    (void)t; *o = THREAD_NULL;
+static unsigned int fake_owner_hint;
+int gta4l_thread_turnstile_owner(thread_t t, unsigned int hint, thread_t *o) {
+    (void)t; *o = THREAD_NULL; fake_owner_hint = hint;
     if (fake_owner_kind == 1) { *o = &threads[1]; thread_reference(*o); }
     return fake_owner_kind;
 }
@@ -126,6 +127,22 @@ int main(void) {
     reset(); fake_owner_kind = 0; fake_count = 1; fake_total = 1; fake_mode = 2;
     CHECK(hints4(100, 9, out, sizeof(out)) == 1);
     CHECK(!strcmp(lo, "-")); extra_balanced();
+    reset(); threads[0].block_hint = 0x0a; fake_owner_kind = 0; fake_count = 1;
+    fake_total = 1; fake_mode = 2;
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
+    CHECK(!strcmp(lo, "0a>x") && fake_owner_hint == 0x0a); extra_balanced();
+    reset(); threads[0].block_hint = 0x0a; fake_owner_kind = 3; fake_count = 1;
+    fake_total = 1; fake_mode = 2;
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
+    CHECK(!strcmp(lo, "0a>t")); extra_balanced();
+    reset(); threads[0].block_hint = 0x0a; fake_owner_kind = 4; fake_count = 1;
+    fake_total = 1; fake_mode = 2;
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
+    CHECK(!strcmp(lo, "c")); extra_balanced();
+    reset(); threads[0].block_hint = 0x0a; fake_owner_kind = 5; fake_count = 1;
+    fake_total = 1; fake_mode = 2;
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
+    CHECK(!strcmp(lo, "0a>n")); extra_balanced();
     reset(); on_deallocate = reuse_origin; fake_count = 32; fake_total = 32;
     CHECK(hints4(100, 9, out, sizeof(out)) == 1);
     CHECK(enumerations == 1); extra_balanced();
@@ -162,7 +179,7 @@ def main():
     owner.MAIN = owner.MAIN.replace(
         'static struct thread extra[32];\n'
         'static unsigned int fake_total = 1, fake_count = 1, fake_mode;\n', '')
-    owner.PRELUDE += ('\nint gta4l_thread_turnstile_owner(thread_t, thread_t *);\n'
+    owner.PRELUDE += ('\nint gta4l_thread_turnstile_owner(thread_t, unsigned int, thread_t *);\n'
                       'task_t get_threadtask(thread_t);\n')
     compiler = shlex.split(os.environ.get('CC', 'cc'))
     with tempfile.TemporaryDirectory(prefix='gta4l-census-hints-') as directory:
@@ -223,7 +240,7 @@ def main():
 
 
 def check_budget():
-    """Prove the S5z10 worst-case fixed prefix from the panic-bound fixture."""
+    """Prove the S5z11 worst-case fixed prefix from the panic-bound fixture."""
     path = ROOT / 'scripts/test-gta4l-panic-bound.py'
     argv = sys.argv
     sys.argv = [str(path)]
@@ -232,9 +249,9 @@ def check_budget():
     finally:
         sys.argv = argv
     fixed = bounds['S5Z_FIXTURE'].split(' brk=', 1)[0]
-    assert ' lc=9999/9999 lo=10>s0fw tramp=0' in fixed, 'S5z10 lc/lo worst case missing'
+    assert ' lc=9999/9999 lo=10>s0fw tramp=99' in fixed, 'S5z11 lc/lo/tramp worst case missing'
     assert len(fixed) < 1000, len(fixed)
-    print(f'PASS S5z10 worst-case fixed panic prefix {len(fixed)}/1000')
+    print(f'PASS S5z11 worst-case fixed panic prefix {len(fixed)}/1000')
 
 
 if __name__ == '__main__':
