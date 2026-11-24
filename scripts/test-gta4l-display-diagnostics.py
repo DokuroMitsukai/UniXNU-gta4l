@@ -172,13 +172,14 @@ def test_sample_tail():
                  '<display-summary-check>', 'exec'), namespace)
     check = namespace['has_sample_tail']
     fields = b'm1=%s tramp=%llu brk=%s'
-    for label in (b'gta4l s5z6:', b'gta4l s5z7:', b'gta4l s5z8:'):
+    for label in (b'gta4l s5z6:', b'gta4l s5z7:', b'gta4l s5z8:',
+                  b'gta4l s5z9:'):
         valid = label + fields
         require(check(valid), 'known sample/tail label rejected')
         for field in (b'm1=%s ', b'tramp=%llu brk=%s'):
             require(not check(valid.replace(field, b'')),
                     'missing sample/tail field accepted')
-    for label in (b'', b'gta4l s5z:', b'gta4l s5z9:', b'gta4l s5z80:'):
+    for label in (b'', b'gta4l s5z:', b'gta4l s5za:', b'gta4l s5z90:'):
         require(not check(label + fields), 'unknown sample/tail label accepted')
 
 

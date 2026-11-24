@@ -72,6 +72,9 @@ gta4l-census-owner-identity.patch
 # Keep the fresh candidate distinguishable from consumed S5z6.
 gta4l-s5z7-label.patch
 
-# S5z8: final-sample-only, generation-qualified container-manager second hop.
-gta4l-census-second-hop.patch
-gta4l-s5z8-label.patch
+# S5z8 (consumed) selected gta4l-census-second-hop.patch and
+# gta4l-s5z8-label.patch here; both are retained as files but deselected.
+
+# S5z9: final-sample block-hint histogram of the state-2 owner's threads.
+gta4l-census-hints.patch
+gta4l-s5z9-label.patch
