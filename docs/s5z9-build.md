@@ -1,6 +1,6 @@
 # S5z9 host candidate: why are lsd's threads waiting?
 
-Status: source and host tests pass; kernel/image qualification in progress.
+Status: source, kernel, ABI fixed point and 34/34 host preflash pass.
 **Not flashed or hardware-booted.** S5z8 is consumed (flashed once, booted
 once); its read-only close-out is still pending because the tablet is not
 connected. Never reboot or reflash S5z8.
@@ -133,6 +133,22 @@ None of these by itself is a display fix.
 
 ## Kernel and image qualification
 
-Recorded below after the fixed point, payload, BOOT and preflash reports
-exist. No flash helper, device access or owner boot is authorised by this
-record.
+| Item | Result |
+| --- | --- |
+| Preserved S5z8 kernel | `9e706482…`, local `preserved-s5z8/` |
+| Bootstrap build (S5z8 audit) | exit 0 |
+| First ABI audit | failed: QEMU gdb connect refused, empty QEMU logs, no exit code (startup race); log kept as `s5z9-abi-0-failed-qemu-connect.log` |
+| Resumed audit → rebuild | same kernel; fixed point pass |
+| Kernel | `8ff3c9893890c6eb562730aaf4ab954676727c757d2c9b6d8428bf8f7113cfbd`, 51,937,280 bytes |
+| Storage ABI | `out/gta4l/storage-abi-8ff3c9893890c6`, ABI controls pass |
+| Payload | `a4d15cf7…`, 80 MiB, same seed `575026c2…`, trust bundle and kernel args as S5z8 |
+| BOOT | `f235c8462e2aa840c3ed583dcc5973b51f3cebce1c7a6ca6a9735f12782f25de`, pinned v5 baseline |
+| Preflash | 34/34 including `s5z9-kernel-label` and `census-hints-runtime`; report SHA-256 `ecf331ae…`, `git_head` `8b2cb7b` |
+
+The report binds `8b2cb7b`; this docs commit moves HEAD, so preflash must be
+regenerated at the final commit before any flash. S5z9's pre-write state
+must be S5z8's post-write p69 `0ddef710…`, and the S5z8 read-only close-out is
+still pending. Local evidence: `out/gta4l/s5z9-host-qualification-20261124/`
+and `out/gta4l/ram-root-emmc-s5z9-block-hint-evidence/`.
+
+No flash helper was run. No device access, flash or owner boot occurred.
