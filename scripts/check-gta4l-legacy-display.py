@@ -131,7 +131,7 @@ def symbol_names(path):
 
 
 def has_sample_tail(data):
-    # S5z14 splits the tail across adjacent C string literals.
+    # S5z15 splits the tail across adjacent C string literals.
     joined = data.replace(b'"\n\t    "', b'').replace(b'"\n\t\t    "', b'')
     return (b'm1=%s ' in data and
             (b'tramp=%llu brk=%s' in joined or
@@ -139,7 +139,8 @@ def has_sample_tail(data):
             any(label in data for label in (
                 b'gta4l s5z6:', b'gta4l s5z7:', b'gta4l s5z8:',
                 b'gta4l s5z9:', b'gta4l s5z10:',
-                b'gta4l s5z11:', b'gta4l s5z12:', b'gta4l s5z13:', b'gta4l s5z14:')))
+                b'gta4l s5z11:', b'gta4l s5z12:', b'gta4l s5z13:', b'gta4l s5z14:',
+                b'gta4l s5z15:')))
 
 
 def main():

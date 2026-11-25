@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Compile the S5z14 owner n1/syscall helpers against a guarded process seam.
+"""Compile the S5z15 owner n1/syscall helpers against a guarded process seam.
 
 ``gta4l_owner_n1_syscalls()`` and ``gta4l_format_compact()`` are compiled
 unchanged from bsd/kern/kern_exec.c. The seam stands in for proc_find,
@@ -9,7 +9,8 @@ seam and the PC/LR reader. Null upcb, PID reuse, reference balance, the
 compact formatter's saturation and the n1 choice are all exercised. Each
 broken variant must fail through the seam's own message.
 
-No kernel, image, seed or device is touched.
+Source assertions cover the S5z15 fixes K3, K4 and K5, which live outside
+the compiled helper. No kernel, image, seed or device is touched.
 """
 import argparse
 import importlib.util
@@ -58,7 +59,7 @@ static int thread_waiting[8];
 static char thread_pc[8][12], thread_lr[8][12];
 static unsigned long long thread_u[8], thread_m[8];
 static unsigned long long task_u, task_m;
-static int pc_reader_calls;
+static int pc_reader_calls, reader_mode;
 
 proc_t proc_find(int pid) {
     if (!proc_live || pid != 77) return PROC_NULL;
@@ -94,9 +95,19 @@ void gta4l_thread_user_pc_lr(thread_t t, char *pc, size_t pc_size,
     char *lr, size_t lr_size, unsigned long long *u, unsigned long long *m) {
     unsigned i = (unsigned)(uintptr_t)t - 1;
     pc_reader_calls++;
+    CHECK(pc_size <= 12);
+    CHECK(lr_size <= 12);
     if (i >= 8) return;
-    snprintf(pc, pc_size, "%s", thread_pc[i]);
-    snprintf(lr, lr_size, "%s", thread_lr[i]);
+    if (reader_mode == 1) {
+        snprintf(pc, pc_size, "%s", "");
+        snprintf(lr, lr_size, "%s", "");
+    } else if (reader_mode == 2) {
+        snprintf(pc, pc_size, "%s", "-");
+        snprintf(lr, lr_size, "%s", "-");
+    } else {
+        snprintf(pc, pc_size, "%s", thread_pc[i]);
+        snprintf(lr, lr_size, "%s", thread_lr[i]);
+    }
     *u = thread_u[i];
     *m = thread_m[i];
 }
@@ -115,6 +126,7 @@ static void seam_setup(void) {
     unsigned i;
     proc_live = 1; proc_version_now = 5; proc_has_task = 1; proc_refs = 0;
     thread_count = 0; thread_refs_now = 0; pc_reader_calls = 0;
+    reader_mode = 0;
     task_u = 100; task_m = 200;
     for (i = 0; i < 8; i++) {
         thread_waiting[i] = 1;
@@ -193,6 +205,32 @@ int main(void) {
     seam_setup(); thread_count = 1; thread_waiting[0] = 0;
     CHECK(gta4l_owner_n1_syscalls(77, 5, pc, sizeof(pc), lr, sizeof(lr),
         &u, &m) == 1 && pc_reader_calls >= 1);
+
+    /* K1: an empty pc/lr from the reader must not be published as n1. */
+    seam_setup(); thread_count = 1; thread_waiting[0] = 0; reader_mode = 1;
+    CHECK(gta4l_owner_n1_syscalls(77, 5, pc, sizeof(pc), lr, sizeof(lr),
+        &u, &m) == 1);
+    CHECK(!strcmp(pc, "-") && !strcmp(lr, "-"));
+    CHECK(u == 110 && m == 220 && proc_refs == 0 && thread_refs_now == 0);
+    reader_mode = 0;
+
+    /* K4: a thread whose reader has no saved state still contributes its
+     * syscall counters, while its pc/lr stay "-". */
+    seam_setup(); thread_count = 1; thread_waiting[0] = 0; reader_mode = 2;
+    CHECK(gta4l_owner_n1_syscalls(77, 5, pc, sizeof(pc), lr, sizeof(lr),
+        &u, &m) == 1);
+    CHECK(!strcmp(pc, "-") && u == 110 && m == 220);
+    reader_mode = 0;
+
+    /* K2: a caller-sized scratch buffer cannot overflow the local 12-byte
+     * pc/lr; the seam rejects any size above 12. */
+    seam_setup(); thread_count = 1; thread_waiting[0] = 0;
+    {
+        char big_pc[24], big_lr[24];
+        CHECK(gta4l_owner_n1_syscalls(77, 5, big_pc, sizeof(big_pc),
+            big_lr, sizeof(big_lr), &u, &m) == 1);
+        CHECK(!strcmp(big_pc, "c:1812e12f0"));
+    }
     return 0;
 }
 '''
@@ -208,14 +246,23 @@ CONTROLS = (
      'if (task == TASK_NULL) {\n\t\tproc_rele(p);',
      'if (task == TASK_NULL) {\n\t\t(void)p;'),
     ('thread-release-dropped',
-     '\t\tthread_deallocate(threads[i]);\n\t}\n\tproc_rele(p);',
-     '\t\t(void)threads[i];\n\t}\n\tproc_rele(p);'),
+     '\t\tthread_deallocate(threads[i]);\n\t}\n\t*unix_out = unix_calls;',
+     '\t\t(void)threads[i];\n\t}\n\t*unix_out = unix_calls;'),
     ('n1-pick-dropped',
-     'if ((waiting == 0) && (strcmp(pc, "-") != 0) &&',
-     'if (0 && (waiting == 0) && (strcmp(pc, "-") != 0) &&'),
+     "if ((waiting == 0) && (pc[0] != '\\0') &&\n\t\t    (strcmp(pc, \"-\") != 0) &&",
+     "if (0 && (waiting == 0) && (pc[0] != '\\0') &&\n\t\t    (strcmp(pc, \"-\") != 0) &&"),
     ('compact-saturation-dropped',
      'snprintf(out, size, "999k");',
      'snprintf(out, size, "%llu", value);'),
+    ('k2-caller-size-restored',
+     'gta4l_thread_user_pc_lr(threads[i], pc, sizeof(pc),\n\t\t\t    lr, sizeof(lr), &u, &m);',
+     'gta4l_thread_user_pc_lr(threads[i], pc, pc_size,\n\t\t\t    lr, lr_size, &u, &m);'),
+    ('k1-empty-check-dropped',
+     "if ((waiting == 0) && (pc[0] != '\\0') &&\n\t\t    (strcmp(pc, \"-\") != 0) &&",
+     'if ((waiting == 0) &&\n\t\t    (strcmp(pc, "-") != 0) &&'),
+    ('k5-early-release-dropped',
+     '\tproc_rele(p);\n\tfor (i = 0; i < count; i++) {',
+     '\t(void)p;\n\tfor (i = 0; i < count; i++) {'),
 )
 
 
@@ -239,6 +286,29 @@ def main():
                         help='require the helpers in candidate source')
     args = parser.parse_args()
     text = (args.source / 'bsd/kern/kern_exec.c').read_text()
+    sleh_text = (args.source / 'osfmk/arm64/sleh.c').read_text()
+    for needle in (
+        'int n1_ok;',
+        'gta4l_first_sample.n1_ok = gta4l_owner_n1_syscalls(',
+        'strlcpy(gta4l_first_sample.n1_pc, "-",',
+        'char pc2[12] = "-", lr2[12] = "-";',
+        'gta4l_first_sample_valid && gta4l_first_sample.n1_ok &&',
+        'snprintf(ls, sizeof(ls), "g/g/%s", de_buf);',
+    ):
+        if needle not in text:
+            raise SystemExit('K3 source assertion missing: ' + needle)
+    for stale in ('static char gta4l_pc2', 'static unsigned long long gta4l_du'):
+        if stale in text:
+            raise SystemExit('K3 stale global still present: ' + stale)
+    helper = owner.function(sleh_text, 'gta4l_thread_user_pc_lr(thread_t thread',
+                            'void')
+    if helper.index('thread->syscalls_unix') > helper.index('get_user_regs(thread)'):
+        raise SystemExit('K4: syscall counters must be read before get_user_regs')
+    if 'snprintf(pc_out, pc_size, "-")' not in helper:
+        raise SystemExit('K4/K1: sleh must write "-" on an early return')
+    n1 = owner.function(text, MARKER, 'static int')
+    if n1.index('proc_rele(p);') > n1.index('for (i = 0; i < count; i++)'):
+        raise SystemExit('K5: proc_rele must run before the thread loop')
     helpers = owner.function(text, MARKER, 'static int') + '\n' + \
         owner.function(text, COMPACT, 'static void')
     compiler = shlex.split(os.environ.get('CC', 'cc'))

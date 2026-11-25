@@ -12312,6 +12312,13 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 				IOLockUnlock(verifyLock);
 				*status = (result != kIOReturnSuccess) ? result :
 				    kIOReturnIOError;
+#ifdef GTA4L_EMMC_BLOCK_HOST_TEST
+				if (gta4l_test_spans_clobber_count != 0u) {
+					gta4l_test_spans_clobber_count--;
+					verifySpans[0].start = ~0ull;
+					verifySpans[0].bytes = GTA4L_EMMC_BLOCK_BYTES;
+				}
+#endif
 				if (lifetimeRootFailure(false, blockNumber,
 				    *status)) {
 					uint32_t retryCount;

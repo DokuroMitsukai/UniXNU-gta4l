@@ -1,0 +1,206 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8355,6 +8355,7 @@
+ 	int cpu_ok;
+ 	unsigned long long wr_mib;
+ 	int wr_ok;
++	int n1_ok;
+ 	char n1_pc[12];
+ 	char n1_lr[12];
+ 	unsigned long long syscalls_unix;
+@@ -8362,8 +8363,6 @@
+ };
+ static struct gta4l_deadline_sample gta4l_first_sample;
+ static int gta4l_first_sample_valid = 0;
+-static char gta4l_pc2[12] = "-", gta4l_lr2[12] = "-";
+-static unsigned long long gta4l_du = 0, gta4l_dm = 0, gta4l_de = 0;
+ 
+ static void
+ gta4l_deadline_read(struct gta4l_deadline_sample *s)
+@@ -8442,6 +8441,13 @@
+ 	gta4l_first_sample.cpu_s = 0;
+ 	gta4l_first_sample.wr_ok = 0;
+ 	gta4l_first_sample.wr_mib = 0;
++	gta4l_first_sample.n1_ok = 0;
++	strlcpy(gta4l_first_sample.n1_pc, "-",
++	    sizeof(gta4l_first_sample.n1_pc));
++	strlcpy(gta4l_first_sample.n1_lr, "-",
++	    sizeof(gta4l_first_sample.n1_lr));
++	gta4l_first_sample.syscalls_unix = 0;
++	gta4l_first_sample.syscalls_mach = 0;
+ 	if (gta4l_first_sample.sb_owner_pid > 0) {
+ 		gta4l_first_sample.cpu_ok = gta4l_owner_cpu_seconds(
+ 		    gta4l_first_sample.sb_owner_pid,
+@@ -8451,7 +8457,7 @@
+ 		    gta4l_first_sample.sb_owner_pid,
+ 		    gta4l_first_sample.sb_owner_version,
+ 		    &gta4l_first_sample.wr_mib);
+-		(void)gta4l_owner_n1_syscalls(
++		gta4l_first_sample.n1_ok = gta4l_owner_n1_syscalls(
+ 		    gta4l_first_sample.sb_owner_pid,
+ 		    gta4l_first_sample.sb_owner_version,
+ 		    gta4l_first_sample.n1_pc,
+@@ -8712,7 +8718,7 @@
+ 	thread_t threads[GTA4L_CENSUS_MAX];
+ 	unsigned int count, total = 0, i;
+ 	unsigned long long unix_calls, mach_calls;
+-	char pc[12], lr[12];
++	char pc[12] = "-", lr[12] = "-";
+ 	proc_t p;
+ 	task_t task;
+ 
+@@ -8748,14 +8754,15 @@
+ 	if (gta4l_task_syscall_counts != NULL) {
+ 		gta4l_task_syscall_counts(task, &unix_calls, &mach_calls);
+ 	}
++	proc_rele(p);
+ 	for (i = 0; i < count; i++) {
+ 		unsigned int hint = 255, wclass = 0, link = 0;
+ 		unsigned long long u = 0, m = 0;
+ 		int waiting = 9;
+ 
+ 		if (gta4l_thread_user_pc_lr != NULL) {
+-			gta4l_thread_user_pc_lr(threads[i], pc, pc_size,
+-			    lr, lr_size, &u, &m);
++			gta4l_thread_user_pc_lr(threads[i], pc, sizeof(pc),
++			    lr, sizeof(lr), &u, &m);
+ 		}
+ 		unix_calls += u;
+ 		mach_calls += m;
+@@ -8763,14 +8770,14 @@
+ 			gta4l_thread_wait_class(threads[i], &hint, &waiting,
+ 			    &wclass, &link, NULL, 0, NULL, NULL);
+ 		}
+-		if ((waiting == 0) && (strcmp(pc, "-") != 0) &&
++		if ((waiting == 0) && (pc[0] != '\0') &&
++		    (strcmp(pc, "-") != 0) &&
+ 		    (strcmp(pc_out, "-") == 0)) {
+ 			strlcpy(pc_out, pc, pc_size);
+ 			strlcpy(lr_out, lr, lr_size);
+ 		}
+ 		thread_deallocate(threads[i]);
+ 	}
+-	proc_rele(p);
+ 	*unix_out = unix_calls;
+ 	*mach_out = mach_calls;
+ 	return 1;
+@@ -9123,7 +9130,10 @@
+ 	char summary[192];
+ 	char abn4[48] = "none";
+ 	char ln[40] = "-", ls[20] = "-";
+-	char du_buf[5], dm_buf[5], de_buf[5];
++	char du_buf[5] = "-", dm_buf[5] = "-", de_buf[5] = "-";
++	char pc2[12] = "-", lr2[12] = "-";
++	unsigned long long du = 0, dm = 0, de = 0;
++	int n1_now_ok = 0;
+ 	char top3[56] = "none/0";
+ 	char brk[360] = "none";
+ 	char dsp[608] = "off";
+@@ -9267,26 +9277,25 @@
+ 				char pc[12], lr[12];
+ 				unsigned long long u = 0, m = 0;
+ 
+-				if (gta4l_owner_n1_syscalls(sb_owner_pid,
+-				    sb_owner_version, pc, sizeof(pc), lr,
+-				    sizeof(lr), &u, &m)) {
+-					strlcpy(gta4l_pc2, pc,
+-					    sizeof(gta4l_pc2));
+-					strlcpy(gta4l_lr2, lr,
+-					    sizeof(gta4l_lr2));
+-					gta4l_du = (u >=
++				n1_now_ok = gta4l_owner_n1_syscalls(
++				    sb_owner_pid, sb_owner_version, pc,
++				    sizeof(pc), lr, sizeof(lr), &u, &m);
++				if (n1_now_ok) {
++					strlcpy(pc2, pc, sizeof(pc2));
++					strlcpy(lr2, lr, sizeof(lr2));
++					du = (u >=
+ 					    gta4l_first_sample.syscalls_unix) ?
+ 					    (u - gta4l_first_sample.syscalls_unix) :
+ 					    0;
+-					gta4l_dm = (m >=
++					dm = (m >=
+ 					    gta4l_first_sample.syscalls_mach) ?
+ 					    (m - gta4l_first_sample.syscalls_mach) :
+ 					    0;
+-					gta4l_de = (now.emmc_requests >=
+-					    gta4l_first_sample.emmc_requests) ?
+-					    (now.emmc_requests -
+-					    gta4l_first_sample.emmc_requests) : 0;
+ 				}
++				de = (now.emmc_requests >=
++				    gta4l_first_sample.emmc_requests) ?
++				    (now.emmc_requests -
++				    gta4l_first_sample.emmc_requests) : 0;
+ 			}
+ 		}
+ 	} else {
+@@ -9353,17 +9362,19 @@
+ 	    (gta4l_first_sample.sb_owner_version != sb_owner_version))) {
+ 		snprintf(lw2, sizeof(lw2), "g");
+ 	}
+-	if ((gta4l_first_sample.sb_owner_pid == sb_owner_pid) &&
++	gta4l_format_compact(de, de_buf, sizeof(de_buf));
++	if (gta4l_first_sample_valid && gta4l_first_sample.n1_ok &&
++	    n1_now_ok &&
++	    (gta4l_first_sample.sb_owner_pid == sb_owner_pid) &&
+ 	    (gta4l_first_sample.sb_owner_version == sb_owner_version)) {
+ 		snprintf(ln, sizeof(ln), "%s/%s/%s",
+-		    gta4l_first_sample.n1_pc, gta4l_pc2, gta4l_lr2);
+-		gta4l_format_compact(gta4l_du, du_buf, sizeof(du_buf));
+-		gta4l_format_compact(gta4l_dm, dm_buf, sizeof(dm_buf));
+-		gta4l_format_compact(gta4l_de, de_buf, sizeof(de_buf));
++		    gta4l_first_sample.n1_pc, pc2, lr2);
++		gta4l_format_compact(du, du_buf, sizeof(du_buf));
++		gta4l_format_compact(dm, dm_buf, sizeof(dm_buf));
+ 		snprintf(ls, sizeof(ls), "%s/%s/%s", du_buf, dm_buf, de_buf);
+ 	} else {
+-		snprintf(ln, sizeof(ln), "g/%s/%s", gta4l_pc2, gta4l_lr2);
+-		snprintf(ls, sizeof(ls), "g/g");
++		snprintf(ln, sizeof(ln), "g/%s/%s", pc2, lr2);
++		snprintf(ls, sizeof(ls), "g/g/%s", de_buf);
+ 	}
+ 	snprintf(buffer, size,
+ 	    "gta4l s5z14: %sup=%llu ready=%llu pid1=%s pb=%d "
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1293,25 +1293,31 @@
+ 	struct arm_saved_state *state;
+ 	task_t task;
+ 
++	if (unix_out != NULL) {
++		*unix_out = 0;
++	}
++	if (mach_out != NULL) {
++		*mach_out = 0;
++	}
+ 	if ((pc_out != NULL) && (pc_size != 0)) {
+-		pc_out[0] = '\0';
++		snprintf(pc_out, pc_size, "-");
+ 	}
+ 	if ((lr_out != NULL) && (lr_size != 0)) {
+-		lr_out[0] = '\0';
++		snprintf(lr_out, lr_size, "-");
+ 	}
+ 	if ((thread == THREAD_NULL) || (pc_out == NULL) || (pc_size < 12) ||
+ 	    (lr_out == NULL) || (lr_size < 12)) {
+ 		return;
+ 	}
++	if (unix_out != NULL) {
++		*unix_out = thread->syscalls_unix;
++	}
++	if (mach_out != NULL) {
++		*mach_out = thread->syscalls_mach;
++	}
+ 	state = get_user_regs(thread);
+ 	if ((state == NULL) || !is_saved_state64(state)) {
+ 		return;
+-	}
+-	if (unix_out != NULL) {
+-		*unix_out = thread->syscalls_unix;
+-	}
+-	if (mach_out != NULL) {
+-		*mach_out = thread->syscalls_mach;
+ 	}
+ 	task = get_threadtask(thread);
+ 	if (task == TASK_NULL) {

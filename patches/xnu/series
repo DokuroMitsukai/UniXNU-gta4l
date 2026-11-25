@@ -97,9 +97,17 @@ gta4l-s5z12-diagnostics.patch
 # S5z12 label retained as a file, deselected.
 gta4l-s5z13-label.patch
 
-# S5z14: keep the S5z13 eMMC stack fix and 256 MiB seed. Add ln= (the lsd
+# S5z14 (consumed): keep the S5z13 eMMC stack fix and 256 MiB seed. Add ln= (the lsd
 # non-waiting thread's user pc/lr) and ls= (Unix/Mach syscall and eMMC read
 # deltas) to decide whether lsd is seeding slowly or spinning.
-# S5z13 label retained as a file, deselected.
+# S5z14 booted once and panicked early in verifiedWindowRead (verifySpans race),
+# so ln=/ls= were never read. The S5z14 label patch is retained as a file but
+# deselected.
 gta4l-s5z14-diagnostics.patch
-gta4l-s5z14-label.patch
+
+# S5z15: fix K1-K5 in the S5z14 diagnostics (empty and "-" pc/lr, local buffer
+# sizes, n1_ok and per-call locals, counters read before the state check, and
+# proc_rele before the thread loop). No field is removed. The driver fix for
+# the S5z14 panic is in package/Gta4lEmmcBlock.cpp, not a kernel patch.
+gta4l-s5z15-diagnostics.patch
+gta4l-s5z15-label.patch

@@ -1,0 +1,11 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9377,7 +9377,7 @@
+ 		snprintf(ls, sizeof(ls), "g/g/%s", de_buf);
+ 	}
+ 	snprintf(buffer, size,
+-	    "gta4l s5z14: %sup=%llu ready=%llu pid1=%s pb=%d "
++	    "gta4l s5z15: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+ 	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
+ 	    "ex=%llu/%llu xh=%llu "

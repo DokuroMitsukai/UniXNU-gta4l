@@ -806,6 +806,42 @@ scenario_lifetime_recover(void)
 }
 
 static int
+scenario_lifetime_recover_clobber(void)
+{
+	uint8_t buffer[GTA4L_EMMC_BLOCK_BYTES];
+	IOReturn returned = kIOReturnError;
+	IOReturn completed = kIOReturnError;
+	IOByteCount actual = 0;
+	int panicked = 0;
+
+	CHECK(prepare_verify("gta4l-emmc-block=3 gta4l-emmc-windows=1 "
+	    "gta4l-emmc-verify=1") == 0);
+	CHECK(run_verify() == 0);
+	CHECK(open_windows() == 0);
+	prepare_lifetime_root();
+	prepare_recovery_success();
+	g_owner_fail_at = 1;
+	g_owner_calls = 0;
+	gta4l_test_spans_clobber_count = 1;
+	if (setjmp(gta4l_test.panic_jump) == 0) {
+		(void)window_read(g_window_os, 0u, 1u, kIODirectionIn, buffer,
+		    &returned, &completed, &actual);
+	} else {
+		panicked = 1;
+	}
+	CHECK(gta4l_test_spans_clobber_count == 0u);
+	CHECK(panicked == 0);
+	CHECK(returned == kIOReturnSuccess);
+	CHECK(completed == kIOReturnSuccess);
+	CHECK(actual == GTA4L_EMMC_BLOCK_BYTES);
+	CHECK(g_owner_calls == 2u);
+	CHECK(g_self->rootErrors == 1u);
+	CHECK(g_self->rootRecoveries == 1u);
+	CHECK(g_window_os->online == true);
+	return 0;
+}
+
+static int
 scenario_lifetime_recover_fail(void)
 {
 	uint8_t buffer[GTA4L_EMMC_BLOCK_BYTES];
@@ -1384,6 +1420,7 @@ static const struct scenario g_scenarios[] = {
 	{ "root-no-policy", scenario_root_no_policy },
 	{ "s4-passthrough", scenario_s4_passthrough },
 	{ "lifetime-recover", scenario_lifetime_recover },
+	{ "lifetime-recover-clobber", scenario_lifetime_recover_clobber },
 	{ "lifetime-recover-fail", scenario_lifetime_recover_fail },
 	{ "lifetime-verify-fail", scenario_lifetime_verify_fail },
 	{ "lifetime-after-mount", scenario_lifetime_after_mount },

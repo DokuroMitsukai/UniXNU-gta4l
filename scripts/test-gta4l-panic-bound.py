@@ -88,15 +88,15 @@ S5Y_REAL = (
 def worst_case_s5z():
     """Return the real line reflowed into the S5z12 order at worst width.
 
-    S5z14 keeps every S5z12/S5z13 field and adds ln= (the lsd non-waiting
+    S5z15 keeps every S5z12/S5z13 field and adds ln= (the lsd non-waiting
     thread's user pc at both samples and lr at the final sample) and ls= (the
     lsd Unix syscall, Mach trap and eMMC read deltas). All counters use a
     compact formatter capped at four characters (9999 or 999k). The real
-    S5z12 line was 899 fixed + 28 brk = 927 characters, so the real S5z14
+    S5z12 line was 899 fixed + 28 brk = 927 characters, so the real S5z15
     line with both new fields is about 984 and fits char line[1024]. The
     synthetic worst case exceeds 1000; brk= is last and truncates first.
     """
-    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z14:', 1)
+    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z15:', 1)
     brk = line[line.index('brk='):line.index(' sb=')]
     fixed = line[:line.index('brk=')] + line[line.index(' sb='):]
     fixed = fixed.replace(' sb=1/0/0/0/0', '', 1)

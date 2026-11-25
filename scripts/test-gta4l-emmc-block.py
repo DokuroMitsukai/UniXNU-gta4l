@@ -2366,6 +2366,19 @@ POLICY_MUTATIONS = [
 ]
 
 VERIFY_MUTATIONS = [
+    ('retry-clobber-not-recomputed',
+     [('\t\t\t\t\tuint32_t retryCount;\n\n', ''),
+      ('\t\t\t\t\tretryCount =\n'
+       '\t\t\t\t\t    gta4l_emmc_block_verify_spans(\n'
+       '\t\t\t\t\t    imageBytes, start, end,\n'
+       '\t\t\t\t\t    verifySpans,\n'
+       '\t\t\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);\n'
+       '\t\t\t\t\tif (retryCount != count) {\n'
+       '\t\t\t\t\t\tIOLockUnlock(verifyLock);\n'
+       '\t\t\t\t\t\t*status = kIOReturnBadArgument;\n'
+       '\t\t\t\t\t\treturn true;\n'
+       '\t\t\t\t\t}\n', '')],
+     'lifetime-recover-clobber'),
     ('group-one-span',
      [('\tgroupBytes = (uint32_t)(groupEnd - groupStart);\n',
        '\tgroupBytes = (uint32_t)(groupEnd - groupStart);\n'
@@ -2603,6 +2616,96 @@ def check_build_contract():
         'personality patch must advertise the adapter class'
     print('PASS build contract: personality translation, guarded patch and '
           'archive configuration')
+
+
+VERIFY_SPANS_LOCK_MUTATIONS = [
+    ('spans-before-lock',
+     '\tIOLockLock(verifyLock);\n'
+     '\tif (state->ready == 0u) {\n'
+     '\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t*status = kIOReturnNoMedia;\n'
+     '\t\treturn true;\n'
+     '\t}\n'
+     '\tcount = gta4l_emmc_block_verify_spans(imageBytes, start, end,\n'
+     '\t    verifySpans, GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);\n'
+     '\tif (count == 0u) {\n'
+     '\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t*status = kIOReturnBadArgument;\n'
+     '\t\treturn true;\n'
+     '\t}\n',
+     '\tcount = gta4l_emmc_block_verify_spans(imageBytes, start, end,\n'
+     '\t    verifySpans, GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);\n'
+     '\tif (count == 0u) {\n'
+     '\t\t*status = kIOReturnBadArgument;\n'
+     '\t\treturn true;\n'
+     '\t}\n'
+     '\tIOLockLock(verifyLock);\n'
+     '\tif (state->ready == 0u) {\n'
+     '\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t*status = kIOReturnNoMedia;\n'
+     '\t\treturn true;\n'
+     '\t}\n',
+     'lock-order'),
+    ('drop-copy-bounds-guard',
+     '\t\t\tif ((copyStart < start) ||\n'
+     '\t\t\t    (copyStart < verifySpans[index].start) ||\n'
+     '\t\t\t    (copyEnd <= copyStart) ||\n'
+     '\t\t\t    ((copyEnd - start) >\n'
+     '\t\t\t    (uint64_t)buffer->getLength())) {\n'
+     '\t\t\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t\t\t*status = kIOReturnBadArgument;\n'
+     '\t\t\t\treturn true;\n'
+     '\t\t\t}\n',
+     '',
+     'copy-bounds'),
+    ('retry-no-recompute-spans',
+     '\t\t\t\t\tuint32_t retryCount;\n\n'
+     '\t\t\t\t\tIOLockLock(verifyLock);\n'
+     '\t\t\t\t\tif (state->ready == 0u) {\n'
+     '\t\t\t\t\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t\t\t\t\t*status = kIOReturnNoMedia;\n'
+     '\t\t\t\t\t\treturn true;\n'
+     '\t\t\t\t\t}\n'
+     '\t\t\t\t\tretryCount =\n'
+     '\t\t\t\t\t    gta4l_emmc_block_verify_spans(\n'
+     '\t\t\t\t\t    imageBytes, start, end,\n'
+     '\t\t\t\t\t    verifySpans,\n'
+     '\t\t\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);\n'
+     '\t\t\t\t\tif (retryCount != count) {\n'
+     '\t\t\t\t\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t\t\t\t\t*status = kIOReturnBadArgument;\n'
+     '\t\t\t\t\t\treturn true;\n'
+     '\t\t\t\t\t}\n',
+     '\t\t\t\t\tIOLockLock(verifyLock);\n'
+     '\t\t\t\t\tif (state->ready == 0u) {\n'
+     '\t\t\t\t\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t\t\t\t\t*status = kIOReturnNoMedia;\n'
+     '\t\t\t\t\t\treturn true;\n'
+     '\t\t\t\t\t}\n',
+     'retry-spans'),
+]
+
+
+def check_verified_window_mutations(adapter):
+    def predicate(text, kind):
+        body = verified_window_read(text)
+        if kind == 'lock-order':
+            return body.index('IOLockLock(verifyLock);') < \
+                body.index('gta4l_emmc_block_verify_spans(')
+        if kind == 'copy-bounds':
+            return '(copyEnd <= copyStart) ||' in body
+        return 'retryCount =' in body and 'if (retryCount != count)' in body
+
+    assert predicate(adapter, 'lock-order'), 'verifySpans lock order regressed'
+    assert predicate(adapter, 'copy-bounds'), 'copy bounds guard regressed'
+    assert predicate(adapter, 'retry-spans'), 'retry span recompute regressed'
+    for name, old, new, kind in VERIFY_SPANS_LOCK_MUTATIONS:
+        assert adapter.count(old) == 1, (
+            f'{name}: anchor count {adapter.count(old)}')
+        mutated = adapter.replace(old, new, 1)
+        assert not predicate(mutated, kind), (
+            f'{name}: source mutation was not rejected')
+        print(f'PASS source mutation {name} rejected ({kind})')
 
 
 def check_adapter_source():
@@ -2951,6 +3054,16 @@ def check_adapter_source():
     assert 'spans[GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS]' not in verified and \
         'verifySpans[' in verified, \
         'verify spans must live on the object, not the stack'
+    assert verified.index('IOLockLock(verifyLock);') < \
+        verified.index('gta4l_emmc_block_verify_spans('), \
+        'verifySpans must be written only after verifyLock is held'
+    assert 'retryCount =\n\t\t\t\t\t    gta4l_emmc_block_verify_spans(' in \
+        verified and 'if (retryCount != count) {' in verified, \
+        'the lifetime failure retry must rebuild verifySpans under the lock'
+    assert '(copyEnd <= copyStart) ||' in verified and \
+        '(uint64_t)buffer->getLength()' in verified, \
+        'the verified copy must reject an inconsistent range before writeBytes'
+    check_verified_window_mutations(adapter)
     assert 'requestKernelBytes - offset' in function_body(
         adapter, 'copyOutCallback') and \
         'memcpy(self->requestKernelBuffer + offset' in function_body(
@@ -3605,8 +3718,8 @@ def check_verify_adapter(compiler, cxx, temp):
         'verified-read scenarios failed:\n' + run.stdout + run.stderr)
     assert 'PASS gta4l verified read adapter' in run.stdout, run.stdout
     passes = run.stdout.count('PASS ')
-    assert passes == 30, f'expected 30 verified-read PASS lines, got {passes}'
-    print('PASS verified-read adapter: 29 scenarios against real runVerify '
+    assert passes == 31, f'expected 31 verified-read PASS lines, got {passes}'
+    print('PASS verified-read adapter: 30 scenarios against real runVerify '
           'and verifiedWindowRead')
     for name, replacements, scenario in VERIFY_MUTATIONS:
         mirror = temp / f'verify-{name}'
