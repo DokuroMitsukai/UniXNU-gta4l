@@ -10,6 +10,7 @@ static uint8_t gta4l_test_buffer_shadow[
     GTA4L_EMMC_BLOCK_BULK_CHUNK_BYTES + PAGE_SIZE];
 gta4l_test_media_read_fn gta4l_test_media_read_hook;
 gta4l_test_owner_read_fn gta4l_test_owner_read_hook;
+gta4l_test_owner_read_into_fn gta4l_test_owner_read_into_hook;
 gta4l_test_deblock_sample_fn gta4l_test_deblock_hook;
 gta4l_test_breakup_sample_fn gta4l_test_breakup_hook;
 gta4l_test_multi_sample_fn gta4l_test_multi_hook;
@@ -153,6 +154,7 @@ gta4l_test_reset(void)
 	gta4l_test.widthhold_media_extra = 0;
 	gta4l_test_media_read_hook = 0;
 	gta4l_test_owner_read_hook = 0;
+	gta4l_test_owner_read_into_hook = 0;
 	gta4l_test_deblock_hook = 0;
 	gta4l_test_breakup_hook = 0;
 	gta4l_test_multi_hook = 0;

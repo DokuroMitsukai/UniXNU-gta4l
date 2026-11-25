@@ -109,6 +109,42 @@ fixture_media_read(IOMedia *media, UInt64 byteStart,
 }
 
 static IOReturn
+fixture_owner_read_into(IOService *owner, uint8_t *dest,
+    uint32_t destBytes, UInt64 blockNumber, uint32_t nblks,
+    IOReturn *status, UInt64 *actual)
+{
+	uint64_t offset = blockNumber * GTA4L_EMMC_BLOCK_BYTES;
+	uint64_t bytes = nblks * GTA4L_EMMC_BLOCK_BYTES;
+
+	(void)owner;
+	g_owner_calls++;
+	if (dest == nullptr || status == nullptr || actual == nullptr ||
+	    (bytes > destBytes)) {
+		return kIOReturnBadArgument;
+	}
+	*status = kIOReturnSuccess;
+	*actual = 0;
+	if ((g_owner_fail_at != 0u) && (g_owner_calls == g_owner_fail_at)) {
+		*status = kIOReturnIOError;
+		return kIOReturnSuccess;
+	}
+	if ((g_owner_short_at != 0u) && (g_owner_calls == g_owner_short_at)) {
+		*actual = bytes - 1u;
+		return kIOReturnSuccess;
+	}
+	if (g_owner_skip_completion != 0) {
+		return kIOReturnSuccess;
+	}
+	if ((offset + bytes) > g_fixture.image.size()) {
+		*status = kIOReturnBadArgument;
+		return kIOReturnSuccess;
+	}
+	memcpy(dest, g_fixture.image.data() + offset, bytes);
+	*actual = bytes;
+	return kIOReturnSuccess;
+}
+
+static IOReturn
 fixture_owner_read(IOService *owner, IOMemoryDescriptor *buffer,
     UInt64 blockNumber, UInt64 nblks, IOStorageCompletion *completion)
 {
@@ -163,6 +199,7 @@ reset_hooks(void)
 	memset(&g_completion, 0, sizeof(g_completion));
 	gta4l_test_media_read_hook = fixture_media_read;
 	gta4l_test_owner_read_hook = fixture_owner_read;
+	gta4l_test_owner_read_into_hook = fixture_owner_read_into;
 }
 
 static void

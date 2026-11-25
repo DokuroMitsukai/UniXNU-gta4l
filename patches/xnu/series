@@ -91,4 +91,8 @@ gta4l-s5z11-label.patch
 # owner's logical writes in MiB (lw=), available Data blocks (data=), and the
 # first-sample census (l0=) is retired to make room.  S5z11 is consumed.
 gta4l-s5z12-diagnostics.patch
-gta4l-s5z12-label.patch
+
+# S5z13 (in preparation): the S5z12 diagnostics remain selected; only the label
+# moves. The stack-overflow fix is in the package driver, not a kernel patch.
+# S5z12 label retained as a file, deselected.
+gta4l-s5z13-label.patch
