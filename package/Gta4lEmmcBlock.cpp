@@ -917,11 +917,6 @@ private:
 	    struct gta4l_emmc_block_multi_result *result);
 	static uint32_t copyOutCallback(void *context, uint32_t offset,
  	    const void *source, uint32_t length);
-#ifdef GTA4L_EMMC_BLOCK_HOST_TEST
- 	static IOReturn ownerReadIntoHook(IOService *owner, uint8_t *dest,
- 	    uint32_t destBytes, UInt64 blockNumber, uint32_t nblks,
- 	    IOReturn *status, UInt64 *actual);
-#endif
 
 	bool initializeHardware(void);
 	bool claimTerminal(void);
@@ -12077,19 +12072,6 @@ gta4l_verified_by_label(const char *label)
 	return nullptr;
 }
 
-#if defined(GTA4L_EMMC_BLOCK_HOST_TEST) && GTA4L_EMMC_BLOCK_VERIFY_BUILT
-IOReturn
-Gta4lEmmcBlock::ownerReadIntoHook(IOService *owner, uint8_t *dest,
-    uint32_t destBytes, UInt64 blockNumber, uint32_t nblks,
-    IOReturn *status, UInt64 *actual)
-{
-	(void)owner;
-	(void)destBytes;
-	return gta4l_test_owner_read_into_hook(owner, dest, destBytes,
-	    blockNumber, nblks, status, actual);
-}
-#endif
-
 struct gta4l_verify_completion {
 	IOReturn status;
 	UInt64 actual;
@@ -12149,8 +12131,9 @@ Gta4lEmmcBlock::ownerReadInto(uint8_t *dest, uint32_t destBytes,
 	}
 #ifdef GTA4L_EMMC_BLOCK_HOST_TEST
 	if (gta4l_test_owner_read_into_hook != nullptr) {
-		return gta4l_test_owner_read_into_hook(this, dest, destBytes,
+		(void)gta4l_test_owner_read_into_hook(this, dest, destBytes,
 		    blockNumber, nblks, status, actual);
+		return true;
 	}
 #endif
 	IOLockLock(gate);
