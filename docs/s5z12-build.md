@@ -1,8 +1,8 @@
 # S5z12 host candidate: owner logical writes, user-lock holder, Data headroom
 
-Status: **host-qualified. Not flashed, not booted.** No device operation has
-been performed for this rung. S5z11 is consumed and is not rebooted or reflashed.
-A device write needs the owner's explicit go.
+Status: **flashed once (BOOT-only, p69) on 2026-11-25; owner boot pending.** The
+write is recorded under [Device write](#device-write-2026-11-25). S5z11 is consumed
+and is not rebooted or reflashed. Do not reboot or reflash S5z12 twice.
 
 ## Why this rung
 
@@ -120,15 +120,32 @@ Run by `out/gta4l/s5z12-host-qualification-20261125/` (gitignored drivers and lo
 - Host results and device results are reported separately. This record has host
   results only.
 
-## Device gate (not started)
+## Device write (2026-11-25)
 
-Before any S5z12 write:
+Authorized by the owner's explicit go. One BOOT-only write to `/dev/block/mmcblk0p69`
+in TWRP 3.7.1_12-0_YFMARCO (battery 100%, charging, userdata unmounted).
 
-1. Read-only S5z11 close-out: confirm full p69 `46f236e5…` and the protected
-   partitions (recovery, efs, sec_efs) are unchanged. Owner-approved read-only steps.
-2. Verified backups of efs, sec_efs and the current BOOT, as in S5z11.
-3. Owner's explicit go, then one BOOT-only write to p69, read-back verification,
-   and a record in `out/gta4l/ram-root-emmc-s5z12-owner-writes-evidence/`.
+- Preflash re-run at `git_head` `1bf8563` (the S5z11 close-out commit, which moved
+  HEAD after the first run at `b2c5fae`): 40/40 gates. The earlier report is kept as
+  `preflash-report-b2c5fae.json`.
+- Pre-write state matched the S5z11 post-write readback: full p69 `46f236e5…`,
+  image region `52964a84…`, first 4 KiB `976410d3…`, after-image block `ad7facb2…`,
+  last partition block `575bebc5…`, recovery, efs, sec_efs and the userdata manifest
+  unchanged.
+- Verified backups taken first: efs and sec_efs match their recorded hashes, and the
+  pre-write p69 (`boot-before-s5z12.img`) matches `46f236e5…`. They are kept outside
+  the repository, under `/tmp/opencode/gta4l-s5z12-backup-*`.
+- Staged the image to the device and checked its hash (`e48c5f6e…`). Wrote exactly
+  20,920 blocks (85,688,320 bytes) to p69 with `dd`, then synced.
+- Post-write readback verified: image region `e48c5f6e…`, first 4 KiB `7af594a6…`,
+  last image block `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `565f33b5…` (the expected value: the S5z12 image followed by the
+  verified pre-write tail), and recovery, efs, sec_efs and the userdata manifest
+  unchanged.
+- Staging files removed from the device and the bridge. The device was **not rebooted**.
+- Record: `out/gta4l/ram-root-emmc-s5z12-owner-writes-evidence/flash-record.json`
+  (gitignored).
 
-No device write has been made. No reboot or reflash of S5z8, S5z9, S5z10 or S5z11
-is authorized by this record.
+One owner boot is now pending. Do not reboot or reflash twice. Protected-partition
+and tail checks are on the readback, not on a boot result. No boot has been observed
+for S5z12.
