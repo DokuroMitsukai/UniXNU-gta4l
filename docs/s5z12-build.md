@@ -1,8 +1,10 @@
 # S5z12 host candidate: owner logical writes, user-lock holder, Data headroom
 
-Status: **flashed once (BOOT-only, p69) on 2026-11-25; owner boot pending.** The
-write is recorded under [Device write](#device-write-2026-11-25). S5z11 is consumed
-and is not rebooted or reflashed. Do not reboot or reflash S5z12 twice.
+Status: **consumed.** Flashed once (BOOT-only, p69) on 2026-11-25 and booted
+once; the boot panicked from a kernel stack overflow. See
+[S5z12 result](#s5z12-result) and [Device write](#device-write-2026-11-25).
+S5z11 is consumed and is not rebooted or reflashed. Do not reboot or reflash
+S5z12. Superseded for new work by `docs/s5z13-build.md` once that rung exists.
 
 ## Why this rung
 
@@ -146,6 +148,59 @@ in TWRP 3.7.1_12-0_YFMARCO (battery 100%, charging, userdata unmounted).
 - Record: `out/gta4l/ram-root-emmc-s5z12-owner-writes-evidence/flash-record.json`
   (gitignored).
 
-One owner boot is now pending. Do not reboot or reflash twice. Protected-partition
-and tail checks are on the readback, not on a boot result. No boot has been observed
-for S5z12.
+One owner boot has run; the result is below. Protected-partition and tail checks
+were on the readback, not on a boot result. Do not reboot or reflash twice.
+
+## S5z12 result
+
+Owner photo of the panic screen. **Not the deadline summary**: the boot panicked
+before 900 s, so there is no hardware reading for `lo=`, `lw=` or `data=`. The
+256 MiB Data headroom hypothesis remains untested.
+
+`Invalid kernel stack pointer (probable overflow)` at `pc 0xfffffff0074250c4`,
+`lr 0xfffffff00730cf24`, `esr 0x96000047`, `far 0xfffffffb06887c88`,
+`sp 0xfffffffb06887c80`, `fp 0xfffffffb06888350`, `pages=0x79bd2` (1,948 MiB),
+`free=0x4c4` (1,220 pages, about 4.8 MiB).
+
+### Symbolized stack (kernel `493112cf…`)
+
+| Frame | Symbol | Own frame |
+| --- | --- | --- |
+| pc | `el1_sp0_synchronous_vector_long+0xc4` (store after `sub sp,#0x350`) | 848 B save frame |
+| #03/#04 | `zalloc_item+0x154` (calls `zone_meta_find_and_clear_bit`, 64 B) | 144 B |
+| #05 | `kalloc_type_impl_internal+0x5c` | 48 B |
+| #06 | `vm_object_iopl_request+0x2d4` | 480 B |
+| #07 | `vm_map_create_upl+0x1210` | 416 B |
+| #08 | `IOGeneralMemoryDescriptor::wireVirtual+0xad8` | 416 B |
+| #09 | `IOGeneralMemoryDescriptor::prepare+0xe8` | 64 B |
+| #10 | `IOGeneralMemoryDescriptor::initWithOptions+0x834` | 288 B |
+| #11 | `IOMemoryDescriptor::withAddress+0x78` | 48 B |
+| #12 | `Gta4lEmmcBlock::verifiedWindowRead+0x348` | 416 B |
+| #13 | `Gta4lEmmcBlock::doAsyncReadWrite+0x388` | 176 B |
+| #14–16 | `com.apple.iokit.IOStorageFamily` +0x4de4/+0x7998/+0xde44 | 32/160/176 B |
+| #17–18 | `spec_strategy` / `VNOP_STRATEGY` | 144/48 B |
+| #19–23 | `com.apple.filesystems.apfs` +0x106f0 … +0x1046f0 | 160/192/208/192/128 B |
+
+### Cause
+
+Kernel stacks here are 16 KiB. `fp 0x…8350` is `zone_meta_find_and_clear_bit`'s
+frame, so its stack pointer was `0x…8320`. Subtracting the 848-byte (`0x350`)
+exception save frame gives `0x…7fd0`, and a second save frame gives the reported
+`sp 0x…7c80` — only 800 B above the stack base, so the save landed in the guard
+page. The first exception's kind (IRQ or sync) is not on the screen.
+
+`Gta4lEmmcBlock::verifiedWindowRead()` (`package/Gta4lEmmcBlock.cpp:12165`) builds
+and wires a fresh `IOMemoryDescriptor` over `verifiedSpan` for each read group,
+although `verifiedSpan` is already a permanent wired `IOMallocAligned` buffer
+held under `verifyLock`. The resulting `withAddress` → `prepare` →
+`wireVirtual` → `vm_map_create_upl` → `vm_object_iopl_request` → `kalloc` →
+`zalloc_item` chain is about 2 KiB of stack. A second per-read wiring in
+`dmaReadLocked()` (lines 10778–10810, two descriptor `prepare`/`complete`
+pairs on already-wired DMA buffers) is about 2.3 KiB deep and is the real peak.
+
+The S5z12 `kern_exec.c` diagnostics are not on the stack. The printed 24 frames
+sum to about 4 KiB; about 11.2 KiB of deeper APFS/VFS frames are not on the
+screen, so the stack margin after the fix is not proven.
+
+Conclusion: S5z12 is consumed. The next candidate removes both per-read wirings.
+See the S5z13 plan in the agent plan directory. Never reboot or reflash S5z12.
