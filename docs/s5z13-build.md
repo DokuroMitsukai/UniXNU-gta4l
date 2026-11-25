@@ -87,7 +87,7 @@ Run by `out/gta4l/s5z13-host-qualification-20261125/` (gitignored drivers and lo
 | Compiled stack | `verifiedWindowRead` 416 -> **208 B**; zero `withAddress`/`prepare`/`wireVirtual` calls reachable from it; `dmaReadLocked` has zero `prepare` calls |
 | Payload | `63c1e72d…`, 83,886,080 bytes; packed kernel `81132485…`; ramdisk = grown Data seed `ce13aaf5…`; same arguments, trust and additions as S5z12 |
 | BOOT | `c37bc5b9…` (85,688,320 bytes), first 4 KiB `5fbbad1f…`; packaged against the pinned v5 baseline; **18/18** checks; only the ramdisk differs |
-| Preflash | **41/41** gates pass at `git_head` `e09ff84`; report `out/gta4l/ram-root-emmc-s5z13-owner-read-evidence/preflash-report.json`, SHA-256 prefix `85bd4ae6`; the earlier `8767ba9` report is kept as `preflash-report-8767ba9.json` |
+| Preflash | **41/41** gates pass at `git_head` `6978206`; report `out/gta4l/ram-root-emmc-s5z13-owner-read-evidence/preflash-report.json`, SHA-256 prefix `59dc6590`. Earlier reports are kept as `preflash-report-8767ba9.json` and `preflash-report-e09ff84.json`. Any later commit moves `HEAD`; rerun preflash at the final commit before a device write. |
 
 ## Limits (stated, not hidden)
 
@@ -112,7 +112,8 @@ Run by `out/gta4l/s5z13-host-qualification-20261125/` (gitignored drivers and lo
 1. Read-only S5z12 close-out: full p69 `565f33b5…`, image region `e48c5f6e…`,
    protected partitions and userdata manifest.
 2. Verified backups of efs, sec_efs and the current BOOT.
-3. The owner's explicit go, then one BOOT-only write with readback. Do not reboot.
+3. Rerun preflash at the final `HEAD` if any commit moved it after step 1.
+4. The owner's explicit go, then one BOOT-only write with readback. Do not reboot.
 
 No device write has been made. Do not reboot or reflash S5z8, S5z9, S5z10,
 S5z11 or S5z12.
