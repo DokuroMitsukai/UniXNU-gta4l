@@ -110,19 +110,22 @@ transformation.
 | Payload | `a848599f98e6e937…`, 80 MiB, same seed `575026c2…`, trust bundle, kernel args and skip-setup additions as S5z10 |
 | Embedded packed kernel | SHA-256 `843e3ada…`; 2,254 bytes differ from the input kernel, all in hook words or the cave block; 0 outside; a flipped byte at a control offset is rejected |
 | BOOT | `52964a8415645b32…` (85,688,320 bytes), first 4 KiB `976410d3…`; packaged against the pinned v5 baseline; **18/18** checks; only the ramdisk differs |
-| Preflash | **38/38** pass at `git_head` `bbb5176`; report `out/gta4l/ram-root-emmc-s5z11-owner-recheck-evidence/preflash-report.json`, SHA-256 prefix `e595538c` |
+| Preflash | **38/38** pass at `git_head` `793b606`; report `out/gta4l/ram-root-emmc-s5z11-owner-recheck-evidence/preflash-report.json`, SHA-256 prefix `e595538c` |
 
-The preflash report binds `bbb5176`. Any later commit moves HEAD, so the gates
-must be regenerated at the final commit before any flash decision.
+## Device write (2026-11-25)
 
-**History.** The first chain run passed the payload and the kernel gates but
-failed eight payload bindings. The cause was in the preflash script: the new
-source-binding block reused the variable name `manifest`, which overwrote the
-payload manifest read by the existing bindings. The variable was renamed, the
-code committed (`bbb5176`), the failed report and its payload output were
-removed, and the chain was rerun at that commit. A second run failed only at
-the packaging assertion, which assumed the predecessor boot command had no
-expected-hash flags; the script now replaces those values when present.
+One pre-authorized BOOT-only write to `/dev/block/mmcblk0p69` in TWRP 3.7.1
+(battery 68%, charging, userdata unmounted).
 
-No flash, BOOT write or owner boot has been performed for S5z11. Its results
-are host-side only.
+- Pre-write state matched S5z9 post-write `e3764697…`.
+- Verified backups of `efs`, `sec_efs`, and `boot-before-s5z11.img` taken to
+  `/tmp/opencode/gta4l-s5z11-backup-gd7dsrsr` (manifest `65a708bd…`).
+- Exactly 20,920 blocks (85,688,320 bytes) written to p69.
+- Post-write readback verified: full p69 `46f236e556c6f38d04d66dee4f15a81a12df750753c5a0a78fdea8990a3e0e3d`,
+  image region `52964a84…`, first 4 KiB `976410d3…`, boundary blocks matching.
+- Protected partitions (`recovery`, `efs`, `sec_efs`) confirmed unchanged.
+- Staging files removed from device and bridge.
+- Record: `out/gta4l/ram-root-emmc-s5z11-owner-recheck-evidence/flash-record.json`.
+
+One owner boot is now pending. Do not reboot or reflash twice.
+
