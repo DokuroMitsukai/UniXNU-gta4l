@@ -1,9 +1,10 @@
 # S5z11 host candidate: recheck the lsd owner read, bound the summary
 
 Status: source, host seams and the kernel fixed point are recorded below.
-**Not flashed or hardware-booted.** S5z9 is consumed (flashed once, booted
-once) and its read-only close-out is pending. Never reboot or reflash S5z8,
-S5z9 or S5z10 (S5z10 was never flashed, but it is superseded by this record).
+**Not flashed or hardware-booted.** S5z9 is consumed and its read-only close-out
+passed on 2026-11-25 (full p69 `e3764697…`, protected partitions unchanged). Never
+reboot or reflash S5z8, S5z9 or S5z10 (S5z10 was never flashed, but it is
+superseded by this record).
 
 ## Why a revision
 

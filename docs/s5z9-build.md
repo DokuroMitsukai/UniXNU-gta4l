@@ -1,10 +1,12 @@
 # S5z9 host candidate: why are lsd's threads waiting?
 
-Status: **consumed.** Flashed once to p69 (BOOT `f235c846…`, post-write
-`e3764697…`) and booted once; the owner transcription is in the section
-below. The post-boot read-only close-out is pending. Never reboot or reflash
-S5z9. Its diagnosis is superseded by S5z11
-([docs/s5z11-build.md](s5z11-build.md)). S5z8 is consumed (see its record).
+Status: **consumed; read-only close-out passed.** Flashed once to p69 (BOOT
+`f235c846…`, post-write `e3764697…`) and booted once; the owner transcription
+is in the section below. The post-boot read-only close-out passed on 2026-11-25
+in TWRP 3.7.1 (battery 66%, full p69 `e3764697…`, image region `f235c846…`,
+protected partitions unchanged). Never reboot or reflash S5z9. Its diagnosis is
+superseded by S5z11 ([docs/s5z11-build.md](s5z11-build.md)). S5z8 is consumed
+(see its record).
 
 ## Motivation from the S5z8 owner boot
 
@@ -178,3 +180,24 @@ see the plan file `gta4l-s5z9-result-audit-s5z10-plan.md`.
 
 S5z8 close-out: performed implicitly by S5z9's read-only preflight, which
 confirmed p69 held S5z8's post-write state `0ddef710…` before the write.
+
+## Read-only close-out (passed, 2026-11-25)
+
+Device reached in recovery (TWRP 3.7.1_12-0_YFMARCO, battery 66%, userdata
+unmounted). Measured values against recorded S5z9 post-write expectations:
+
+- `full p69`: `e376469749ca64f09d5e67c7394f0f5d807de53a80f2c0695ab409b866420252` (match)
+- `image region` (20,920 blocks): `f235c8462e2aa840c3ed583dcc5973b51f3cebce1c7a6ca6a9735f12782f25de` (match)
+- `first 4 KiB`: `24eaf79c8d7909363cabcec8833bdda27e007f7f817bc192f596baafaaa6e960` (match)
+- `last image block`: `0c78f1b7f84cba6d89c4c490a2eaa3bcb49a9b1a697e5019309d65f5732b3730` (match)
+- `after-image block`: `ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7` (match)
+- `last partition block`: `575bebc549d8bdf8b6e397da0fc13b7a98d4414b67c98be21eac3e4b4c19d71a` (match)
+- `recovery` (p68): `14e11370c40fd5b70a3dba1d49283e938001141c9d5f8de6685653e6a793f5ae` (match)
+- `efs` (p26): `51fa824c4bea060f6bf42ee9c1a8c95657a35e3f872a8799f5762963a12f37bd` (match)
+- `sec_efs` (p27): `3a265d587700b3e4899f7d13617c3cd3ae9aa3c9972d8d47f04f9b13b9c05970` (match)
+- `userdata manifest`: `3ddf4d4f494a8e6387da12b5cca9af627119abc1a345a84c867afbae93cf989f` (match)
+- `OS.vroot`: `5f14cb46c74da9cfd64a456d589c845d81ffe3e7547fd035ca3a1961c9eefcb8` (match)
+- `SystemOS.vroot`: `e3cbe58362060689f806cc81ecd5569debedcfa0b8df4da9875bbd79ba01afc8` (match)
+
+Close-out verdict: PASS. S5z9 is closed out; never reboot or reflash.
+
