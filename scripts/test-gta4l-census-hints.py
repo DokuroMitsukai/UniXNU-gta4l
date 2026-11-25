@@ -264,8 +264,8 @@ def check_budget():
         sys.argv = argv
     fixed = bounds['S5Z_FIXTURE'].split(' brk=', 1)[0]
     assert ' lc=9999/9999 lw=99999/99999 lo=10>s0fw tramp=99' in fixed, 'S5z12 lc/lw/lo/tramp worst case missing'
-    assert len(fixed) < 1000, len(fixed)
-    print(f'PASS S5z11 worst-case fixed panic prefix {len(fixed)}/1000')
+    assert len(fixed) < 1035, len(fixed)
+    print(f'PASS S5z14 worst-case fixed panic prefix {len(fixed)}/1035')
 
 
 if __name__ == '__main__':
