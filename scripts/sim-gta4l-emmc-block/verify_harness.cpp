@@ -405,6 +405,36 @@ scenario_load_and_read(void)
 }
 
 static int
+scenario_copy_bounds_clobber(void)
+{
+	uint8_t buffer[GTA4L_EMMC_BLOCK_BYTES];
+	IOReturn returned = kIOReturnError;
+	IOReturn completed = kIOReturnError;
+	IOByteCount actual = 0;
+	int panicked = 0;
+
+	CHECK(prepare_verify("gta4l-emmc-block=3 gta4l-emmc-windows=1 "
+	    "gta4l-emmc-verify=1") == 0);
+	CHECK(run_verify() == 0);
+	CHECK(open_windows() == 0);
+	gta4l_test_spans_copy_clobber_count = 1;
+	memset(buffer, 0xa5, sizeof(buffer));
+	if (setjmp(gta4l_test.panic_jump) == 0) {
+		(void)window_read(g_window_os, 0u, 1u, kIODirectionIn, buffer,
+		    &returned, &completed, &actual);
+	} else {
+		panicked = 1;
+	}
+	CHECK(gta4l_test_spans_copy_clobber_count == 0u);
+	CHECK(panicked == 0);
+	CHECK(returned == kIOReturnSuccess);
+	CHECK(completed == kIOReturnBadArgument);
+	CHECK(actual == 0);
+	CHECK(buffer[0] == 0xa5u && buffer[sizeof(buffer) - 1u] == 0xa5u);
+	return 0;
+}
+
+static int
 scenario_load_short_read(void)
 {
 	g_media_short_at = 1;
@@ -1405,6 +1435,7 @@ struct scenario {
 
 static const struct scenario g_scenarios[] = {
 	{ "load-and-read", scenario_load_and_read },
+	{ "copy-bounds-clobber", scenario_copy_bounds_clobber },
 	{ "load-short-read", scenario_load_short_read },
 	{ "load-error", scenario_load_error },
 	{ "load-table-tamper", scenario_load_table_tamper },

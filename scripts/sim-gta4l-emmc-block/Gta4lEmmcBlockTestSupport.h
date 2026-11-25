@@ -854,6 +854,7 @@ typedef IOReturn (*gta4l_test_owner_read_into_fn)(IOService *owner,
     IOReturn *status, UInt64 *actual);
 extern gta4l_test_owner_read_into_fn gta4l_test_owner_read_into_hook;
 extern uint32_t gta4l_test_spans_clobber_count;
+extern uint32_t gta4l_test_spans_copy_clobber_count;
 
 typedef void (*gta4l_test_deblock_sample_fn)(uint32_t call, uint32_t phase);
 extern gta4l_test_deblock_sample_fn gta4l_test_deblock_hook;

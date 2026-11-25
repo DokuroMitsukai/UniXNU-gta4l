@@ -2379,6 +2379,17 @@ VERIFY_MUTATIONS = [
        '\t\t\t\t\t\treturn true;\n'
        '\t\t\t\t\t}\n', '')],
      'lifetime-recover-clobber'),
+    ('runtime-copy-bounds-guard-dropped',
+     [('\t\t\tif ((copyStart < start) ||\n'
+       '\t\t\t    (copyStart < verifySpans[index].start) ||\n'
+       '\t\t\t    (copyEnd <= copyStart) ||\n'
+       '\t\t\t    ((copyEnd - start) >\n'
+       '\t\t\t    (uint64_t)buffer->getLength())) {\n'
+       '\t\t\t\tIOLockUnlock(verifyLock);\n'
+       '\t\t\t\t*status = kIOReturnBadArgument;\n'
+       '\t\t\t\treturn true;\n'
+       '\t\t\t}\n', '')],
+     'copy-bounds-clobber'),
     ('group-one-span',
      [('\tgroupBytes = (uint32_t)(groupEnd - groupStart);\n',
        '\tgroupBytes = (uint32_t)(groupEnd - groupStart);\n'
@@ -3718,8 +3729,8 @@ def check_verify_adapter(compiler, cxx, temp):
         'verified-read scenarios failed:\n' + run.stdout + run.stderr)
     assert 'PASS gta4l verified read adapter' in run.stdout, run.stdout
     passes = run.stdout.count('PASS ')
-    assert passes == 31, f'expected 31 verified-read PASS lines, got {passes}'
-    print('PASS verified-read adapter: 30 scenarios against real runVerify '
+    assert passes == 32, f'expected 32 verified-read PASS lines, got {passes}'
+    print('PASS verified-read adapter: 31 scenarios against real runVerify '
           'and verifiedWindowRead')
     for name, replacements, scenario in VERIFY_MUTATIONS:
         mirror = temp / f'verify-{name}'

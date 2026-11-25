@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -9377,7 +9377,7 @@
+@@ -9387,7 +9387,7 @@
  		snprintf(ls, sizeof(ls), "g/g/%s", de_buf);
  	}
  	snprintf(buffer, size,

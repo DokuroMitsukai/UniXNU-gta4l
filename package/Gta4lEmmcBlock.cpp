@@ -12377,6 +12377,15 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 			    __ATOMIC_RELAXED);
 			__atomic_fetch_add(&gta4l_emmc_verify_bytes,
 			    verifySpans[index].bytes, __ATOMIC_RELAXED);
+#ifdef GTA4L_EMMC_BLOCK_HOST_TEST
+			if (gta4l_test_spans_copy_clobber_count != 0u) {
+				gta4l_test_spans_copy_clobber_count--;
+				verifySpans[index].start =
+				    end + GTA4L_EMMC_BLOCK_BYTES;
+				verifySpans[index].bytes =
+				    GTA4L_EMMC_BLOCK_BYTES;
+			}
+#endif
 			copyStart = (start > verifySpans[index].start) ?
 			    start : verifySpans[index].start;
 			copyEnd = (end <

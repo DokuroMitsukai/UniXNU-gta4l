@@ -40,16 +40,24 @@
  		    gta4l_first_sample.sb_owner_pid,
  		    gta4l_first_sample.sb_owner_version,
  		    gta4l_first_sample.n1_pc,
-@@ -8712,7 +8718,7 @@
+@@ -8712,10 +8718,15 @@
  	thread_t threads[GTA4L_CENSUS_MAX];
  	unsigned int count, total = 0, i;
  	unsigned long long unix_calls, mach_calls;
 -	char pc[12], lr[12];
-+	char pc[12] = "-", lr[12] = "-";
  	proc_t p;
  	task_t task;
  
-@@ -8748,14 +8754,15 @@
++	if (unix_out != NULL) {
++		*unix_out = 0;
++	}
++	if (mach_out != NULL) {
++		*mach_out = 0;
++	}
+ 	if ((pc_out != NULL) && (pc_size != 0)) {
+ 		snprintf(pc_out, pc_size, "-");
+ 	}
+@@ -8748,14 +8759,16 @@
  	if (gta4l_task_syscall_counts != NULL) {
  		gta4l_task_syscall_counts(task, &unix_calls, &mach_calls);
  	}
@@ -57,6 +65,7 @@
  	for (i = 0; i < count; i++) {
  		unsigned int hint = 255, wclass = 0, link = 0;
  		unsigned long long u = 0, m = 0;
++		char pc[12] = "-", lr[12] = "-";
  		int waiting = 9;
  
  		if (gta4l_thread_user_pc_lr != NULL) {
@@ -67,7 +76,7 @@
  		}
  		unix_calls += u;
  		mach_calls += m;
-@@ -8763,14 +8770,14 @@
+@@ -8763,14 +8776,14 @@
  			gta4l_thread_wait_class(threads[i], &hint, &waiting,
  			    &wclass, &link, NULL, 0, NULL, NULL);
  		}
@@ -84,7 +93,7 @@
  	*unix_out = unix_calls;
  	*mach_out = mach_calls;
  	return 1;
-@@ -9123,7 +9130,10 @@
+@@ -9123,7 +9136,10 @@
  	char summary[192];
  	char abn4[48] = "none";
  	char ln[40] = "-", ls[20] = "-";
@@ -96,7 +105,20 @@
  	char top3[56] = "none/0";
  	char brk[360] = "none";
  	char dsp[608] = "off";
-@@ -9267,26 +9277,25 @@
+@@ -9256,6 +9272,12 @@
+ 		    sizeof(sb_service), &sb_owner_pid, &sb_owner_version);
+ 		bb_wait_valid = gta4l_proc_wait_class("backboardd",
+ 		    &bb_hint, &bb_wait, &bb_class, NULL, NULL, 0, NULL, NULL);
++		if (gta4l_first_sample_valid) {
++			de = (now.emmc_requests >=
++			    gta4l_first_sample.emmc_requests) ?
++			    (now.emmc_requests -
++			    gta4l_first_sample.emmc_requests) : 0;
++		}
+ 		if (sb_owner_pid > 0) {
+ 			gta4l_task_census_hints(sb_owner_pid, sb_owner_version,
+ 			    census, sizeof(census), lo, sizeof(lo));
+@@ -9267,25 +9289,20 @@
  				char pc[12], lr[12];
  				unsigned long long u = 0, m = 0;
  
@@ -128,19 +150,16 @@
 -					    (now.emmc_requests -
 -					    gta4l_first_sample.emmc_requests) : 0;
  				}
-+				de = (now.emmc_requests >=
-+				    gta4l_first_sample.emmc_requests) ?
-+				    (now.emmc_requests -
-+				    gta4l_first_sample.emmc_requests) : 0;
  			}
  		}
- 	} else {
-@@ -9353,17 +9362,19 @@
+@@ -9353,17 +9370,21 @@
  	    (gta4l_first_sample.sb_owner_version != sb_owner_version))) {
  		snprintf(lw2, sizeof(lw2), "g");
  	}
 -	if ((gta4l_first_sample.sb_owner_pid == sb_owner_pid) &&
-+	gta4l_format_compact(de, de_buf, sizeof(de_buf));
++	if (gta4l_first_sample_valid) {
++		gta4l_format_compact(de, de_buf, sizeof(de_buf));
++	}
 +	if (gta4l_first_sample_valid && gta4l_first_sample.n1_ok &&
 +	    n1_now_ok &&
 +	    (gta4l_first_sample.sb_owner_pid == sb_owner_pid) &&

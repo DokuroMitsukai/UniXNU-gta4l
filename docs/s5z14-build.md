@@ -148,7 +148,7 @@ Authorized by the owner. One BOOT-only write to `/dev/block/mmcblk0p69` in TWRP
 - Record: `out/gta4l/ram-root-emmc-s5z14-owner-read-evidence/flash-record.json`
   (gitignored).
 
-One owner boot is pending. Do not reboot or reflash twice.
+The single owner boot is recorded below. Do not reboot or reflash S5z14.
 
 ## S5z14 boot result (2026-11-25)
 

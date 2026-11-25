@@ -307,8 +307,18 @@ def main():
     if 'snprintf(pc_out, pc_size, "-")' not in helper:
         raise SystemExit('K4/K1: sleh must write "-" on an early return')
     n1 = owner.function(text, MARKER, 'static int')
-    if n1.index('proc_rele(p);') > n1.index('for (i = 0; i < count; i++)'):
+    if n1.rindex('proc_rele(p);') > n1.index('for (i = 0; i < count; i++)'):
         raise SystemExit('K5: proc_rele must run before the thread loop')
+    if "char pc[12] = \"-\", lr[12] = \"-\";\n\t\tint waiting = 9;" not in n1:
+        raise SystemExit('K1: pc/lr must be reinitialized for every thread')
+    summary = owner.function(text, 'gta4l_build_summary(char *buffer',
+                             'static void')
+    if summary.index('de = (now.emmc_requests') > summary.index(
+            'if (sb_owner_pid > 0) {'):
+        raise SystemExit('K3: de must be sampled independently of sb_owner_pid')
+    if 'if (gta4l_first_sample_valid) {\n\t\tgta4l_format_compact(de,' \
+            ' de_buf, sizeof(de_buf));\n\t}' not in summary:
+        raise SystemExit('K3: de must be formatted only with a first sample')
     helpers = owner.function(text, MARKER, 'static int') + '\n' + \
         owner.function(text, COMPACT, 'static void')
     compiler = shlex.split(os.environ.get('CC', 'cc'))

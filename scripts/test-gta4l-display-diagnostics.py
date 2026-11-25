@@ -187,7 +187,8 @@ def test_sample_tail():
             require(not check(valid.replace(field, b'')),
                     'missing sample/tail field accepted')
     for label in (b'', b'gta4l s5z:', b'gta4l s5za:', b'gta4l s5z100:',
-                  b'gta4l s5z110:', b'gta4l s5z120:', b'gta4l s5z130:', b'gta4l s5z140:'):
+                  b'gta4l s5z110:', b'gta4l s5z120:', b'gta4l s5z130:', b'gta4l s5z140:',
+                  b'gta4l s5z150:'):
         require(not check(label + fields), 'unknown sample/tail label accepted')
 
 
