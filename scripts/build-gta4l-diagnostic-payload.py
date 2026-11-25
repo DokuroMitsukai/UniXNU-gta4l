@@ -124,6 +124,20 @@ S5Z5_OUTPUT_RAW_SHA256 = (
     '8f7de1eeca80c9c895bf20381c097ab498bb1d9ae82049484d957fc670dc8f18')
 S5Z5_OUTPUT_DBR_SHA256 = (
     '575026c2d16deb6ebbf87bd9ebf30e29074a249ce83c9c33d17547ae3934ddf8')
+# S5z12: the S5z5 seed with its Data container grown 64 -> 256 MiB on macOS
+# (scripts/grow-gta4l-seed-scratch.py), read back with no writable mount and
+# verified tree-for-tree (scripts/measure-gta4l-seed-growth.py).
+S5Z12_VARIANT = 's5z12-grow-256'
+S5Z12_RAW_SHA256 = (
+    '335cee21825ded60179ec2df6f254e488fdb1e7eb1e471cd5779fc4963033373')
+S5Z12_DBR_SHA256 = (
+    'ce13aaf5088751e63922288351036fb34647b8d99e9d82eb18364abfd458135e')
+S5Z12_DBR_BYTES = 2109600
+S5Z12_LOGICAL_BYTES = 256 * 1024 ** 2
+S5Z12_TREE_SHA256 = (
+    '336f16c06c4d3efb7d6e812629804d0c4ffc6f415632db0330b5ab34355e714b')
+S5Z12_TREE_ENTRIES = 215
+DATA_VOLUME_UUID = 'A3168F05-0F99-42FE-AA9F-F0276C1AFBB1'
 
 
 def load_skip_setup():
@@ -143,7 +157,95 @@ def expected_skip_setup():
 
 def variant_is_skip_setup(seed):
     policy = seed.get('launchd_disabled') or {}
-    return policy.get('variant') == S5Z5_VARIANT
+    return policy.get('variant') in (S5Z5_VARIANT, S5Z12_VARIANT)
+
+
+def check_growth_chain(seed, report, label):
+    """S5z12: the approved S5z5 seed, container grown 64 -> 256 MiB.
+
+    The grow must change no tree entry, keep the volume UUID and the root, and
+    keep the S5v launchd policy. Every identity is pinned, so a different
+    grow, a different tree or a different parent is refused.
+    """
+    def need(condition, message):
+        if not condition:
+            raise SystemExit(f'{label}: {message}')
+
+    need(report.get('variant') == S5Z12_VARIANT,
+         'seed report lacks the approved S5z12 variant')
+    need(report.get('source_raw_sha256') == S5Z5_OUTPUT_RAW_SHA256 and
+         report.get('source_dbr_sha256') == S5Z5_OUTPUT_DBR_SHA256,
+         'S5z12 source is not the approved S5z5 seed')
+    need(report.get('source_raw_logical_bytes') == 64 * 1024 ** 2,
+         'S5z12 source is not the 64 MiB seed')
+    need(report.get('output_raw_sha256') == S5Z12_RAW_SHA256 and
+         report.get('output_dbr_sha256') == S5Z12_DBR_SHA256 and
+         report.get('output_dbr_bytes') == S5Z12_DBR_BYTES,
+         'S5z12 output identity differs from the approved grow')
+    need(report.get('output_raw_logical_bytes') == S5Z12_LOGICAL_BYTES and
+         report.get('output_bytes') == S5Z12_LOGICAL_BYTES and
+         report.get('apfs_container_bytes') == S5Z12_LOGICAL_BYTES,
+         'S5z12 container is not 256 MiB')
+    need(report.get('volume_uuid') == DATA_VOLUME_UUID,
+         'S5z12 volume UUID is not the approved Data UUID')
+    need(report.get('tree_added') == [] and
+         report.get('tree_removed') == [] and
+         report.get('tree_changed') == [],
+         'S5z12 must change no tree entry')
+    need(report.get('tree_inventory_before_sha256') == S5Z12_TREE_SHA256 and
+         report.get('tree_inventory_after_sha256') == S5Z12_TREE_SHA256 and
+         report.get('tree_entries') == S5Z12_TREE_ENTRIES,
+         'S5z12 tree inventory differs from the measured S5z5 tree')
+    need(report.get('source_regular_files') == S5Z5_OUTPUT_REGULAR_FILES and
+         report.get('source_regular_bytes') == S5Z5_OUTPUT_REGULAR_BYTES and
+         report.get('output_regular_files') == S5Z5_OUTPUT_REGULAR_FILES and
+         report.get('output_regular_bytes') == S5Z5_OUTPUT_REGULAR_BYTES,
+         'S5z12 regular-file totals differ from the approved S5z5 seed')
+    need(report.get('mounted_with_owners') is True and
+         report.get('verified') is True and
+         report.get('readonly_verification') is True,
+         'S5z12 must be verified on a read-only owners-on mount')
+    root = report.get('root')
+    need(root == report.get('root_before') == report.get('root_after') and
+         isinstance(root, dict) and root.get('User ID') == '0' and
+         root.get('Group ID') == '0' and root.get('Mode') == 'drwxr-xr-x',
+         'S5z12 volume root is not 0:0 0755')
+    need(report.get('source_policy') == {
+             'path': WATCHDOG_POLICY_PATH,
+             'plist': S5V_POLICY,
+             'uid': 0, 'gid': 0, 'mode': '0644',
+             'bytes': len(S5V_POLICY_BYTES),
+             'sha256': S5V_POLICY_SHA256},
+         'S5z12 source policy is not the approved S5v file')
+    need(report.get('metadata_repair') is not None and
+         seed.get('metadata_repair') == report.get('metadata_repair'),
+         'S5z12 metadata_repair differs from the approved S5z4 repair')
+    need(report.get('skip_setup') == seed.get('skip_setup') and
+         isinstance(seed.get('skip_setup'), dict),
+         'S5z12 skip_setup differs from the approved additions')
+    parent = seed.get('parent')
+    need(parent == {'raw_sha256': S5Z5_OUTPUT_RAW_SHA256,
+                    'dbr_sha256': S5Z5_OUTPUT_DBR_SHA256,
+                    'policy_sha256': S5V_POLICY_SHA256},
+         'S5z12 parent provenance is not the approved S5z5 seed')
+    need(seed.get('variant') == S5Z12_VARIANT and
+         seed.get('sha256') == S5Z12_RAW_SHA256 and
+         seed.get('bytes') == S5Z12_LOGICAL_BYTES and
+         seed.get('volume_uuid') == DATA_VOLUME_UUID,
+         'S5z12 seed manifest identity differs from the approved grow')
+    packed = seed.get('packed_metadata') or {}
+    need(packed.get('packed') is True and
+         packed.get('sha256') == S5Z12_RAW_SHA256 and
+         packed.get('encoded_sha256') == S5Z12_DBR_SHA256 and
+         packed.get('encoded_bytes') == S5Z12_DBR_BYTES,
+         'S5z12 packed metadata differs from the approved DBR')
+    growth = seed.get('growth') or {}
+    need(growth.get('source_raw_sha256') == S5Z5_OUTPUT_RAW_SHA256 and
+         growth.get('target_logical_bytes') == S5Z12_LOGICAL_BYTES and
+         growth.get('apfs_container_bytes') == S5Z12_LOGICAL_BYTES and
+         growth.get('volume_uuid_preserved') is True and
+         growth.get('tree_inventory_sha256') == S5Z12_TREE_SHA256,
+         'S5z12 growth provenance differs from the approved grow')
 
 
 def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
@@ -155,12 +257,14 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
     policy = seed.get('launchd_disabled')
     need(isinstance(policy, dict), 'launchd_disabled must be an object')
     variant = policy.get('variant')
-    if variant in (S5V_VARIANT, S5Z4_VARIANT, S5Z5_VARIANT):
+    if variant in (S5V_VARIANT, S5Z4_VARIANT, S5Z5_VARIANT, S5Z12_VARIANT):
         expected_policy = S5V_POLICY
         expected_policy_bytes = S5V_POLICY_BYTES
         expected_policy_sha = S5V_POLICY_SHA256
-        expected_tree_added = (S5Z5_ADDITIONS if variant == S5Z5_VARIANT else [])
-        expected_tree_changed = ([] if variant in (S5Z4_VARIANT, S5Z5_VARIANT)
+        expected_tree_added = (S5Z5_ADDITIONS
+                               if variant in (S5Z5_VARIANT, S5Z12_VARIANT) else [])
+        expected_tree_changed = ([] if variant in (S5Z4_VARIANT, S5Z5_VARIANT,
+                                                   S5Z12_VARIANT)
                                  else [WATCHDOG_POLICY_TREE_PATH])
     elif variant is None:
         expected_policy = WATCHDOG_POLICY
@@ -371,6 +475,8 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
              report.get('mounted_with_owners') is True,
              'S5z5 report must come from a root owners-on build')
         need(report.get('verified') is True, 'S5z5 report is not verified')
+    elif variant == S5Z12_VARIANT:
+        check_growth_chain(seed, report, label)
     else:
         s5n_growth = report.get('source_raw_sha256') == S5N_SEED_RAW_SHA256
         need(s5n_growth or
@@ -436,9 +542,9 @@ def check_launchd_watchdog_policy(seed, report, report_sha256, dbr, label):
     need(report.get('output_dbr_sha256') ==
          hashlib.sha256(dbr.read_bytes()).hexdigest(),
          'seed report packed hash does not match the DBRDISK1 file')
-    if variant in (S5V_VARIANT, S5Z4_VARIANT, S5Z5_VARIANT):
+    if variant in (S5V_VARIANT, S5Z4_VARIANT, S5Z5_VARIANT, S5Z12_VARIANT):
         need(report.get('apfs_container_bytes') == seed.get('bytes'),
-             'S5v/S5z4/S5z5 container does not match the seed logical size')
+             'S5v/S5z4/S5z5/S5z12 container does not match the seed logical size')
         need(report.get('volume_uuid') == seed.get('volume_uuid'),
              'S5v/S5z4 volume UUID differs from the manifest')
     reported = report.get('policy')

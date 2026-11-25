@@ -202,7 +202,11 @@ def main():
     if report is not None:
         report_checks = [
             ('verified', report.get('verified') is True),
-            ('run_as_uid', report.get('run_as_uid') == 0),
+            # S5z5 was applied by root. The S5z12 grow changed only the container
+            # size and was verified read-only as the owning user (no apply step).
+            ('run_as_uid', report.get('run_as_uid') == 0 or (
+                report.get('variant') == 's5z12-grow-256' and
+                report.get('readonly_verification') is True)),
             ('mounted_with_owners', report.get('mounted_with_owners') is True),
             ('base_dbr_sha256', report.get('base_dbr_sha256') == sha256_bytes(base_blob)),
             ('base_raw_sha256', report.get('base_raw_sha256') == sha256_bytes(base_raw)),
