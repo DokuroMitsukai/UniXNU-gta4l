@@ -218,7 +218,15 @@ partition block `575bebc5…`, recovery / efs / sec_efs, userdata manifest and
 both vroots.
 
 Close-out verdict: PASS. S5z12 is closed out; never reboot or reflash it. The
-device is in the pre-write state for S5z13 (p69 = S5z12 post-write `565f33b5…`).
+device is in the pre-write state for S5z14 (p69 = S5z12 post-write `565f33b5…`).
+
+### Second read-only close-out (passed, 2026-11-25)
+
+Because S5z12 was booted a second time after the first close-out, the same
+read-only check was run again before the S5z14 device gate. TWRP 3.7.1,
+battery 100%, userdata unmounted. Full p69 `565f33b5…`, image region
+`e48c5f6e…`, first 4 KiB `7af594a6…`, boundary blocks, recovery / efs /
+sec_efs, userdata manifest and both vroots all matched. Verdict: PASS.
 
 ## S5z12 second boot (2026-11-25)
 
