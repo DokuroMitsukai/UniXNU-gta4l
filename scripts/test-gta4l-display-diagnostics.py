@@ -148,7 +148,7 @@ def check_trap(patch):
 
 def check_format(patch):
     """Return only for the S5z11 label, order and bounded tail."""
-    require('gta4l s5z11:' in patch, 'panic label is not s5z11')
+    require('gta4l s5z12:' in patch, 'panic label is not s5z12')
     require('char dsp[608]' in patch and 'char pres[96]' in patch,
             'display/presence buffer caps changed')
     require('cap > 176' in patch and 'cap - 176' in patch,
@@ -156,7 +156,7 @@ def check_format(patch):
     require('m1=%s' in patch, 'post-ready wait sample is missing')
     require('w=%s,%u/%d/%c' in patch,
             'special-reply detail or backboardd wait is missing')
-    require('abn4=%s lc=%s/%s lo=%s tramp=%llu brk=%s' in patch,
+    require('abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu brk=%s' in patch,
             'fixed tail is not before the trap record')
     require('s2=%s j=%llu' in patch,
             'signal/jetsam fields are missing')
@@ -174,14 +174,14 @@ def test_sample_tail():
     check = namespace['has_sample_tail']
     fields = b'm1=%s tramp=%llu brk=%s'
     for label in (b'gta4l s5z6:', b'gta4l s5z7:', b'gta4l s5z8:',
-                  b'gta4l s5z9:', b'gta4l s5z10:', b'gta4l s5z11:'):
+                  b'gta4l s5z9:', b'gta4l s5z10:', b'gta4l s5z11:', b'gta4l s5z12:'):
         valid = label + fields
         require(check(valid), 'known sample/tail label rejected')
         for field in (b'm1=%s ', b'tramp=%llu brk=%s'):
             require(not check(valid.replace(field, b'')),
                     'missing sample/tail field accepted')
     for label in (b'', b'gta4l s5z:', b'gta4l s5za:', b'gta4l s5z100:',
-                  b'gta4l s5z110:'):
+                  b'gta4l s5z110:', b'gta4l s5z120:'):
         require(not check(label + fields), 'unknown sample/tail label accepted')
 
 
@@ -226,8 +226,8 @@ def main():
         raise SystemExit('missing post-ready sample negative control was '
                          'not rejected')
     try:
-        check_format(patch.replace('abn4=%s lc=%s/%s lo=%s tramp=%llu brk=%s',
-                                   'brk=%s abn4=%s lc=%s/%s lo=%s tramp=%llu', 1))
+        check_format(patch.replace('abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu brk=%s',
+                                   'brk=%s abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu', 1))
     except SystemExit:
         pass
     else:

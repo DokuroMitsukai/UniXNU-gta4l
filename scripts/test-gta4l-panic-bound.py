@@ -86,24 +86,26 @@ S5Y_REAL = (
 
 
 def worst_case_s5z():
-    """Return the real line reflowed into the S5z11 order at worst width.
+    """Return the real line reflowed into the S5z12 order at worst width.
 
-    S5z10 retired sb= and objc=.  S5z11 prints l0= and l= as census strings of
-    at most 40 characters, lc= (CPU, saturated at 9999 s per sample, or g for a
-    changed owner), lo= (at most 7 characters) and tramp= saturated at 99.
+    S5z12 retires l0= (the first-sample census) and adds lw= (owner logical
+    writes in MiB, saturated at 99999 per sample, or g for a changed owner)
+    and the available-block count to data=.  l= is a census string of at most
+    40 characters, lc= saturates at 9999 s per sample, lo= is at most 7
+    characters and tramp= saturates at 99.
     """
-    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z10:', 1)
+    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z12:', 1)
     brk = line[line.index('brk='):line.index(' sb=')]
     fixed = line[:line.index('brk=')] + line[line.index(' sb='):]
     fixed = fixed.replace(' sb=1/0/0/0/0', '', 1)
     fixed = fixed[:fixed.index(' objc=none/0')]
-    width40 = '0123456789' * 4
+    fixed = fixed.replace('data=16384/10012', 'data=16384/99999/99999', 1)
     fixed = fixed.replace('w=2/1/R,2/1/S',
                           'w=255/9/R/12345:backbo,255/9/S '
-                          'l0=' + width40 + ' l=' + width40, 1)
+                          'l=' + '0123456789' * 4, 1)
     fixed = fixed.replace('a=11111 w=',
                           'a=11111 m1=255/9/R/12345:backbo w=', 1)
-    fixed += ' lc=9999/9999 lo=10>s0fw tramp=99'
+    fixed += ' lc=9999/9999 lw=99999/99999 lo=10>s0fw tramp=99'
     return fixed + ' ' + brk
 
 
@@ -164,7 +166,7 @@ def check_peer(thread):
 
 
 STRING_EXPRS = {'boot', 'name', 's2', 'gta4l_jetsam_name', 'm1', 'sbw',
-                'l0', 'census', 'dsp', 'pres', 'summary', 'abn4', 'lc1', 'lc2', 'lo',
+                'census', 'dsp', 'pres', 'summary', 'abn4', 'lc1', 'lc2', 'lw1', 'lw2', 'lo',
                 'brk'}
 EXPECTED_ARGS = [
     'boot',
@@ -221,16 +223,18 @@ EXPECTED_ARGS = [
     'bb_hint',
     'bb_wait',
     'gta4l_wait_char(bb_class)',
-    'l0',
     'census',
     'dsp',
     'pres',
     '(unsigned long long)data_blocks',
     '(unsigned long long)data_bfree',
+    '(unsigned long long)data_bavail',
     'summary',
     'abn4',
     'lc1',
     'lc2',
+    'lw1',
+    'lw2',
     'lo',
     '(unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts)',
     'brk',
@@ -324,9 +328,9 @@ def check_pairs(fmt, pairs):
         raise SystemExit(f'sentinel render failed: {error}')
     for label, argument in (
             ('pid1=', 'name'), ('s2=', 's2'), ('m1=', 'm1'),
-            ('w=', 'sbw'), ('l0=', 'l0'), ('l=', 'census'),
+            ('w=', 'sbw'), ('l=', 'census'),
             ('dsp=', 'dsp'), ('pres=', 'pres'),
-            ('abn4=', 'abn4'), ('lo=', 'lo'), ('brk=', 'brk')):
+            ('abn4=', 'abn4'), ('lw=', 'lw1'), ('lo=', 'lo'), ('brk=', 'brk')):
         require(f'{label}{sentinel[argument]}' in rendered,
                 f'{label} did not print the {argument} sentinel')
     flags = ''.join(str(sentinel[argument]) for argument in
@@ -603,18 +607,18 @@ def main():
     check_inner_and_owner(kern_exec, bsd_init)
     fmt, _ = summary_call(kern_exec)
     for field in ('mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu', 'm1=%s',
-                  'j=%llu', 'w=%s', 'l0=%s', 'l=%s', 's2=%s', 'dsp=%s',
-                  'pres=%s', 'abn4=%s', 'lc=%s/%s', 'lo=%s', 'tramp=%llu', 'brk=%s'):
+                  'j=%llu', 'w=%s', 'l=%s', 's2=%s', 'dsp=%s',
+                  'pres=%s', 'abn4=%s', 'lc=%s/%s', 'lw=%s/%s', 'lo=%s', 'tramp=%llu', 'brk=%s'):
         require(field in fmt, f'format lacks {field}')
     order = [fmt.index(field) for field in
              ('s2=%s', 'j=%llu', 'mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu',
-              'm1=%s', 'w=%s', 'l0=%s', 'l=%s', 'dsp=%s', 'pres=%s',
-              'abn4=%s', 'lc=%s/%s', 'lo=%s', 'tramp=%llu', 'brk=%s')]
+              'm1=%s', 'w=%s', 'l=%s', 'dsp=%s', 'pres=%s',
+              'abn4=%s', 'lc=%s/%s', 'lw=%s/%s', 'lo=%s', 'tramp=%llu', 'brk=%s')]
     require(order == sorted(order),
             'signal/jetsam/memory/wait/display/exit fields are out of order')
     require('snprintf(lc2, sizeof(lc2), "g");' in kern_exec,
             'lc2 does not mark a changed owner as g')
-    require('gta4l_thread_turnstile_owner(threads[i], hint, &owner)' in kern_exec
+    require('gta4l_thread_turnstile_owner(threads[pick], pick_hint, &owner)' in kern_exec
             and 'gta4l_thread_turnstile_owner(thread_t thread, unsigned int hint'
             in turnstile,
             'lo= does not call the rechecked turnstile helper with its hint')
@@ -672,7 +676,7 @@ def main():
     require(len(fixed) <= 1000,
             f'S5z fixed fields are {len(fixed)} characters, over 1000')
     rendered = S5Z_FIXTURE[:1023]
-    for needed in ('abn4=', 'lc=', 'lo=', 'tramp=', 's2=', 'm1=',
+    for needed in ('abn4=', 'lc=', 'lw=', 'lo=', 'tramp=', 's2=', 'm1=',
                    'w=255/9/R/12345:backbo'):
         require(needed in rendered,
                 f'S5z rendered line lost {needed}')

@@ -143,6 +143,19 @@ int main(void) {
     fake_total = 1; fake_mode = 2;
     CHECK(hints4(100, 9, out, sizeof(out)) == 1);
     CHECK(!strcmp(lo, "0a>n")); extra_balanced();
+    /* Preference: a 0x0a waiter is named even when a 0x10 waiter comes first. */
+    reset(); fake_mode = 1; fake_count = 8; fake_total = 8; fake_owner_kind = 2;
+    for (unsigned i = 0; i < 8; ++i) { extra[i].state = 0; extra[i].block_hint = 0x0f; }
+    extra[3].state = TH_WAIT; extra[3].block_hint = 0x10;
+    extra[7].state = TH_WAIT; extra[7].block_hint = 0x0a;
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
+    CHECK(!strcmp(lo, "0a>w") && fake_owner_hint == 0x0a); extra_balanced();
+    /* Fallback: with no 0x0a waiter, the 0x10 waiter is named. */
+    reset(); fake_mode = 1; fake_count = 8; fake_total = 8; fake_owner_kind = 2;
+    for (unsigned i = 0; i < 8; ++i) { extra[i].state = 0; extra[i].block_hint = 0x0f; }
+    extra[3].state = TH_WAIT; extra[3].block_hint = 0x10;
+    CHECK(hints4(100, 9, out, sizeof(out)) == 1);
+    CHECK(!strcmp(lo, "10>w") && fake_owner_hint == 0x10); extra_balanced();
     reset(); on_deallocate = reuse_origin; fake_count = 32; fake_total = 32;
     CHECK(hints4(100, 9, out, sizeof(out)) == 1);
     CHECK(enumerations == 1); extra_balanced();
@@ -204,7 +217,8 @@ def main():
             subprocess.run(['git', 'apply', str(patch)], cwd=source, check=True)
         text = execute.read_text()
         assert 'gta4l_task_census_hints(sb_owner_pid, sb_owner_version,' in text
-        assert '(void)gta4l_task_census_hints(gta4l_first_sample.sb_owner_pid,' in text
+        assert 'gta4l_first_sample.wr_ok = gta4l_owner_logical_mib(' in text
+        assert '(void)gta4l_task_census_hints(gta4l_first_sample' not in text
         assert 'gta4l_task_census_second' not in text, 'second hop must be deselected'
         assert '#define GTA4L_HINT_BUCKETS 23' in text
         parts = owner.bodies(source)
@@ -249,7 +263,7 @@ def check_budget():
     finally:
         sys.argv = argv
     fixed = bounds['S5Z_FIXTURE'].split(' brk=', 1)[0]
-    assert ' lc=9999/9999 lo=10>s0fw tramp=99' in fixed, 'S5z11 lc/lo/tramp worst case missing'
+    assert ' lc=9999/9999 lw=99999/99999 lo=10>s0fw tramp=99' in fixed, 'S5z12 lc/lw/lo/tramp worst case missing'
     assert len(fixed) < 1000, len(fixed)
     print(f'PASS S5z11 worst-case fixed panic prefix {len(fixed)}/1000')
 

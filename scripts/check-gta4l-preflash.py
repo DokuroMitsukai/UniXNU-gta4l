@@ -107,7 +107,8 @@ if any(seed_args) and not all(seed_args):
     raise SystemExit('provide --seed, --seed-manifest, --seed-report and '
                      '--seed-build-report together')
 rung = args.rung.lower()
-seed_rung = rung.startswith(('s5z5', 's5z6', 's5z7', 's5z8', 's5z9', 's5z10', 's5z11'))
+seed_rung = rung.startswith(('s5z5', 's5z6', 's5z7', 's5z8', 's5z9', 's5z10', 's5z11',
+                             's5z12'))
 if rung.startswith('s5z4') and not all(seed_args):
     raise SystemExit('S5z4 requires the seed metadata gate')
 skip_args = (args.skip_setup_additions, args.skip_setup_base_seed,
@@ -116,7 +117,7 @@ if any(skip_args) and not all(skip_args):
     raise SystemExit('provide --skip-setup-additions, --skip-setup-base-seed '
                      'and --skip-setup-base-manifest together')
 if seed_rung and not (all(seed_args) and all(skip_args)):
-    raise SystemExit('S5z5-S5z11 requires seed metadata, skip-setup and base '
+    raise SystemExit('S5z5-S5z12 requires seed metadata, skip-setup and base '
                      'arguments')
 gates.append(run('s5z6-census-variant-self-test', [
     sys.executable, '-B', 'scripts/test-gta4l-s5z6-census-variant.py',
@@ -125,12 +126,13 @@ gates.append(run('census-bounded-walk-runtime', [
     sys.executable, '-B', 'scripts/test-gta4l-census-walk.py', '--require']))
 gates.append(run('census-owner-runtime', [
     sys.executable, '-B', 'scripts/test-gta4l-census-owner.py', '--require']))
-if rung.startswith('s5z11'):
+if rung.startswith(('s5z11', 's5z12')):
     if not (args.source_manifest and args.payload_report):
-        raise SystemExit('S5z11 requires --source-manifest and --payload-report')
-    label_ok = b'gta4l s5z11:' in args.kernel.read_bytes()
-    print(('PASS' if label_ok else 'FAIL') + ' s5z11-kernel-label')
-    gates.append({'name': 's5z11-kernel-label', 'pass': label_ok, 'tail': []})
+        raise SystemExit('S5z11/S5z12 requires --source-manifest and --payload-report')
+    prefix = 's5z12' if rung.startswith('s5z12') else 's5z11'
+    label_ok = f'gta4l {prefix}:'.encode() in args.kernel.read_bytes()
+    print(('PASS' if label_ok else 'FAIL') + f' {prefix}-kernel-label')
+    gates.append({'name': f'{prefix}-kernel-label', 'pass': label_ok, 'tail': []})
     source_manifest = json.loads(args.source_manifest.read_text())
     tree_source = TREE / '.cache/xnu-work'
     mismatched = [name for name, digest in source_manifest['sources'].items()
@@ -147,6 +149,12 @@ if rung.startswith('s5z11'):
     gates.append(run('census-hints-runtime', [
         sys.executable, '-B', 'scripts/test-gta4l-census-hints.py',
         '--source', str(tree_source), '--require']))
+    if prefix == 's5z12':
+        gates.append(run('census-owner-writes-runtime', [
+            sys.executable, '-B', 'scripts/test-gta4l-owner-writes.py',
+            '--source', str(tree_source), '--require']))
+        gates.append(run('seed-growth-self-test', [
+            sys.executable, '-B', 'scripts/test-gta4l-seed-growth.py']))
     gates.append(run('embedded-kernel', [
         sys.executable, '-B', 'scripts/check-gta4l-embedded-kernel.py',
         '--input-kernel', str(args.kernel), '--payload', str(args.payload),
