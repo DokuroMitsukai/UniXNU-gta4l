@@ -1,7 +1,7 @@
 # S5z12 host candidate: owner logical writes, user-lock holder, Data headroom
 
-Status: **consumed.** Flashed once (BOOT-only, p69) on 2026-11-25 and booted
-once; the boot panicked from a kernel stack overflow. See
+Status: **consumed; read-only close-out passed.** Flashed once (BOOT-only, p69) on
+2026-11-25 and booted once; the boot panicked from a kernel stack overflow. See
 [S5z12 result](#s5z12-result) and [Device write](#device-write-2026-11-25).
 S5z11 is consumed and is not rebooted or reflashed. Do not reboot or reflash
 S5z12. Superseded for new work by `docs/s5z13-build.md` once that rung exists.
@@ -204,3 +204,15 @@ screen, so the stack margin after the fix is not proven.
 
 Conclusion: S5z12 is consumed. The next candidate removes both per-read wirings.
 See the S5z13 plan in the agent plan directory. Never reboot or reflash S5z12.
+
+## Read-only close-out (passed, 2026-11-25)
+
+Device in TWRP 3.7.1 with userdata unmounted, battery 100%. Read-only `dd`
+reads and `sha256sum` only. All measured values matched the S5z12 post-write
+readback: full p69 `565f33b5…`, image region `e48c5f6e…`, first 4 KiB
+`7af594a6…`, last image block `0c78f1b7…`, after-image block `ad7facb2…`, last
+partition block `575bebc5…`, recovery / efs / sec_efs, userdata manifest and
+both vroots.
+
+Close-out verdict: PASS. S5z12 is closed out; never reboot or reflash it. The
+device is in the pre-write state for S5z13 (p69 = S5z12 post-write `565f33b5…`).

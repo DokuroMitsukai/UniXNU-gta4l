@@ -109,8 +109,9 @@ Run by `out/gta4l/s5z13-host-qualification-20261125/` (gitignored drivers and lo
 
 ## Device gate (not started)
 
-1. Read-only S5z12 close-out: full p69 `565f33b5…`, image region `e48c5f6e…`,
-   protected partitions and userdata manifest.
+1. Read-only S5z12 close-out: **passed 2026-11-25** (full p69 `565f33b5…`,
+   image region `e48c5f6e…`, protected partitions and userdata manifest all
+   matched; recorded in `docs/s5z12-build.md`).
 2. Verified backups of efs, sec_efs and the current BOOT.
 3. Rerun preflash at the final `HEAD` if any commit moved it after step 1.
 4. The owner's explicit go, then one BOOT-only write with readback. Do not reboot.
