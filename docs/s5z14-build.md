@@ -1,9 +1,10 @@
 # S5z14 host candidate: locate lsd's active thread and measure syscall/eMMC progress
 
-Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
-recorded under [Device write](#device-write-2026-11-25). S5z12 is consumed after
-two boots and is not booted again. The unflashed S5z13 eMMC stack fix is carried
-forward here. Do not reboot or reflash S5z14.
+Status: **consumed (flashed once, booted once, panicked early).** The write is
+recorded under [Device write](#device-write-2026-11-25) and the boot result under
+[S5z14 boot result](#s5z14-boot-result-2026-11-25). S5z12 is consumed after two
+boots and is not booted again. Do **not** reboot or reflash S5z14. The read-only
+close-out is pending. S5z15 supersedes this rung; see `docs/s5z15-build.md`.
 
 ## Why this rung
 
@@ -148,3 +149,45 @@ Authorized by the owner. One BOOT-only write to `/dev/block/mmcblk0p69` in TWRP
   (gitignored).
 
 One owner boot is pending. Do not reboot or reflash twice.
+
+## S5z14 boot result (2026-11-25)
+
+The single owner boot panicked early, before the deadline summary, so there is
+**no `ln=`/`ls=` reading** from S5z14. The two lsd hypotheses are still open.
+
+Panic (owner photo, transcribed):
+
+```
+IOMemoryDescriptor.cpp:2618 Assertion failed: false : writeBytes exceeds length
+(0x0, 0xffffffffd83c0000) > 0x1000
+pages=0x0000000000079bce
+free=0x0000000000043c68
+```
+
+Symbolized read-only against the S5z14 kernel `a729c871…`:
+
+| Frame | Symbol | Interpretation |
+| --- | --- | --- |
+| `#00` | `IOMemoryDescriptor::writeBytes` (tail) | the `writeBytes exceeds length` assert |
+| `#01` | `Gta4lEmmcBlock::verifiedWindowRead + 0x47c` | virtual `buffer->writeBytes(...)` call (`blr x8`, vtable `+0xd0`) |
+| `#02` | `Gta4lEmmcBlock::doAsyncReadWrite + 0x388` | storage request |
+| `#03–#05` | `IOStorageFamily +0x4de4/+0x7998/+0xde44` | I/O kit storage |
+| `#06–#07` | `_spec_strategy + 0x420` ← `_VNOP_STRATEGY + 0x3c` | VFS strategy |
+| `#08–#12` | `com.apple.filesystems.apfs +0x106f0/+0x107cc/+0x103dc/+0xab9dc/+0x49600` | APFS |
+| `#13–#23` | `_cluster_io` ← `_cluster_pagein_ext` ← `_cluster_pagein` ← `_VNOP_PAGEIN` ← `_vnode_pagein` ← `_vm_fault_internal` | ordinary page-in from the verified OS volume |
+
+`free=0x43c68` (≈1 GiB free) is consistent with an early-boot page-in.
+
+**Root cause (confirmed in source):** in S5z13 the 9-element `spans[]` array was
+moved off the stack into a per-window member `verifySpans` to save stack. The
+plan assumed it was used only under `verifyLock`, but
+`package/Gta4lEmmcBlock.cpp:12252` fills it **before** `IOLockLock(verifyLock)`
+at `:12258`. Two concurrent page-ins on the same window can overwrite
+`verifySpans` while one waits for the lock; the waiter then copies using the
+other thread's span addresses, so `copyEnd - copyStart` underflows to the
+negative length in the assert. The single-threaded host harness could not
+reproduce this. A second race on the `lifetimeRootFailure` retry path (`:12308`)
+reuses `verifySpans` after re-locking without recomputing it. The stack-depth
+reduction itself is correct; only the shared span array is wrong. S5z15 fixes
+both races and adds defensive copy bounds. The audit is recorded in the
+untracked S5z15 plan (kept outside the repository).
