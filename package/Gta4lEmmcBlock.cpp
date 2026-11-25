@@ -1573,6 +1573,9 @@ Gta4lEmmcBlock::copyOutCallback(void *context, uint32_t offset,
 	IOByteCount copied;
 	uint32_t widthCopied;
 
+	if ((self == nullptr) || (source == nullptr) || (length == 0u)) {
+		return 0;
+	}
 	if (self->widthCaptureActive) {
 		widthCopied = 0;
 		if ((source != nullptr) &&
@@ -10614,6 +10617,11 @@ Gta4lEmmcBlock::dmaAllocate()
 		dmaRelease();
 		return false;
 	}
+	if (dmaTableDescriptor->prepare(kIODirectionOut) != kIOReturnSuccess) {
+		dmaRelease();
+		return false;
+	}
+	dmaTablePrepared = true;
 	physical = dmaTableDescriptor->getPhysicalSegment(0, &segment,
 	    kIOMemoryMapperNone);
 	if ((physical == 0) || (segment < PAGE_SIZE) ||
@@ -10622,11 +10630,6 @@ Gta4lEmmcBlock::dmaAllocate()
 		return false;
 	}
 	dmaTablePhysical = (uint32_t)physical;
-	if (dmaTableDescriptor->prepare(kIODirectionOut) != kIOReturnSuccess) {
-		dmaRelease();
-		return false;
-	}
-	dmaTablePrepared = true;
 	if (dmaBufferDescriptor->prepare(kIODirectionIn) != kIOReturnSuccess) {
 		dmaRelease();
 		return false;
@@ -12249,16 +12252,17 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 		*status = kIOReturnBadArgument;
 		return true;
 	}
-	count = gta4l_emmc_block_verify_spans(imageBytes, start, end,
-	    verifySpans, GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);
-	if (count == 0u) {
-		*status = kIOReturnBadArgument;
-		return true;
-	}
 	IOLockLock(verifyLock);
 	if (state->ready == 0u) {
 		IOLockUnlock(verifyLock);
 		*status = kIOReturnNoMedia;
+		return true;
+	}
+	count = gta4l_emmc_block_verify_spans(imageBytes, start, end,
+	    verifySpans, GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);
+	if (count == 0u) {
+		IOLockUnlock(verifyLock);
+		*status = kIOReturnBadArgument;
 		return true;
 	}
 	/* The spans are contiguous and 4 KiB aligned. Read as many spans as
@@ -12310,10 +12314,22 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 				    kIOReturnIOError;
 				if (lifetimeRootFailure(false, blockNumber,
 				    *status)) {
+					uint32_t retryCount;
+
 					IOLockLock(verifyLock);
 					if (state->ready == 0u) {
 						IOLockUnlock(verifyLock);
 						*status = kIOReturnNoMedia;
+						return true;
+					}
+					retryCount =
+					    gta4l_emmc_block_verify_spans(
+					    imageBytes, start, end,
+					    verifySpans,
+					    GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);
+					if (retryCount != count) {
+						IOLockUnlock(verifyLock);
+						*status = kIOReturnBadArgument;
 						return true;
 					}
 					continue;
@@ -12359,6 +12375,15 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 			copyEnd = (end <
 			    verifySpans[index].start + verifySpans[index].bytes) ?
 			    end : verifySpans[index].start + verifySpans[index].bytes;
+			if ((copyStart < start) ||
+			    (copyStart < verifySpans[index].start) ||
+			    (copyEnd <= copyStart) ||
+			    ((copyEnd - start) >
+			    (uint64_t)buffer->getLength())) {
+				IOLockUnlock(verifyLock);
+				*status = kIOReturnBadArgument;
+				return true;
+			}
 			if (buffer->writeBytes((IOByteCount)(copyStart - start),
 			    spanData + (copyStart - verifySpans[index].start),
 			    (IOByteCount)(copyEnd - copyStart)) !=
