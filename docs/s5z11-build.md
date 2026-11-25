@@ -1,7 +1,10 @@
 # S5z11 host candidate: recheck the lsd owner read, bound the summary
 
-Status: source, host seams and the kernel fixed point are recorded below.
-**Not flashed or hardware-booted.** S5z9 is consumed and its read-only close-out
+Status: **consumed.** One BOOT-only write to p69 on 2026-11-25 (see
+[Device write](#device-write-2026-11-25)); the owner boot produced the result in
+[S5z11 result](#s5z11-result). The source, host seams and kernel fixed point are
+recorded below. Superseded for new work by [docs/s5z12-build.md](s5z12-build.md).
+S5z9 is consumed and its read-only close-out
 passed on 2026-11-25 (full p69 `e3764697…`, protected partitions unchanged). Never
 reboot or reflash S5z8, S5z9 or S5z10 (S5z10 was never flashed, but it is
 superseded by this record).
@@ -129,3 +132,28 @@ One pre-authorized BOOT-only write to `/dev/block/mmcblk0p69` in TWRP 3.7.1
 
 One owner boot is now pending. Do not reboot or reflash twice.
 
+
+## S5z11 result
+
+Owner transcription of the panic screen after the S5z11 boot. This is not a
+serial capture. Fields are as transcribed.
+
+- `up=932 ready=295`.
+- `m1=2/1/R/2:100:lsd`: `lsd` busy in the sample window.
+- `l=8:0f4,0a2,101,n1` at both samples.
+- `lc=16/58`: 42 CPU seconds of `lsd` in the interval (a rise, so CPU was used).
+- `lo=10>s0aw`: the census named a workloop (0x10) waiter. The 0x0a user-lock
+  holder was not named, because the first 0x0a/0x10 thread won. S5z12 fixes this
+  preference ([docs/s5z12-build.md](s5z12-build.md)).
+- `data=16384/1195`: 1195 free blocks of 16384, about 4.7 MiB of the 64 MiB
+  Data seed. Data was nearly full, not empty.
+- One trap, not four: `brk X`, `mmaintenance/299 @ m:3ef8`. The 21H461
+  `mmaintenanced` binary (sha `bb35a6de…`) creates
+  `/private/var/mobile/Library/MemoryMaintenance` and traps when that `mkdir`
+  fails with an errno other than EEXIST. The errno is not on the panic line.
+- Memory: managed about 1,948 MiB; wired 332 MiB; active 405 MiB; inactive 254 MiB;
+  speculative 900 MiB; memory level 71%; no jetsam.
+
+Conclusion: the census still did not name the holder, and Data headroom is the
+leading, unproven explanation for the `mmaintenanced` trap. S5z12 is the next
+candidate. S5z11 is consumed and is not rebooted or reflashed.
