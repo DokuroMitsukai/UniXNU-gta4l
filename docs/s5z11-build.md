@@ -157,3 +157,21 @@ serial capture. Fields are as transcribed.
 Conclusion: the census still did not name the holder, and Data headroom is the
 leading, unproven explanation for the `mmaintenanced` trap. S5z12 is the next
 candidate. S5z11 is consumed and is not rebooted or reflashed.
+
+## Read-only close-out (passed, 2026-11-25)
+
+Device in recovery (TWRP 3.7.1_12-0_YFMARCO, battery 75%, userdata unmounted).
+Read-only: `dd` reads and `sha256sum` only. Measured against the S5z11
+post-write readback:
+
+- full p69 `46f236e5…` (match)
+- image region, 20,920 blocks: `52964a84…` (match)
+- first 4 KiB: `976410d3…` (match)
+- last image block `0c78f1b7…`, after-image block `ad7facb2…`, last partition
+  block `575bebc5…` (match; S5z11 wrote the same 20,920 blocks as S5z9, so the
+  outside-image blocks are unchanged from the S5z9 close-out)
+- recovery `14e11370…`, efs `51fa824c…`, sec_efs `3a265d58…` (match)
+- userdata manifest `3ddf4d4f…` and OS.vroot / SystemOS.vroot (match)
+
+Close-out verdict: PASS. S5z11 is closed out; never reboot or reflash it. The
+device is in the pre-write state for S5z12 (p69 = S5z11 post-write `46f236e5…`).
