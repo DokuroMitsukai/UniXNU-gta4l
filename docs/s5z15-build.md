@@ -1,8 +1,8 @@
 # S5z15 host candidate: fix the S5z14 verifySpans panic and the n1/ls edge cases
 
-Status: **host-qualified. Not flashed, not booted.** No device operation for
-this rung. S5z14 is consumed after one boot and is not booted again. A device
-write needs the owner's explicit go.
+Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
+recorded under [Device write](#device-write-2026-11-26). S5z14 is consumed after
+one boot and is not booted again. Do not reboot or reflash S5z15.
 
 ## Why this rung
 
@@ -117,14 +117,42 @@ logs).
 - Host results and device results are reported separately. This record has
   host results only.
 
-## Device gate (not started)
+## Device gate (completed)
 
-1. Read-only S5z14 close-out in TWRP: confirm full p69 `936a80c2…`, image
-   region `beea8c87…`, protected partitions, userdata manifest and both
-   vroots.
-2. The owner's explicit go, and a confirmation of the backup preference
-   (backups, or read-only hash verification only).
-3. Rerun preflash at the final `HEAD` if any commit moved it after step 1.
-4. One BOOT-only write to p69 with readback. Do not reboot the device.
+1. Read-only S5z14 close-out in TWRP passed: full p69 `936a80c2…`, image
+   region `beea8c87…`, first 4 KiB `b7aab3a1…`, boundary blocks, protected
+   partitions, userdata manifest and both vroots all matched.
+2. The owner gave the explicit go and confirmed read-only hash verification
+   again (no backups).
+3. Preflash was 42/42 at the final `HEAD` `4b48d7e`.
+4. One BOOT-only write to p69 with readback was performed. The device was
+   **not rebooted**.
 
-Do not reboot or reflash S5z8, S5z9, S5z10, S5z11, S5z12, S5z13 or S5z14.
+Do not reboot or reflash S5z8, S5z9, S5z10, S5z11, S5z12, S5z13, S5z14 or
+S5z15 before the owner boots it.
+
+## Device write (2026-11-26)
+
+Authorized by the owner. One BOOT-only write to `/dev/block/mmcblk0p69` in TWRP
+3.7.1 (battery 91% and charging, userdata unmounted).
+
+- The owner again chose read-only hash verification over backups. Pre-write
+  hashes matched the S5z14 post-write state: full p69 `936a80c2…`, image
+  region `beea8c87…`, first 4 KiB `b7aab3a1…`, after-image block `ad7facb2…`,
+  last partition block `575bebc5…`, recovery / efs / sec_efs and the userdata
+  manifest. The read-only S5z14 close-out had passed just before.
+- Preflash was 42/42 at `HEAD` `4b48d7e`.
+- The image was staged to the bridge and device and its hash checked
+  (`f98725c6…`). Exactly 20,920 blocks (85,688,320 bytes) were written with
+  `dd` and synced.
+- Post-write readback verified: image region `f98725c6…`, first 4 KiB
+  `eee83c65…`, last image block `0c78f1b7…`, after-image block `ad7facb2…`,
+  last partition block `575bebc5…`, full p69 `6b19cdc4…` (the expected value:
+  the S5z15 image plus the read-only pre-write tail), protected partitions
+  and userdata manifest unchanged.
+- Staging files were removed from device and bridge. The device was **not
+  rebooted**.
+- Record: `out/gta4l/ram-root-emmc-s5z15-owner-read-evidence/flash-record.json`
+  (gitignored).
+
+One owner boot is pending. Do not reboot or reflash twice.
