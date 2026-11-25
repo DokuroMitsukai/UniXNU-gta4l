@@ -96,3 +96,10 @@ gta4l-s5z12-diagnostics.patch
 # moves. The stack-overflow fix is in the package driver, not a kernel patch.
 # S5z12 label retained as a file, deselected.
 gta4l-s5z13-label.patch
+
+# S5z14: keep the S5z13 eMMC stack fix and 256 MiB seed. Add ln= (the lsd
+# non-waiting thread's user pc/lr) and ls= (Unix/Mach syscall and eMMC read
+# deltas) to decide whether lsd is seeding slowly or spinning.
+# S5z13 label retained as a file, deselected.
+gta4l-s5z14-diagnostics.patch
+gta4l-s5z14-label.patch

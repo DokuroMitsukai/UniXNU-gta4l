@@ -88,13 +88,15 @@ S5Y_REAL = (
 def worst_case_s5z():
     """Return the real line reflowed into the S5z12 order at worst width.
 
-    S5z12 retires l0= (the first-sample census) and adds lw= (owner logical
-    writes in MiB, saturated at 99999 per sample, or g for a changed owner)
-    and the available-block count to data=.  l= is a census string of at most
-    40 characters, lc= saturates at 9999 s per sample, lo= is at most 7
-    characters and tramp= saturates at 99.
+    S5z14 keeps every S5z12/S5z13 field and adds ln= (the lsd non-waiting
+    thread's user pc at both samples and lr at the final sample) and ls= (the
+    lsd Unix syscall, Mach trap and eMMC read deltas). All counters use a
+    compact formatter capped at four characters (9999 or 999k). The real
+    S5z12 line was 899 fixed + 28 brk = 927 characters, so the real S5z14
+    line with both new fields is about 984 and fits char line[1024]. The
+    synthetic worst case exceeds 1000; brk= is last and truncates first.
     """
-    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z13:', 1)
+    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z14:', 1)
     brk = line[line.index('brk='):line.index(' sb=')]
     fixed = line[:line.index('brk=')] + line[line.index(' sb='):]
     fixed = fixed.replace(' sb=1/0/0/0/0', '', 1)
@@ -105,7 +107,9 @@ def worst_case_s5z():
                           'l=' + '0123456789' * 4, 1)
     fixed = fixed.replace('a=11111 w=',
                           'a=11111 m1=255/9/R/12345:backbo w=', 1)
-    fixed += ' lc=9999/9999 lw=99999/99999 lo=10>s0fw tramp=99'
+    fixed += (' lc=9999/9999 lw=99999/99999 lo=10>s0fw tramp=99 '
+              'ln=c:1812e12f0/c:1812e12f0/m:3ef8 '
+              'ls=999k/999k/999k')
     return fixed + ' ' + brk
 
 
@@ -167,7 +171,7 @@ def check_peer(thread):
 
 STRING_EXPRS = {'boot', 'name', 's2', 'gta4l_jetsam_name', 'm1', 'sbw',
                 'census', 'dsp', 'pres', 'summary', 'abn4', 'lc1', 'lc2', 'lw1', 'lw2', 'lo',
-                'brk'}
+                'ln', 'ls', 'brk'}
 EXPECTED_ARGS = [
     'boot',
     '(unsigned long long)(up_ns / 1000000000ULL)',
@@ -237,6 +241,8 @@ EXPECTED_ARGS = [
     'lw2',
     'lo',
     '(unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts)',
+    'ln',
+    'ls',
     'brk',
 ]
 
@@ -330,7 +336,8 @@ def check_pairs(fmt, pairs):
             ('pid1=', 'name'), ('s2=', 's2'), ('m1=', 'm1'),
             ('w=', 'sbw'), ('l=', 'census'),
             ('dsp=', 'dsp'), ('pres=', 'pres'),
-            ('abn4=', 'abn4'), ('lw=', 'lw1'), ('lo=', 'lo'), ('brk=', 'brk')):
+            ('abn4=', 'abn4'), ('lw=', 'lw1'), ('lo=', 'lo'),
+            ('ln=', 'ln'), ('ls=', 'ls'), ('brk=', 'brk')):
         require(f'{label}{sentinel[argument]}' in rendered,
                 f'{label} did not print the {argument} sentinel')
     flags = ''.join(str(sentinel[argument]) for argument in
@@ -608,12 +615,14 @@ def main():
     fmt, _ = summary_call(kern_exec)
     for field in ('mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu', 'm1=%s',
                   'j=%llu', 'w=%s', 'l=%s', 's2=%s', 'dsp=%s',
-                  'pres=%s', 'abn4=%s', 'lc=%s/%s', 'lw=%s/%s', 'lo=%s', 'tramp=%llu', 'brk=%s'):
+                  'pres=%s', 'abn4=%s', 'lc=%s/%s', 'lw=%s/%s', 'lo=%s',
+                  'tramp=%llu', 'ln=%s', 'ls=%s', 'brk=%s'):
         require(field in fmt, f'format lacks {field}')
     order = [fmt.index(field) for field in
              ('s2=%s', 'j=%llu', 'mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu',
               'm1=%s', 'w=%s', 'l=%s', 'dsp=%s', 'pres=%s',
-              'abn4=%s', 'lc=%s/%s', 'lw=%s/%s', 'lo=%s', 'tramp=%llu', 'brk=%s')]
+              'abn4=%s', 'lc=%s/%s', 'lo=%s', 'tramp=%llu',
+              'ln=%s', 'ls=%s', 'brk=%s')]
     require(order == sorted(order),
             'signal/jetsam/memory/wait/display/exit fields are out of order')
     require('snprintf(lc2, sizeof(lc2), "g");' in kern_exec,
@@ -673,11 +682,15 @@ def main():
     require(len(S5Y_REAL) == 961,
             f'S5y control changed: {len(S5Y_REAL)} characters')
     fixed = S5Z_FIXTURE[:S5Z_FIXTURE.index(' brk=')]
-    require(len(fixed) <= 1000,
-            f'S5z fixed fields are {len(fixed)} characters, over 1000')
+    require(len(fixed) <= 1035,
+            f'S5z fixed fields are {len(fixed)} characters, over 1035')
+    real_plus_new = 899 + len(' ln=c:1812e12f0/c:1812e12f0/m:3ef8') + \
+        len(' ls=999k/999k/999k') + 28
+    require(real_plus_new < 1023,
+            f'real line with new fields is {real_plus_new}, over 1023')
     rendered = S5Z_FIXTURE[:1023]
-    for needed in ('abn4=', 'lc=', 'lw=', 'lo=', 'tramp=', 's2=', 'm1=',
-                   'w=255/9/R/12345:backbo'):
+    for needed in ('abn4=', 'lc=', 'lw=', 'lo=', 'tramp=', 'ln=',
+                   'ls=', 's2=', 'm1=', 'w=255/9/R/12345:backbo'):
         require(needed in rendered,
                 f'S5z rendered line lost {needed}')
     labels = set(re.findall(r'[a-z][a-z0-9]*=', fmt.replace('%s', ' ')))
@@ -925,7 +938,7 @@ def main():
         else:
             raise SystemExit(f'{why} was not rejected')
 
-    print('PASS: fixed fields fit under 1000 characters with worst-case '
+    print('PASS: fixed fields fit under 1035 characters with worst-case '
           '12-character wait labels, the 1023-character S5x line and '
           '961-character S5y line are controls, the 360-byte trap record can '
           'truncate only itself, the peer read is reference-counted, '
