@@ -86,3 +86,9 @@ gta4l-s5z9-label.patch
 # S5z10 label retained as a file, deselected.
 gta4l-census-owner-lock.patch
 gta4l-s5z11-label.patch
+
+# S5z12: the lsd user-lock holder is named before a workloop waiter (lo=), the
+# owner's logical writes in MiB (lw=), available Data blocks (data=), and the
+# first-sample census (l0=) is retired to make room.  S5z11 is consumed.
+gta4l-s5z12-diagnostics.patch
+gta4l-s5z12-label.patch
