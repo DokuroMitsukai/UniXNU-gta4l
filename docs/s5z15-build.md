@@ -96,7 +96,7 @@ logs).
 | Compiled stack | verified read has no per-read memory wiring calls |
 | Payload | `0e6ab4e2…`, 83,886,080 bytes; packed kernel `4ffc8651…`; ramdisk = grown Data seed `ce13aaf5…`; same arguments, trust cache and additions as S5z14 |
 | BOOT | `ffe8d448…` (85,688,320 bytes), first 4 KiB `961924be…`; packaged against the pinned v5 baseline; **18/18** checks; only the ramdisk differs |
-| Preflash | **42/42** gates pass at `git_head` `6856c08`; report `out/gta4l/ram-root-emmc-s5z15-owner-read-evidence/preflash-report.json`, SHA-256 prefix `4904af07`. Rerun at the final `HEAD` before any device write. |
+| Preflash | **42/42** gates pass at `git_head` `6856c08` (report prefix `4904af07`) and again at `61e1e2d` (report prefix `72079866`), both in `out/gta4l/ram-root-emmc-s5z15-owner-read-evidence/preflash-report.json`. Rerun at the final `HEAD` before any device write. |
 
 ## Limits (stated, not hidden)
 
