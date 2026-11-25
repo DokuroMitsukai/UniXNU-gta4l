@@ -1,9 +1,9 @@
 # S5z14 host candidate: locate lsd's active thread and measure syscall/eMMC progress
 
-Status: **host-qualified. Not flashed, not booted.** No device operation for this
-rung. S5z12 is consumed after two boots and is not booted again. The unflashed
-S5z13 eMMC stack fix is carried forward here. A device write needs the owner's
-explicit go.
+Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
+recorded under [Device write](#device-write-2026-11-25). S5z12 is consumed after
+two boots and is not booted again. The unflashed S5z13 eMMC stack fix is carried
+forward here. Do not reboot or reflash S5z14.
 
 ## Why this rung
 
@@ -116,8 +116,35 @@ Run by `out/gta4l/s5z14-host-qualification-20261125/` (gitignored drivers and lo
    after the previous close-out. Confirm full p69 `565f33b5…`, image region
    `e48c5f6e…`, protected partitions and userdata manifest.
 2. Verified backups of efs, sec_efs and the current BOOT (`boot-before-s5z14.img`).
-3. The owner's explicit go, then one BOOT-only write to p69 with readback. Do not
+3. Rerun preflash at the final `HEAD` if any commit moved it after step 1.
+4. The owner's explicit go, then one BOOT-only write to p69 with readback. Do not
    reboot the device.
 
 No device write has been made. Do not reboot or reflash S5z8, S5z9, S5z10,
 S5z11, S5z12 or S5z13.
+
+## Device write (2026-11-25)
+
+Authorized by the owner. One BOOT-only write to `/dev/block/mmcblk0p69` in TWRP
+3.7.1 (battery 100%, userdata unmounted).
+
+- The owner explicitly waived EFS/sec_efs/BOOT backups for this write. Pre-write
+  hashes were verified read-only instead: full p69 `565f33b5…`, image region
+  `e48c5f6e…`, first 4 KiB `7af594a6…`, after-image block `ad7facb2…`, last
+  partition block `575bebc5…`, recovery / efs / sec_efs and the userdata
+  manifest all matched. The second S5z12 read-only close-out had passed just
+  before.
+- Preflash was rerun at the final `HEAD` `8f6e907` (42/42 gates).
+- The image was staged to the bridge and device and its hash checked
+  (`beea8c87…`). Exactly 20,920 blocks (85,688,320 bytes) were written with
+  `dd` and synced.
+- Post-write readback verified: image region `beea8c87…`, first 4 KiB
+  `b7aab3a1…`, last image block `0c78f1b7…`, after-image block `ad7facb2…`, last
+  partition block `575bebc5…`, full p69 `936a80c2…` (the expected value: the
+  S5z14 image plus the read-only pre-write tail), protected partitions and
+  userdata manifest unchanged.
+- Staging files removed from device and bridge. The device was **not rebooted**.
+- Record: `out/gta4l/ram-root-emmc-s5z14-owner-read-evidence/flash-record.json`
+  (gitignored).
+
+One owner boot is pending. Do not reboot or reflash twice.
