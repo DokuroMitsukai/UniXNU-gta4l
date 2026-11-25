@@ -161,7 +161,7 @@
 +		snprintf(ls, sizeof(ls), "g/g/%s", de_buf);
  	}
  	snprintf(buffer, size,
- 	    "gta4l s5z14: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "gta4l s5z13: %sup=%llu ready=%llu pid1=%s pb=%d "
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
 @@ -1293,25 +1293,31 @@
