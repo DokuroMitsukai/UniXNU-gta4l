@@ -38,6 +38,29 @@ VERIFY_HARNESS = SIM / 'verify_harness.cpp'
 VERIFY_PROVIDER = SIM / 'verify_provider.c'
 VERIFIED_ROOT_KIT = UNIXNU / 'kits' / 'VerifiedRoot'
 
+def function_body(text, name):
+    marker = 'Gta4lEmmcBlock::' + name + '('
+    start = text.index(marker)
+    brace = text.index('{', start)
+    depth = 0
+    for index in range(brace, len(text)):
+        if text[index] == '{':
+            depth += 1
+        elif text[index] == '}':
+            depth -= 1
+            if depth == 0:
+                return text[brace:index + 1]
+    raise AssertionError('unterminated function ' + name)
+
+
+def dma_read_locked(text):
+    return function_body(text, 'dmaReadLocked')
+
+
+def verified_window_read(text):
+    return function_body(text, 'verifiedWindowRead')
+
+
 FORBIDDEN = [
     'gta4l_emmc_read_block',
     'sdhci',
@@ -1722,9 +1745,14 @@ ADAPTER_MUTATIONS = [
      'dma-success'),
     ('stack-dma-gate-dropped',
      [('\tIOLockLock(gate);\n'
-       '\tif (!online) {\n',
-       '\tif (!online) {\n')],
+       '\tif (!online) {\n'
+       '\t\tIOLockUnlock(gate);\n'
+       '\t\tcompletion->action(completion->target, completion->parameter,\n',
+       '\tif (!online) {\n'
+       '\t\tIOLockUnlock(gate);\n'
+       '\t\tcompletion->action(completion->target, completion->parameter,\n')],
      'dma-success'),
+
     ('stack-dma-counter-dropped',
      [('\t\tself->dmaRequests++;\n'
        '\t\tself->dmaBlocks += count;\n',
@@ -2341,23 +2369,23 @@ VERIFY_MUTATIONS = [
     ('group-one-span',
      [('\tgroupBytes = (uint32_t)(groupEnd - groupStart);\n',
        '\tgroupBytes = (uint32_t)(groupEnd - groupStart);\n'
-       '\tgroupBytes = spans[0].bytes;\n')],
+       '\tgroupBytes = verifySpans[0].bytes;\n')],
      'multi-span'),
     ('skip-verify',
      [('\t\t\tif (vr_verify_block(&state->view,\n'
-       '\t\t\t    spans[index].start /\n'
+       '\t\t\t    verifySpans[index].start /\n'
        '\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES,\n'
-       '\t\t\t    spanData, spans[index].bytes,\n'
+       '\t\t\t    spanData, verifySpans[index].bytes,\n'
        '\t\t\t    &vr_xnu_crypto) != VR_OK) {\n',
        '\t\t\tif (0) {\n')],
      'read-tamper'),
     ('wrong-block',
-     [('\t\t\t    spans[index].start /\n'
+     [('\t\t\t    verifySpans[index].start /\n'
        '\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES,\n'
-       '\t\t\t    spanData, spans[index].bytes,\n',
-       '\t\t\t    (spans[index].start / '
+       '\t\t\t    spanData, verifySpans[index].bytes,\n',
+       '\t\t\t    (verifySpans[index].start / '
        'GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES) + 1u,\n'
-       '\t\t\t    spanData, spans[index].bytes,\n')],
+       '\t\t\t    spanData, verifySpans[index].bytes,\n')],
      'load-and-read'),
     ('drop-offline-latch',
      [('\t\t\t\tstate->ready = 0u;\n'
@@ -2392,29 +2420,28 @@ VERIFY_MUTATIONS = [
        '\t\t\treturn kIOReturnNotWritable;\n'
        '\t\t}\n')],
      'write-refused'),
-    ('accept-missing-completion',
-     [('\t\t\tif ((result != kIOReturnSuccess) || !record.called ||\n'
-       '\t\t\t    (record.status != kIOReturnSuccess) ||\n'
-       '\t\t\t    (record.actual != groupBytes)) {\n',
+    ('accept-short-read',
+     [('\t\t\tif ((result != kIOReturnSuccess) ||\n'
+       '\t\t\t    (actual != groupBytes)) {\n',
        '\t\t\tif (result != kIOReturnSuccess) {\n')],
      'completion-skipped'),
     ('copy-before-verify',
-     [('\t\t\tif (vr_verify_block(&state->view,\n'       '\t\t\t    spans[index].start /\n'
+     [('\t\t\tif (vr_verify_block(&state->view,\n'       '\t\t\t    verifySpans[index].start /\n'
        '\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES,\n'
-       '\t\t\t    spanData, spans[index].bytes,\n'
+       '\t\t\t    spanData, verifySpans[index].bytes,\n'
        '\t\t\t    &vr_xnu_crypto) != VR_OK) {\n',
-       '\t\t\tcopyStart = (start > spans[index].start) ?\n'
-       '\t\t\t    start : spans[index].start;\n'
-       '\t\t\tcopyEnd = (end < spans[index].start + '
-       'spans[index].bytes) ?\n'
-       '\t\t\t    end : spans[index].start + spans[index].bytes;\n'
+       '\t\t\tcopyStart = (start > verifySpans[index].start) ?\n'
+       '\t\t\t    start : verifySpans[index].start;\n'
+       '\t\t\tcopyEnd = (end < verifySpans[index].start + '
+       'verifySpans[index].bytes) ?\n'
+       '\t\t\t    end : verifySpans[index].start + verifySpans[index].bytes;\n'
        '\t\t\t(void)buffer->writeBytes((IOByteCount)(copyStart - start),\n'
-       '\t\t\t    spanData + (copyStart - spans[index].start),\n'
+       '\t\t\t    spanData + (copyStart - verifySpans[index].start),\n'
        '\t\t\t    (IOByteCount)(copyEnd - copyStart));\n'
        '\t\t\tif (vr_verify_block(&state->view,\n'
-       '\t\t\t    spans[index].start /\n'
+       '\t\t\t    verifySpans[index].start /\n'
        '\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES,\n'
-       '\t\t\t    spanData, spans[index].bytes,\n'
+       '\t\t\t    spanData, verifySpans[index].bytes,\n'
        '\t\t\t    &vr_xnu_crypto) != VR_OK) {\n')],
      'read-tamper'),
     ('lifetime-no-recovery',
@@ -2627,8 +2654,14 @@ def check_adapter_source():
     assert 'dmaTableDescriptor->prepare(kIODirectionOut)' in adapter and \
         'dmaBufferDescriptor->prepare(kIODirectionIn)' in adapter and \
         'dmaTableDescriptor->complete(kIODirectionOut)' in adapter and \
-        'dmaBufferDescriptor->complete(kIODirectionIn)' in adapter, \
-        'DMA bounce descriptors must be prepared and completed'
+        'dmaBufferDescriptor->complete(kIODirectionIn)' in adapter and \
+        'dmaTablePrepared' in adapter and 'dmaBufferPrepared' in adapter, \
+        'DMA bounce descriptors must be prepared once and completed once'
+    assert 'dmaTableDescriptor->prepare' not in dma_read_locked(adapter) and \
+        'dmaBufferDescriptor->prepare' not in dma_read_locked(adapter) and \
+        'dmaTableDescriptor->complete' not in dma_read_locked(adapter) and \
+        'dmaBufferDescriptor->complete' not in dma_read_locked(adapter), \
+        'DMA descriptors must not be prepared or completed per read'
     assert 'kIOStorageAccessReaderWriter' not in adapter, \
         'report media must never request writer access'
     assert '->write(' not in adapter and 'IOStorage::write' not in adapter, \
@@ -2910,6 +2943,22 @@ def check_adapter_source():
         'a published window must verify every span and latch a mismatch'
     assert 'verifiedWindowRead(buffer, blockNumber, nblks' in adapter, \
         'the window role must route reads through the verified path'
+    verified = verified_window_read(adapter)
+    assert 'IOMemoryDescriptor::withAddress' not in verified and \
+        'descriptor->prepare' not in verified and \
+        'ownerReadInto(verifiedSpan' in verified, \
+        'verified read must use the internal kernel-buffer read'
+    assert 'spans[GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS]' not in verified and \
+        'verifySpans[' in verified, \
+        'verify spans must live on the object, not the stack'
+    assert 'requestKernelBytes - offset' in function_body(
+        adapter, 'copyOutCallback') and \
+        'memcpy(self->requestKernelBuffer + offset' in function_body(
+        adapter, 'copyOutCallback'), \
+        'kernel-buffer copy-out must reject an out-of-range offset or length'
+    assert 'gta4l_test_owner_read_into_hook' in ADAPTER_SUPPORT.read_text() and \
+        'gta4l_test_owner_read_into_hook' in VERIFY_HARNESS.read_text(), \
+        'the host seam must stand in for the internal owner read'
     assert 'GTA4L_EMMC_BLOCK_HOST_VERIFY' in adapter and \
         'Gta4lEmmcBlockHostSha384.h' in adapter and \
         'gta4l_test_owner_read_hook' in adapter, \

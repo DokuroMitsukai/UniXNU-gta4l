@@ -94,7 +94,7 @@ def worst_case_s5z():
     40 characters, lc= saturates at 9999 s per sample, lo= is at most 7
     characters and tramp= saturates at 99.
     """
-    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z12:', 1)
+    line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z13:', 1)
     brk = line[line.index('brk='):line.index(' sb=')]
     fixed = line[:line.index('brk=')] + line[line.index(' sb='):]
     fixed = fixed.replace(' sb=1/0/0/0/0', '', 1)
@@ -925,7 +925,7 @@ def main():
         else:
             raise SystemExit(f'{why} was not rejected')
 
-    print('PASS: S5z11 fixed fields fit under 1000 characters with worst-case '
+    print('PASS: fixed fields fit under 1000 characters with worst-case '
           '12-character wait labels, the 1023-character S5x line and '
           '961-character S5y line are controls, the 360-byte trap record can '
           'truncate only itself, the peer read is reference-counted, '
