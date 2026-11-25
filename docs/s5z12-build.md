@@ -3,8 +3,11 @@
 Status: **consumed; read-only close-out passed.** Flashed once (BOOT-only, p69) on
 2026-11-25 and booted once; the boot panicked from a kernel stack overflow. See
 [S5z12 result](#s5z12-result) and [Device write](#device-write-2026-11-25).
-S5z11 is consumed and is not rebooted or reflashed. Do not reboot or reflash
-S5z12. Superseded for new work by `docs/s5z13-build.md` once that rung exists.
+S5z11 is consumed and is not rebooted or reflashed. **Booted twice**:
+boot #1 hit the kernel stack overflow below; boot #2 bypassed it and reached
+the full 933 s deadline summary. See [S5z12 second boot](#s5z12-second-boot-2026-11-25).
+Do not boot or reflash S5z12 again. Superseded for new work by
+`docs/s5z14-build.md`.
 
 ## Why this rung
 
@@ -216,3 +219,50 @@ both vroots.
 
 Close-out verdict: PASS. S5z12 is closed out; never reboot or reflash it. The
 device is in the pre-write state for S5z13 (p69 = S5z12 post-write `565f33b5…`).
+
+## S5z12 second boot (2026-11-25)
+
+Owner photo of the `gta4l s5z12:` deadline line from a second boot of the same
+image. This boot did **not** hit the stack overflow above.
+
+```
+gta4l s5z12: up=933 ready=297 pid1=launchd pb=1 ram=86/5327/0 emmc=220633
+vrfy=1029919 np=162 bad=0 sr=1/3/0/0/54 union=1/14809021 ex=3/388 xh=261
+ns=1/2/8/9/o=0/0/0/0/127 s2=none j=0/0/0/-1/none mem=1234/110710/0 ml=67
+pg=127707/70074/181238 m0=603/944/102696/0 a=11111 m1=2/1/R/2:97:lsd
+w=2/1/R/2:97:lsd,2/1/S l=8:0f4,0a2,101,n1 dsp=10/0/1/1/1/1/0 1200x2000 s0/1
+p0/0 w0/0/0 f0 v0/60/0/0/0/1/0 c=5/0 n=5 C55:backboar:0:15/12 F57/2c7 L50/2c7
+C90:MobileGe:0:2/1 F28/2f0 L28/2f0 +3 h=4:0/0,5:0/0,6:1/0,72:0/0,79:2/2,
+12:1/1,15:1/1,22:1/1,27:1/1,28:1/1,29:1/1,33:1/1,8:2/0,88:1/0+4
+aks=3/0/0/108/505/8 f31=167:profiled/8/e00002c7 w=11/0/3/0 u=104/494/8
+pres=cd1/la1/cs1/loc0/ids0/kbd1 data=65536/24088/24088 owner-root: trust=1
+apple=80 decision=1 accepted=1 ro=1 drv=online=1 win=2 errors=0 recov=0
+offline=0 mount=1 abn4=IOMFB_FDR_Lo/82/256/0/0;prng_seedctl/21/3328/0/
+lc=15/51 lw=2/2 lo=0a>n tramp=0 brk=SB:none;LA:none;X:none @kern_exec.c:9283
+```
+
+Footer: `pages=0x79bcf`, `free=0x4d2` (about 4.8 MiB).
+
+| Field | S5z11 (64 MiB) | This boot (256 MiB) | Reading |
+| --- | --- | --- | --- |
+| `data=` | `16384/1195` | `65536/24088/24088` | 161.9 MiB written to Data, 94.1 MiB free (`bfree == bavail`) |
+| `brk=` | 1 `mmaintenance` trap | `SB:none;LA:none;X:none` | Zero traps system-wide; `s2=none` (no signal exits) |
+| `ml` / `j` | 71% / 0 jetsam | 67% / 0 jetsam | 256 MiB sparse Data seed is RAM-safe |
+| `m1` / `w` | `2/1/R/2:100:lsd` | `2/1/R/2:97:lsd` | SpringBoard still waits on lsd's state-2 reply for 363 s |
+| `l` | `8:0f4,0a2,101,n1` | same | Same 8-thread shape; one non-waiting `n1` thread |
+| `lc` | `16/58` (+42 s / 330 s) | `15/51` (+36 s / 363 s) | lsd burns ~10% of one core continuously |
+| `lw` | — | `2/2` (0 MiB delta) | lsd is **not** the 161.9 MiB Data writer |
+| `lo` | `10>s0aw` | `0a>n` | First 0x0a waiter has no turnstile inheritor |
+| `emmc` / `vrfy` | — | `220633` / `1029919` | ~4.1 GiB verified reads, zero errors |
+
+Conclusion: the 256 MiB Data seed eliminated the `mmaintenanced` trap and the
+space exhaustion, but SpringBoard is still blocked on lsd and lsd is not
+writing Data. The `lo=0a>n` wait is `UL_COMPARE_AND_WAIT*` in
+`bsd/kern/sys_ulock.c:534-553`: `set_owner == false`, so the turnstile has no
+inheritor (`TURNSTILE_INHERITOR_NULL`); this is a non-owner-tracked wait such as
+a `dispatch_once` or rwlock gate, not an `os_unfair_lock`. Only the first of
+lsd's two 0x0a waiters (`0a2`) was inspected.
+
+S5z12 is consumed after two boots. Never reboot or reflash it. The next
+candidate is S5z14, which adds a probe of lsd's non-waiting thread while
+keeping this Data seed and the S5z13 driver stack-overflow fix.

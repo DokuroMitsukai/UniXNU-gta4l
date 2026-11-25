@@ -1,8 +1,12 @@
 # S5z13 host candidate: remove per-read memory wiring from the verified read
 
-Status: **host-qualified. Not flashed, not booted.** No device operation for this
-rung. S5z12 is consumed and is not rebooted or reflashed. A device write needs
-the owner's explicit go.
+Status: **superseded, never flashed.** Do not flash `boot-s5z13.img`
+(`c37bc5b9…`): its kernel diagnostics are identical to S5z12, and S5z12 boot #2
+already produced the deadline summary. It was host-qualified (preflash 41/41
+at `583bd48`) but is not a useful next boot. Its eMMC driver stack-overflow
+fix (`6afdfe7`, `e09ff84`) is kept in the tree and carried into
+[docs/s5z14-build.md](s5z14-build.md). No device operation was performed for
+this rung.
 
 ## Why this rung
 
