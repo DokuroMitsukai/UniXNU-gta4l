@@ -1,9 +1,8 @@
 # S5z19: lsd fault capture on the 2400 s boot
 
-Status: **host-built and gated; not flashed.** S5z18 is consumed (see
-`docs/s5z18-build.md`). No device write; the bridge host was off during this
-pass. Do not flash S5z19 without a fresh owner go and a read-only preflight
-against the S5z18 BOOT state (p69 `44ec4aad…`).
+Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
+recorded under [Device write](#device-write-2026-11-26). S5z18 is consumed (see
+`docs/s5z18-build.md`). Do not reboot or reflash S5z19.
 
 ## Why this rung
 
@@ -60,6 +59,19 @@ after the S5z17 patches. The six-patch stack reproduces the built sources.
   delivery coverage before changing anything else.
 - **Abort without a fatal exit:** not a crash.
 - **No recurrence:** record it; absence of a repeat does not refute S5z18.
+
+## Device write (2026-11-26)
+
+Authorized by the owner, read-only hash verification. TWRP 3.7.1, battery 96%
+charging, userdata unmounted.
+
+- Preflight matched S5z18: full p69 `44ec4aad…`, image `7ac121dd…`, first
+  4 KiB `0e41dd57…`, boundaries, RECOVERY/EFS/sec_efs, manifest.
+- Bridge and device copies hashed `6768b36c…`; 20,920 blocks written and
+  synced.
+- Readback: image `6768b36c…`, first 4 KiB `6a55afd7…`, full p69
+  `1d23635e…` (predicted image plus tail), protected partitions and manifest
+  unchanged. Staging removed; not rebooted.
 
 ## Limits
 
