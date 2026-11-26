@@ -154,7 +154,7 @@ def check_format(patch):
     """Return only for the S5z15 label, order and bounded tail."""
     patch = joined_literals(patch)
     require(any(l in patch for l in ('gta4l s5z15:', 'gta4l s5z16:',
-                                          'gta4l s5z17:')),
+                                          'gta4l s5z17:', 'gta4l s5z19:')),
             'panic label is not s5z15-s5z17')
     require('char dsp[608]' in patch and 'char pres[96]' in patch,
             'display/presence buffer caps changed')
@@ -183,7 +183,7 @@ def test_sample_tail():
     for label in (b'gta4l s5z6:', b'gta4l s5z7:', b'gta4l s5z8:',
                   b'gta4l s5z9:', b'gta4l s5z10:', b'gta4l s5z11:', b'gta4l s5z12:',
                   b'gta4l s5z13:', b'gta4l s5z14:', b'gta4l s5z15:', b'gta4l s5z16:',
-                  b'gta4l s5z17:'):
+                  b'gta4l s5z17:', b'gta4l s5z19:'):
         valid = label + fields
         require(check(valid), 'known sample/tail label rejected')
         for field in (b'm1=%s ', b'tramp=%llu ln=%s ls=%s bs=%s tl=%s sbo=%s brk=%s'):
@@ -191,7 +191,7 @@ def test_sample_tail():
                     'missing sample/tail field accepted')
     for label in (b'', b'gta4l s5z:', b'gta4l s5za:', b'gta4l s5z100:',
                   b'gta4l s5z110:', b'gta4l s5z120:', b'gta4l s5z130:', b'gta4l s5z140:',
-                  b'gta4l s5z150:', b'gta4l s5z160:', b'gta4l s5z170:'):
+                  b'gta4l s5z150:', b'gta4l s5z160:', b'gta4l s5z170:', b'gta4l s5z190:'):
         require(not check(label + fields), 'unknown sample/tail label accepted')
 
 

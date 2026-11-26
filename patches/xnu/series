@@ -123,3 +123,8 @@ gta4l-s5z16-label.patch
 # timeline publication, SpringBoard turnstile inheritor sbo=, 600/128 tables.
 gta4l-s5z17-diagnostics.patch
 gta4l-s5z17-label.patch
+
+# S5z19: bounded lsd EL0 fault capture at the unresolved abort boundary and an
+# lsd exit record, reported on a second deadline line (fa=, xe=). Label patch.
+gta4l-s5z19-diagnostics.patch
+gta4l-s5z19-label.patch

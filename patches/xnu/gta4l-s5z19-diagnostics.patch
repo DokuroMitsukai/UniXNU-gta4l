@@ -1,0 +1,218 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5186,6 +5186,53 @@
+ static int gta4l_jetsam_pid = -1;
+ static uint64_t gta4l_jetsam_code;
+ /* Last OS_REASON_SIGNAL exit; osr_code carries the signal number. */
++/* S5z19: last lsd exit and a bounded fault line for the deadline. */
++static int gta4l_lsd_exit_used;
++static int gta4l_lsd_exit_pid;
++static int gta4l_lsd_exit_version;
++static int gta4l_lsd_exit_status;
++static int gta4l_lsd_exit_ns;
++static uint64_t gta4l_lsd_exit_code;
++static uint64_t gta4l_lsd_exit_count;
++
++void
++gta4l_note_lsd_exit(int pid, int version, int status, int ns, uint64_t code)
++{
++	gta4l_lsd_exit_used = 1;
++	gta4l_lsd_exit_pid = pid;
++	gta4l_lsd_exit_version = version;
++	gta4l_lsd_exit_status = status;
++	gta4l_lsd_exit_ns = ns;
++	gta4l_lsd_exit_code = code;
++	__atomic_fetch_add(&gta4l_lsd_exit_count, 1, __ATOMIC_RELAXED);
++}
++
++void
++gta4l_lsd_exit_summary(char *out, size_t size)
++{
++	if (!gta4l_lsd_exit_used) {
++		snprintf(out, size, "-");
++		return;
++	}
++	snprintf(out, size, "%llu:%d:%d/%d/%llx",
++	    (unsigned long long)__atomic_load_n(&gta4l_lsd_exit_count,
++	    __ATOMIC_RELAXED), gta4l_lsd_exit_pid, gta4l_lsd_exit_status,
++	    gta4l_lsd_exit_ns,
++	    (unsigned long long)(gta4l_lsd_exit_code & 0xffffffffULL));
++}
++
++void
++gta4l_fault_line(char *out, size_t size)
++{
++	extern void gta4l_lsd_fault_summary(char *, size_t);
++	extern void gta4l_lsd_exit_summary(char *, size_t);
++	char fa[96] = "-", xe[48] = "-";
++
++	gta4l_lsd_fault_summary(fa, sizeof(fa));
++	gta4l_lsd_exit_summary(xe, sizeof(xe));
++	snprintf(out, size, "gta4l s5z19: fa=%s xe=%s", fa, xe);
++}
++
+ static char gta4l_sig_last_name[32] = "none";
+ static int gta4l_sig_last_pid = -1;
+ static uint64_t gta4l_sig_last_code;
+@@ -9747,7 +9794,7 @@
+ 		snprintf(sbo, sizeof(sbo), "-/%s", sbo2);
+ 	}
+ 	snprintf(buffer, size,
+-	    "gta4l s5z17: %sup=%llu ready=%llu pid1=%s pb=%d "
++	    "gta4l s5z18: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+ 	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
+ 	    "ex=%llu/%llu xh=%llu "
+@@ -9813,10 +9860,12 @@
+     thread_call_param_t p1 __unused)
+ {
+ 	char line[1280];
++	char faults[192];
+ 
+ 	gta4l_deadline_context = 1;
+ 	gta4l_build_summary(line, sizeof(line));
+-	panic("%s", line);
++	gta4l_fault_line(faults, sizeof(faults));
++	panic("%s\n%s", line, faults);
+ }
+ #endif
+ 
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1356,6 +1356,127 @@
+ 	__atomic_fetch_add(&site->count, 1, __ATOMIC_RELAXED);
+ }
+ 
++/* S5z19: bounded record of unresolved EL0 aborts offered to exception
++ * delivery. Only lsd is captured; normal faults, recovered faults and
++ * emulated alignment faults return before this point. */
++#define GTA4L_FAULT_ADDR_MAX 12
++struct gta4l_lsd_fault {
++	boolean_t used;
++	uint64_t count;
++	uint64_t first_uptime;
++	int first_pid;
++	uint64_t last_uptime;
++	int last_pid;
++	char pc[GTA4L_FAULT_ADDR_MAX];
++	char lr[GTA4L_FAULT_ADDR_MAX];
++	char far[GTA4L_FAULT_ADDR_MAX];
++	uint32_t esr;
++	uint64_t code;
++	uint64_t sr_base, sr_size, sr_slide, mh;
++};
++static struct gta4l_lsd_fault gta4l_lsd_fault;
++
++static void
++gta4l_format_fault_addr(char *dst, size_t size, uint64_t addr,
++    uint64_t sr_base, uint64_t sr_size, uint64_t sr_slide, uint64_t mh)
++{
++	if (sr_size != 0 && addr >= sr_base && addr - sr_base < sr_size) {
++		snprintf(dst, size, "c:%llx",
++		    (unsigned long long)(addr - sr_slide));
++	} else if (mh != 0 && addr >= mh && addr - mh < GTA4L_MAIN_IMAGE_WINDOW) {
++		snprintf(dst, size, "m:%llx", (unsigned long long)(addr - mh));
++	} else {
++		snprintf(dst, size, "a:%llx", (unsigned long long)addr);
++	}
++}
++
++/* FAR is masked unless it is small or maps into the shared cache/main image;
++ * unrelated raw addresses are not published. */
++static void
++gta4l_format_fault_far(char *dst, size_t size, uint64_t far, boolean_t valid,
++    uint64_t sr_base, uint64_t sr_size, uint64_t sr_slide, uint64_t mh)
++{
++	if (!valid) {
++		snprintf(dst, size, "-");
++	} else if (far == 0) {
++		snprintf(dst, size, "0");
++	} else if (far < 0x1000) {
++		snprintf(dst, size, "s:%llx", (unsigned long long)far);
++	} else if (sr_size != 0 && far >= sr_base && far - sr_base < sr_size) {
++		snprintf(dst, size, "c:%llx",
++		    (unsigned long long)(far - sr_slide));
++	} else if (mh != 0 && far >= mh && far - mh < GTA4L_MAIN_IMAGE_WINDOW) {
++		snprintf(dst, size, "m:%llx", (unsigned long long)(far - mh));
++	} else {
++		snprintf(dst, size, "x");
++	}
++}
++
++void
++gta4l_note_lsd_fault(arm_saved_state_t *state, uint32_t esr, uint64_t far,
++    uint64_t code, boolean_t far_valid)
++{
++	extern char *proc_best_name(struct proc *);
++	extern int proc_getpid(struct proc *);
++	extern volatile uint64_t gta4l_brk_sr_base;
++	extern volatile uint64_t gta4l_brk_sr_size;
++	extern volatile uint64_t gta4l_brk_sr_slide;
++	struct gta4l_lsd_fault *f = &gta4l_lsd_fault;
++	struct proc *p = current_proc();
++	task_t task;
++	char *name;
++	uint64_t ns = 0;
++	int pid;
++
++	if ((p == NULL) || (state == NULL) || !is_saved_state64(state)) {
++		return;
++	}
++	name = proc_best_name(p);
++	if (name == NULL || strcmp(name, "lsd") != 0) {
++		return;
++	}
++	task = current_task();
++	pid = proc_getpid(p);
++	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++	if (!f->used) {
++		f->used = TRUE;
++		f->first_uptime = ns;
++		f->first_pid = pid;
++	}
++	f->last_uptime = ns;
++	f->last_pid = pid;
++	f->esr = esr;
++	f->code = code;
++	f->sr_base = gta4l_brk_sr_base;
++	f->sr_size = gta4l_brk_sr_size;
++	f->sr_slide = gta4l_brk_sr_slide;
++	f->mh = (task != TASK_NULL) ? task->mach_header_vm_address : 0;
++	gta4l_format_fault_addr(f->pc, sizeof(f->pc),
++	    (uint64_t)get_saved_state_pc(state), f->sr_base, f->sr_size,
++	    f->sr_slide, f->mh);
++	gta4l_format_fault_addr(f->lr, sizeof(f->lr),
++	    (uint64_t)get_saved_state_lr(state), f->sr_base, f->sr_size,
++	    f->sr_slide, f->mh);
++	gta4l_format_fault_far(f->far, sizeof(f->far), far, far_valid,
++	    f->sr_base, f->sr_size, f->sr_slide, f->mh);
++	__atomic_fetch_add(&f->count, 1, __ATOMIC_RELAXED);
++}
++
++void
++gta4l_lsd_fault_summary(char *out, size_t size)
++{
++	struct gta4l_lsd_fault *f = &gta4l_lsd_fault;
++
++	if (!f->used) {
++		snprintf(out, size, "-");
++		return;
++	}
++	snprintf(out, size, "%llu:%d>%d:%s/%s:%s:e:%08x:k:%llx",
++	    (unsigned long long)__atomic_load_n(&f->count, __ATOMIC_RELAXED),
++	    f->first_pid, f->last_pid, f->pc, f->lr, f->far, f->esr,
++	    (unsigned long long)(f->code & 0xffffffffULL));
++}
++
+ void
+ gta4l_note_user_breakpoint(uint64_t pc, uint64_t lr, uint32_t comment)
+ {
+@@ -1877,6 +1998,8 @@
+ 	}
+ #endif /* __has_feature(ptrauth_calls) */
+ 
++	gta4l_note_lsd_fault(state, esr, (uint64_t)fault_addr, codes[0],
++	    (ESR_EC(esr) == ESR_EC_DABORT_EL0) && is_vm_fault(fault_code));
+ 	boot_progress_user_abort(state, esr, fault_addr);
+ 	if (user_fault_in_self_restrict_mode(thread) &&
+ 	    task_is_jit_exception_fatal(get_threadtask(thread))) {
