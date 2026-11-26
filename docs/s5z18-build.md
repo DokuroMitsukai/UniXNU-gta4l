@@ -1,8 +1,8 @@
 # S5z18: one longer boot on the S5z17 kernel
 
-Status: **host-built and gated; not flashed.** S5z17 is consumed (see
-`docs/s5z17-build.md`). Do not flash S5z18 without a fresh owner go and a
-read-only preflight against the S5z17 BOOT state (p69 `0768b6ca…`).
+Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
+recorded under [Device write](#device-write-2026-11-26). S5z17 is consumed (see
+`docs/s5z17-build.md`). Do not reboot or reflash S5z18.
 
 ## Why this rung
 
@@ -46,6 +46,21 @@ The existing fields become progress checkpoints:
 | Same wait, `lw` grows, `bs` mix shifts | Still progressing; extend or add checkpoints |
 | Same wait, flat `lw`, same ratios, repeating PCs | Repeated scan/retry; add per-interval checkpoints and 398-specific ENOENT |
 | Data near full or new jetsam/exits | Long run hit a resource limit; address headroom first |
+
+## Device write (2026-11-26)
+
+Authorized by the owner, who again chose read-only hash verification over
+backups. One BOOT-only write to `/dev/block/mmcblk0p69` in TWRP 3.7.1
+(battery 96% and charging, userdata unmounted).
+
+- Preflight matched S5z17: full p69 `0768b6ca…`, image `ad026f2b…`, first
+  4 KiB `2ee78e15…`, boundaries, RECOVERY `14e11370…`, EFS `51fa824c…`,
+  sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`.
+- Bridge and device copies hashed `7ac121dd…`; exactly 20,920 blocks
+  (85,688,320 bytes) written and synced.
+- Readback: image `7ac121dd…`, first 4 KiB `0e41dd57…`, full p69
+  `44ec4aad…` (predicted image plus read-only tail), protected partitions and
+  manifest unchanged. Staging removed; not rebooted.
 
 ## Limits
 
