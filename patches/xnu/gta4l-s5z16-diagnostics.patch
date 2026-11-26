@@ -24,7 +24,7 @@
  static void
  gta4l_deadline_read(struct gta4l_deadline_sample *s)
  {
-@@ -8471,6 +8488,140 @@
+@@ -8471,6 +8488,207 @@
  	    &gta4l_first_sample.bb_hint, &gta4l_first_sample.bb_wait,
  	    &gta4l_first_sample.bb_class, NULL, NULL, 0, NULL, NULL);
  	gta4l_first_sample_valid = 1;
@@ -162,44 +162,113 @@
 +		snprintf(out + off, (off < size) ? size - off : 0,
 +		    ";r=%s;o=%s;e=%u:%s", r, o, err_top, a);
 +	}
++}
++
++/* S5z16: three saved-PC samples spaced between the first sample and the
++ * deadline. Each uses the armed owner identity; a mismatch is recorded as
++ * "g", never rebound. Only user PCs are kept, never stack memory. */
++#define GTA4L_TL_SLOTS 3
++struct gta4l_tl_sample {
++	unsigned int up;
++	int state;	/* 0 unset, 1 pc (may be "-"), 2 identity changed */
++	char pc[12];
++};
++static struct gta4l_tl_sample gta4l_tl[GTA4L_TL_SLOTS];
++/* Scheduled by load_init_program(); one call per slot. */
++static thread_call_t gta4l_tl_call[GTA4L_TL_SLOTS];
++
++static void
++gta4l_timeline_sample(thread_call_param_t p0, thread_call_param_t p1 __unused)
++{
++	unsigned int k = (unsigned int)(uintptr_t)p0;
++	struct gta4l_tl_sample *s;
++	struct gta4l_deadline_sample now;
++	char lr[12] = "-";
++	unsigned long long ns = 0, u = 0, m = 0;
++
++	if ((k == 0u) || (k > GTA4L_TL_SLOTS) ||
++	    (os_atomic_load(&gta4l_bsd_armed, acquire) == 0)) {
++		return;
++	}
++	s = &gta4l_tl[k - 1u];
++	gta4l_deadline_read(&now);
++	absolutetime_to_nanoseconds(now.uptime, &ns);
++	/* Clamped to five digits so the field always fits tl[64]. */
++	s->up = (ns / NSEC_PER_SEC > 99999ULL) ? 99999u :
++	    (unsigned int)(ns / NSEC_PER_SEC);
++	if (gta4l_owner_n1_syscalls(gta4l_bsd_pid, gta4l_bsd_version,
++	    s->pc, sizeof(s->pc), lr, sizeof(lr), &u, &m)) {
++		s->state = 1;
++	} else {
++		s->state = 2;
++		snprintf(s->pc, sizeof(s->pc), "-");
++	}
++}
++
++/* "<sec>:<pc>" per slot joined by "/", "-" when no slot is set. */
++static void
++gta4l_timeline_format(char *out, size_t size)
++{
++	unsigned int k;
++	size_t off = 0;
++
++	if (size == 0u) {
++		return;
++	}
++	out[0] = '\0';
++	for (k = 0; k < GTA4L_TL_SLOTS; k++) {
++		const struct gta4l_tl_sample *s = &gta4l_tl[k];
++
++		if (s->state == 0) {
++			continue;
++		}
++		off += snprintf(out + off, (off < size) ? size - off : 0,
++		    "%s%u:%s", (off != 0u) ? "/" : "", s->up,
++		    (s->state == 1) ? s->pc : "g");
++	}
++	if (off == 0u) {
++		snprintf(out, size, "-");
++	}
  }
  
  static int
-@@ -9136,6 +9287,7 @@
+@@ -9136,6 +9354,8 @@
  	char summary[192];
  	char abn4[48] = "none";
  	char ln[40] = "-", ls[20] = "-";
 +	char bs[80] = "-";
++	char tl[64] = "-";
  	char du_buf[5] = "-", dm_buf[5] = "-", de_buf[5] = "-";
  	char pc2[12] = "-", lr2[12] = "-";
  	unsigned long long du = 0, dm = 0, de = 0;
-@@ -9386,6 +9538,7 @@
+@@ -9386,6 +9606,8 @@
  		snprintf(ln, sizeof(ln), "g/%s/%s", pc2, lr2);
  		snprintf(ls, sizeof(ls), "g/g/%s", de_buf);
  	}
 +	gta4l_bsd_format(bs, sizeof(bs), sb_owner_pid, sb_owner_version);
++	gta4l_timeline_format(tl, sizeof(tl));
  	snprintf(buffer, size,
  	    "gta4l s5z15: %sup=%llu ready=%llu pid1=%s pb=%d "
  	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
-@@ -9401,7 +9554,7 @@
+@@ -9401,7 +9623,7 @@
  	    "data=%llu/%llu/%llu "
  	    "%s "
  	    "abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu "
 -	    "ln=%s ls=%s brk=%s",
-+	    "ln=%s ls=%s bs=%s brk=%s",
++	    "ln=%s ls=%s bs=%s tl=%s brk=%s",
  	    boot,
  	    (unsigned long long)(up_ns / 1000000000ULL),
  	    (unsigned long long)(ready_ns / 1000000000ULL), name, pbin,
-@@ -9439,7 +9592,7 @@
+@@ -9439,7 +9661,7 @@
  	    summary,
  	    abn4, lc1, lc2, lw1, lw2, lo,
  	    (unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts),
 -	    ln, ls, brk);
-+	    ln, ls, bs, brk);
++	    ln, ls, bs, tl, brk);
  }
  void gta4l_panic_suffix(char *, size_t);
  void
-@@ -9452,7 +9605,7 @@
+@@ -9452,7 +9674,7 @@
  gta4l_deadline_fire(thread_call_param_t p0 __unused,
      thread_call_param_t p1 __unused)
  {
@@ -208,6 +277,31 @@
  
  	gta4l_deadline_context = 1;
  	gta4l_build_summary(line, sizeof(line));
+@@ -9639,6 +9861,24 @@
+ 				    sample_deadline);
+ 				(void)thread_call_enter_delayed(fire_call,
+ 				    fire_deadline);
++				for (unsigned int k = 1u; k <= GTA4L_TL_SLOTS; k++) {
++					uint64_t tl_deadline;
++					uint32_t tl_at = early + (uint32_t)(
++					    ((uint64_t)(seconds - early) * k) /
++					    (GTA4L_TL_SLOTS + 1u));
++
++					if (gta4l_tl_call[k - 1u] == NULL) {
++						gta4l_tl_call[k - 1u] = thread_call_allocate(
++						    gta4l_timeline_sample,
++						    (thread_call_param_t)(uintptr_t)k);
++					}
++					if (gta4l_tl_call[k - 1u] != NULL) {
++						clock_interval_to_deadline(tl_at,
++						    NSEC_PER_SEC, &tl_deadline);
++						(void)thread_call_enter_delayed(
++						    gta4l_tl_call[k - 1u], tl_deadline);
++					}
++				}
+ 			}
+ 		}
+ 	}
 --- a/bsd/dev/arm/systemcalls.c
 +++ b/bsd/dev/arm/systemcalls.c
 @@ -227,6 +227,9 @@

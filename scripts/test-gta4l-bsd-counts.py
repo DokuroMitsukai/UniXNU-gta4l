@@ -139,6 +139,20 @@ int main(void) {
 		CHECK(strlen(out) < 80, "worst-case summary fits 80 bytes");
 		printf("INFO worst=%s len=%zu\n", out, strlen(out));
 	}
+	/* S5z16 timeline: slots print as sec:pc, identity loss as g, unset as -. */
+	gta4l_tl[0].state = 0; gta4l_tl[1].state = 0; gta4l_tl[2].state = 0;
+	gta4l_timeline_format(out, sizeof(out));
+	CHECK(strcmp(out, "-") == 0, "unset timeline reads dash");
+	gta4l_tl[0].up = 653; gta4l_tl[0].state = 1; strcpy(gta4l_tl[0].pc, "c:187e747a0");
+	gta4l_tl[1].up = 703; gta4l_tl[1].state = 2; strcpy(gta4l_tl[1].pc, "-");
+	gta4l_tl[2].up = 753; gta4l_tl[2].state = 1; strcpy(gta4l_tl[2].pc, "-");
+	gta4l_timeline_format(out, sizeof(out));
+	CHECK(strcmp(out, "653:c:187e747a0/703:g/753:-") == 0, "timeline lists pc, identity loss and empty pc");
+	gta4l_tl[0].up = 99999; gta4l_tl[1].up = 99999; gta4l_tl[2].up = 99999;
+	gta4l_tl[0].state = 1; gta4l_tl[1].state = 1; gta4l_tl[2].state = 1;
+	strcpy(gta4l_tl[0].pc, "c:fffffffff"); strcpy(gta4l_tl[1].pc, "c:fffffffff"); strcpy(gta4l_tl[2].pc, "c:fffffffff");
+	gta4l_timeline_format(out, sizeof(out));
+	CHECK(strlen(out) < 64, "worst-case timeline fits tl[64]");
 	printf("%s\n", fails ? "SEAM FAIL" : "SEAM PASS");
 	return fails ? 1 : 0;
 }
@@ -165,14 +179,21 @@ def decls(text):
     return text[start:text.index(end_marker, start) + len(end_marker)]
 
 
+def timeline_decls(text):
+    start = text.index('#define GTA4L_TL_SLOTS')
+    end = 'static struct gta4l_tl_sample gta4l_tl[GTA4L_TL_SLOTS];\n'
+    return text[start:text.index(end, start) + len(end)]
+
+
 def build_unit(kern_text):
     funcs = [
+        extract(kern_text, 'static void\ngta4l_timeline_format(char *out, size_t size)'),
         extract(kern_text, 'static void\ngta4l_format_compact(unsigned long long value'),
         extract(kern_text, 'static void\ngta4l_bsd_completion(unsigned int code, int error)'),
         extract(kern_text, 'static void\ngta4l_bsd_arm(int pid, int version)'),
         extract(kern_text, 'static void\ngta4l_bsd_format(char *out, size_t size, int pid, int version)'),
     ]
-    return HEADER + decls(kern_text) + '\n'.join(funcs) + DRIVER
+    return HEADER + decls(kern_text) + timeline_decls(kern_text) + '\n'.join(funcs) + DRIVER
 
 
 SANITIZE = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all']
@@ -231,8 +252,12 @@ def source_checks(source):
           sysc.count(hook) == 1)
     check('owner must be named lsd before arming',
           'if (strcmp(owner_name, "lsd") == 0) {' in kern)
-    check('bs= field sits before brk= and is the last-but-one argument',
-          '"ln=%s ls=%s bs=%s brk=%s",' in kern and 'ln, ls, bs, brk);' in kern)
+    check('bs= field sits after ls= and before the trap record',
+          '"ln=%s ls=%s bs=%s' in kern and 'bs=%s tl=%s brk=%s",' in kern)
+    check('timeline field sits between bs= and brk= and is passed in order',
+          '"ln=%s ls=%s bs=%s tl=%s brk=%s",' in kern and 'ln, ls, bs, tl, brk);' in kern)
+    check('timeline samples are clamped to five digits and scheduled between the samples',
+          '99999u :' in kern and 'GTA4L_TL_SLOTS + 1u' in kern)
     check('deadline panic line buffer is 1280 bytes',
           'char line[1280];' in kern and 'char line[1024];' not in kern)
     return results

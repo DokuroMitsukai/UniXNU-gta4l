@@ -1,23 +1,25 @@
-# S5z16 host candidate: bounded BSD completion counters
+# S5z16 host candidate: bounded BSD counters and a spaced-PC timeline
 
-Status: **host-built and gated for the counter step; not flashed; no device
-operation.** S5z15 is consumed (see `docs/s5z15-build.md`). Do not flash
-S5z16 without a fresh owner go and a read-only preflight against the full
-S5z15 BOOT state (p69 `6b19cdc4…`).
+Status: **host-built and gated; not flashed; no device operation.** S5z15 is
+consumed (see `docs/s5z15-build.md`). Do not flash S5z16 without a fresh owner
+go and a read-only preflight against the full S5z15 BOOT state (p69
+`6b19cdc4…`).
 
 ## Why this rung
 
 S5z15 showed SpringBoard waiting on an lsd state-2 reply while lsd used CPU
-and made syscalls. One saved PC/LR pair cannot say whether lsd is looping or
-doing bursts of work. S5z16 adds exact, bounded counts of BSD completions for
-the lsd owner so the next boot can separate a repeated failing call from
-productive work. The same boot also has to keep every existing diagnostic
-field.
+and made syscalls. S5z16 adds two things so the next boot can tell a retry
+loop from bursts of work:
+
+1. exact, bounded counts of BSD completions for the lsd owner;
+2. three extra saved-PC samples between the first sample and the deadline.
+
+Every existing diagnostic field is kept.
 
 ## Changes
 
-1. **Counter hook (`bsd/dev/arm/systemcalls.c`).** `unix_syscall_return()` calls
-   `gta4l_bsd_completion_hook(code, error)` after reading
+1. **Completion hook (`bsd/dev/arm/systemcalls.c`).** `unix_syscall_return()`
+   calls `gta4l_bsd_completion_hook(code, error)` after reading
    `uthread->syscall_code`. It is the single completion point for ARM BSD
    calls. Blocked calls finish through `uu_continuation`, which also calls
    `unix_syscall_return()`, so each call is counted once. The hook is NULL
@@ -25,59 +27,74 @@ field.
 2. **Arming (`bsd/kern/kern_exec.c`).** The first deadline sample arms the
    counters only when the SpringBoard state-2 owner's process name is `lsd`.
    Arming zeroes the counters and records the pid and pidversion. Counting is
-   filtered on the current proc's pid and pidversion, so a different process
-   or a reused pid is not counted.
+   filtered on the current proc's pid and pidversion, so another process or a
+   reused pid is not counted.
 3. **Bounded tables.** 512 code slots for completions and failures, 64 errno
-   buckets, and two unbucketed counters for out-of-range codes and errnos at
-   or above 64. Updates use relaxed atomic increments; the dispatch path takes
-   no lock and allocates nothing.
+   buckets, and two unbucketed counters. Updates are relaxed atomic
+   increments; the dispatch path takes no lock and allocates nothing.
 4. **Classification.** `ERESTART` counts as a completion and a restart, not a
    failure. `EJUSTRETURN` counts as a success. Any other nonzero error counts
    as a failure in its code slot and in its errno bucket.
-5. **Summary field `bs=`.** Placed after `ls=` and before `brk=`:
+5. **Summary field `bs=`.** After `ls=` and before `brk=`:
    `c<code>:<done>/<fail>` for the top three codes by completions, then
-   `;r=` (restarts), `;o=` (unbucketed), and `;e=<errno>:<count>` for the most
+   `;r=` (restarts), `;o=` (unbucketed), `;e=<errno>:<count>` for the most
    frequent errno. `-` means never armed; `g` means the owner identity no
-   longer matches the armed one. `none` means armed with no completions.
-   Counts use the existing four-character compact formatter.
-6. **Deadline buffer.** `gta4l_deadline_fire()` uses `char line[1280]`
-   (was 1024). The old cap was the buffer itself: `snprintf` emitted at most
-   1023 characters, which is what cut the S5x tail.
-7. **Label `gta4l s5z16:`** in its own patch.
+   longer matches; `none` means armed with no completions.
+6. **Timeline.** Three thread calls sample the armed lsd owner's saved user PC
+   at 1/4, 2/4 and 3/4 of the span from the first sample to the deadline.
+   Each entry is `<uptime>:<pc>`, joined by `/`; an identity mismatch is `g`.
+   Only user PCs are kept, never stack memory. The uptime is clamped to five
+   digits so the field always fits `tl[64]`. Field `tl=` sits between `bs=`
+   and `brk=`; `-` means no slot was set.
+7. **Deadline buffer.** `gta4l_deadline_fire()` uses `char line[1280]` (was
+   1024). The old cap was the buffer itself: `snprintf` emitted at most 1023
+   characters, which is what cut the S5x tail.
+8. **Label `gta4l s5z16:`** in its own patch.
 
 Patches: `patches/xnu/gta4l-s5z16-diagnostics.patch` and
-`patches/xnu/gta4l-s5z16-label.patch`, both appended to `patches/xnu/series`
-after `gta4l-s5z15-label.patch`. The diagnostics patch applies cleanly to the
-S5z15 patched tree; the label patch applies after it.
+`patches/xnu/gta4l-s5z16-label.patch`, appended to `patches/xnu/series` after
+`gta4l-s5z15-label.patch`. Applying both to the S5z15 patched tree reproduces
+the built sources byte for byte.
 
 ## Host verification
 
 | Check | Result |
 | --- | --- |
-| Patch dry run on the S5z15 state (both patches) | PASS |
-| Kernel bootstrap build (`unixnu build kernel`) with the `30fc2642` audit | PASS, exit 0; kernel `6b6b5d76…` (51,941,376 bytes) |
-| Label and symbols in the binary | `gta4l s5z16:` present, `gta4l s5z15:` absent; `_gta4l_bsd_completion`, `_gta4l_bsd_completion_hook`, counter symbols present |
-| Storage-ABI audit of `6b6b5d76…` (`out/gta4l/storage-abi-6b6b5d76cbd51f`) | PASS: candidate matches, 190 slots, native 4K |
-| Fixed-point rebuild with that audit | PASS, exit 0; kernel remains `6b6b5d76…` |
-| `scripts/test-gta4l-bsd-counts.py` | PASS: 20 seam checks, 5 source assertions, 7 mutation controls caught. Sanitizers were unavailable on this host, so this run is a plain build. |
-| `scripts/test-gta4l-panic-bound.py` | PASS: buffer 1280, `bs=` in the worst-case fixture, argument order includes `bs` |
+| Patch stack on the S5z15 state | PASS; applied tree is byte-identical to the built sources |
+| Bootstrap build with the `6b6b5d76` audit | PASS, exit 0 |
+| Kernel | `a4a9100d…`, 51,941,376 bytes; label `gta4l s5z16:` present, `s5z15` absent; counter and timeline symbols present |
+| Storage-ABI audit (`out/gta4l/storage-abi-a4a9100d4ce657`) | PASS: candidate matches, 190 slots, native 4K |
+| Fixed-point rebuild with that audit | PASS; kernel remains `a4a9100d…` |
+| `scripts/test-gta4l-bsd-counts.py` | PASS: 35 checks, source assertions, mutation controls caught. Sanitizers were unavailable here, so the build is plain. |
+| `scripts/test-gta4l-panic-bound.py` | PASS: 1280-byte buffer, `bs=` and `tl=` in the worst-case fixture, argument order matches |
+| `scripts/test-gta4l-census-hints.py` budget | PASS: fixed prefix 1147/1279 |
+| `scripts/test-gta4l-display-diagnostics.py`, `check-gta4l-legacy-display.py` | PASS: label accepts `s5z15`/`s5z16`, tail variant with `bs=`/`tl=` recognised |
 
-The seam drives the extracted counter code through the hook: unarmed,
-identity mismatch (pid and pidversion), `ERESTART`, `EJUSTRETURN`, errno 2,
-errno 200, out-of-range code, `PROC_NULL`, ties, the none case, and the
-saturated worst case (62 characters, under the 80-byte field).
+The seam drives the extracted counter and timeline code through the hook:
+unarmed, pid and pidversion mismatch, `ERESTART`, `EJUSTRETURN`, errno 2,
+errno 200, out-of-range code, `PROC_NULL`, ties, the none case, timeline
+`g`/`-` entries and the saturated worst case (62-byte `bs=`, under 64-byte
+`tl=`).
+
+## Preflash and gate
+
+`out/gta4l/s5z16-host-qualification-20261126/` holds the S5z16 gate driver
+and the qualification record. The preflash gates add an
+`s5z16-kernel-label` check, the owner-n1 gate and a `bsd-counts-runtime` gate.
+Result is recorded in `out/gta4l/ram-root-emmc-s5z16-owner-read-evidence/`
+(gitignored).
 
 ## Not done (stated, not hidden)
 
-- **Preflash, payload, BOOT.** Not built. The S5z15 gate
-  (`build-and-gate-s5z15.py`) pins S5z15 names, rung and label, and must be
-  adapted for S5z16 before a preflash can run.
-- **PC timeline (plan step 3).** Not implemented. The plan's additional
-  spaced PC samples between 570 s and 933 s need another thread call and a
-  bounded ring.
-- **Panel rendering.** The 1280-byte buffer is proven on the host only. Whether
-  the panel shows the whole line is unknown until an owner photo shows it.
-- **Device behaviour.** Nothing here has run on hardware.
+- **Device.** Nothing here ran on hardware. No flash or boot; the S5z15 image
+  on p69 is untouched.
+- **Panel rendering.** The 1280-byte line is proven on the host only. Whether
+  the panel shows the whole line needs an owner photo.
+- **Timeline sampling caveats.** Three samples of one owner thread, each a
+  saved-state read, not a call stack and not a continuous trace.
+- **Backups.** The S5z15 gate reused the S5z15 payload inputs. Any S5z16 write
+  needs a new authorization and a fresh backup decision, not the S5z15
+  read-only choice carried forward.
 
 ## Symbols for the S5z15 screen addresses (host, read-only)
 
