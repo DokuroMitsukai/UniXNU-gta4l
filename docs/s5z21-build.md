@@ -1,8 +1,9 @@
 # S5z21: lsd fault caller and live exit correlation
 
-Status: **flashed once (BOOT-only, p69); owner boot pending.** Kernel, payload
-and BOOT exist and the preflash report passes 45/45. The write is recorded
-under [Device write](#device-write-2026-11-27). S5z20 is consumed (see
+Status: **flashed once (BOOT-only, p69) and booted once; consumed.** Kernel,
+payload and BOOT exist and the preflash report passes 45/45. The write is
+recorded under [Device write](#device-write-2026-11-27) and the boot under
+[Owner boot result](#owner-boot-result-2026-11-27). S5z20 is consumed (see
 `docs/s5z20-build.md`); do not reboot or reflash S5z21.
 
 ## Why this rung
@@ -55,6 +56,54 @@ local pin commit is `18a80bf…`. The kernel source patch stack is 31 patches.
 | BOOT | `51dd7edc…` (85,688,320 bytes, 20,920 blocks, first 4 KiB `d8beb338…`) |
 | Preflash | 45/45 at rung `s5z21-owner-read`, including `exit-hook-call` |
 
+## Owner boot result (2026-11-27)
+
+One owner boot, consumed. The intentional 2,400 s deadline fired at
+`up=2433 ready=268` (`@kern_exec.c:9877`) with storage and trust clean
+(`bad=0`, `errors=0 recov=0 offline=0`, `vrfy=1088999`) and no jetsam
+(`ml=60`). The photo's top frame `0xfffffff007a83498` matches
+`_gta4l_deadline_fire` in the recorded kernel `ae3cb12b…`.
+
+- `fa=2:101/249>413/1208:c:1800e9068/c:1800edcd4:s:20:e:92000005:k:1:f:c:1800e9068/c:1800edcd4:x:100c41790/0/100c41790/0/16f7953b8:c:c:187d0a924`
+- `xe=2:413/1208@1975s:11/2/b`, `cf=-`
+- Two unresolved `lsd` aborts, PID 101 version 249 and PID 413 version 1208.
+  **Both generations faulted at the same PC/LR** (`0x1800e9068` /
+  `0x1800edcd4`), and the last fault and the last exit are the same
+  generation: PID 413 died at 1975 s of SIGSEGV (11), namespace 2, code 0xb.
+  PID 101's exit signal and time are not printed; `xe=` keeps only the last
+  exit. Four signal exits were counted in all: the two `lsd` exits plus two
+  privacyaccountingd traps (603 s, signal 5), which is consistent but does not
+  prove the split.
+- Fault state: `s:20` is FAR `0x20`, an EL0 read, L1 translation fault,
+  `k:1` (`KERN_INVALID_ADDRESS`). `x0=x19=0x100c41790` (the new value being
+  stored), `x16=0` (raw isa word), `x20=0` (old value nil) and `x21` is a
+  stack byref. The caller frame `c:187d0a924` is
+  `/System/Library/Frameworks/CoreServices.framework/CoreServices + 0x90924`.
+- The crash chain is the LaunchServices **system-content database save**.
+  CoreServices `0x187d3d990(store, &err)` saves to
+  `SystemDataOnly-…-v2.csstore`; on failure it stores the `NSError` into
+  `*outError`, drops Apple's reference, then pops its inner autorelease pool
+  before returning, so the caller's `objc_storeStrong(&err, returned)` reads
+  freed memory. S5z21 proves the failure path was taken (the `*outError`
+  store exists only on `w0 == 0`) and that the fault is at the subsequent
+  storeStrong. The retained/pushed/popped/released identities are
+  instruction-pattern identifications from the 21H461 dyld cache, not symbol
+  lookups.
+- Display: `w0/0/0 f0`, `cf=-`; no prepare, no swap validation, no copy
+  rejection on this boot. The S5z20 `cf=` capture remains unexercised and the
+  S5z19 `copy=e00002c2` is still unexplained.
+- `data=65536/10751/10751`: ~42.0 MiB free at the deadline, so the 2,400 s
+  deadline has headroom.
+- SpringBoard's reply wait was on `lsd` PID 101 at 603 s and on PID 562 at the
+  deadline. PID 562 was alive 458 s after PID 413 died; the restart cadence
+  and PID 101's fault time are not measured. The two faults are the only
+  recorded aborts, so PID 562 had not reached the same failure by 2433 s.
+- The corrected reading: two same-site faults and one generation-matched
+  SIGSEGV exit are proven; a fixed ~15-minute restart loop is not measured.
+  `CSStoreWriteToURL` was a label, not a symbol. The Apple
+  use-after-free is not ours to patch; the actionable failure is the save
+  itself.
+
 ## Reading the next boot
 
 - `fa=` count > 2 means more than two unresolved aborts; the first/last PID
@@ -104,8 +153,9 @@ userdata unmounted.
   `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
   `575bebc5…`, full p69 `e84e2370…` (predicted image plus read-only tail),
   protected partitions, userdata manifest and both vroots unchanged.
-- Staging removed from the device and bridge. Not rebooted; one owner boot
-  pending. Do not reboot or reflash S5z21 without a new owner decision.
+- Staging removed from the device and bridge. Not rebooted at write time; the
+  one owner boot followed (see Owner boot result). Do not reboot or reflash
+  S5z21 without a new owner decision.
 
 The owner boot is the single boot for this image. The fault line carries the
 first/last sites, the last registers and the guarded caller (`c:`); `xe=`
