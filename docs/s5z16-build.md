@@ -1,9 +1,8 @@
 # S5z16 host candidate: bounded BSD counters and a spaced-PC timeline
 
-Status: **host-built and gated; not flashed; no device operation.** S5z15 is
-consumed (see `docs/s5z15-build.md`). Do not flash S5z16 without a fresh owner
-go and a read-only preflight against the full S5z15 BOOT state (p69
-`6b19cdc4…`).
+Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
+recorded under [Device write](#device-write-2026-11-26). S5z15 is consumed (see
+`docs/s5z15-build.md`). Do not reboot or reflash S5z16.
 
 ## Why this rung
 
@@ -84,10 +83,31 @@ and the qualification record. The preflash gates add an
 Result is recorded in `out/gta4l/ram-root-emmc-s5z16-owner-read-evidence/`
 (gitignored).
 
+## Device write (2026-11-26)
+
+Authorized by the owner, who again chose read-only hash verification over
+backups. One BOOT-only write to `/dev/block/mmcblk0p69` in TWRP 3.7.1
+(battery 100% and charging, userdata unmounted).
+
+- Preflight matched the S5z15 state: full p69 `6b19cdc4…`, image region
+  `f98725c6…`, first 4 KiB `eee83c65…`, after-image block `ad7facb2…`, last
+  partition block `575bebc5…`, RECOVERY `14e11370…`, EFS `51fa824c…`,
+  sec_efs `3a265d58…` and userdata manifest `3ddf4d4f…`.
+- The image was staged to the bridge and device, and both copies hashed
+  `31f5918a…`. Exactly 20,920 blocks (85,688,320 bytes) were written with
+  `dd` and synced.
+- Readback: image region `31f5918a…`, first 4 KiB `df94034f…`, last image
+  block `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `d2208247…` (the predicted image plus read-only
+  device tail), protected partitions and userdata manifest unchanged.
+- Staging was removed from device and bridge. The device was **not
+  rebooted**.
+- Record: `out/gta4l/ram-root-emmc-s5z16-owner-read-evidence/flash-record.json`
+  (gitignored).
+
 ## Not done (stated, not hidden)
 
-- **Device.** Nothing here ran on hardware. No flash or boot; the S5z15 image
-  on p69 is untouched.
+- **Device behaviour.** The image has not been booted.
 - **Panel rendering.** The 1280-byte line is proven on the host only. Whether
   the panel shows the whole line needs an owner photo.
 - **Timeline sampling caveats.** Three samples of one owner thread, each a
