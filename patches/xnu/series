@@ -111,3 +111,9 @@ gta4l-s5z14-diagnostics.patch
 # the S5z14 panic is in package/Gta4lEmmcBlock.cpp, not a kernel patch.
 gta4l-s5z15-diagnostics.patch
 gta4l-s5z15-label.patch
+
+# S5z16: bounded BSD completion counters for the armed lsd owner (top three codes,
+# r=/o=/e= buckets) hooked in unix_syscall_return, plus a bs= summary field before
+# brk and a 1280-byte deadline line. The label is its own patch.
+gta4l-s5z16-diagnostics.patch
+gta4l-s5z16-label.patch

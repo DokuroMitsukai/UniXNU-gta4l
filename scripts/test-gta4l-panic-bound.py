@@ -93,7 +93,8 @@ def worst_case_s5z():
     lsd Unix syscall, Mach trap and eMMC read deltas). All counters use a
     compact formatter capped at four characters (9999 or 999k). The real
     S5z12 line was 899 fixed + 28 brk = 927 characters, so the real S5z15
-    line with both new fields is about 984 and fits char line[1024]. The
+    line with both new fields is about 984 and fits the S5z15 char line[1024].
+    S5z16 adds bs= and raises the buffer to char line[1280]. The
     synthetic worst case exceeds 1000; brk= is last and truncates first.
     """
     line = S5Y_REAL.replace('gta4l s5y:', 'gta4l s5z15:', 1)
@@ -109,7 +110,9 @@ def worst_case_s5z():
                           'a=11111 m1=255/9/R/12345:backbo w=', 1)
     fixed += (' lc=9999/9999 lw=99999/99999 lo=10>s0fw tramp=99 '
               'ln=c:1812e12f0/c:1812e12f0/m:3ef8 '
-              'ls=999k/999k/999k')
+              'ls=999k/999k/999k '
+              'bs=c511:999k/999k,c510:999k/999k,c509:999k/999k;'
+              'r=999k;o=999k;e=63:999k')
     return fixed + ' ' + brk
 
 
@@ -171,7 +174,7 @@ def check_peer(thread):
 
 STRING_EXPRS = {'boot', 'name', 's2', 'gta4l_jetsam_name', 'm1', 'sbw',
                 'census', 'dsp', 'pres', 'summary', 'abn4', 'lc1', 'lc2', 'lw1', 'lw2', 'lo',
-                'ln', 'ls', 'brk'}
+                'ln', 'ls', 'bs', 'brk'}
 EXPECTED_ARGS = [
     'boot',
     '(unsigned long long)(up_ns / 1000000000ULL)',
@@ -243,6 +246,7 @@ EXPECTED_ARGS = [
     '(unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts)',
     'ln',
     'ls',
+    'bs',
     'brk',
 ]
 
@@ -592,8 +596,8 @@ def main():
     key_store = read(args.key_store_probe)
 
     # Both panic suffixes are built into 1024-byte objects.
-    require('char line[1024];' in kern_exec,
-            'deadline panic buffer is not 1024 bytes')
+    require('char line[1280];' in kern_exec,
+            'deadline panic buffer is not 1280 bytes')
     require('gta4l_build_summary(line, sizeof(line));' in kern_exec,
             'deadline panic does not use the bounded summary')
     require('char gta4l_suffix[1024];' in kern_exit,
@@ -681,16 +685,22 @@ def main():
             f'S5x control changed: {len(S5X_LINE)} characters')
     require(len(S5Y_REAL) == 961,
             f'S5y control changed: {len(S5Y_REAL)} characters')
+    # S5z16 raises the deadline buffer to 1280 bytes, so snprintf can emit 1279
+    # characters. The fixed fields through bs= must fit; brk= stays last and
+    # may truncate alone at its 360-byte maximum.
     fixed = S5Z_FIXTURE[:S5Z_FIXTURE.index(' brk=')]
-    require(len(fixed) <= 1035,
-            f'S5z fixed fields are {len(fixed)} characters, over 1035')
+    require(len(fixed) <= 1279,
+            f'S5z16 fixed fields are {len(fixed)} characters, over 1279')
+    require(' bs=' in fixed and fixed.index(' bs=') > fixed.index(' ls='),
+            'bs= is not after ls= in the worst-case fixture')
     real_plus_new = 899 + len(' ln=c:1812e12f0/c:1812e12f0/m:3ef8') + \
-        len(' ls=999k/999k/999k') + 28
-    require(real_plus_new < 1023,
-            f'real line with new fields is {real_plus_new}, over 1023')
-    rendered = S5Z_FIXTURE[:1023]
+        len(' ls=999k/999k/999k') + 28 + \
+        len(' bs=c187:52k/3k,c35:1k/0;r=0;o=0;e=-')
+    require(real_plus_new < 1279,
+            f'real S5z16 line with new fields is {real_plus_new}, over 1279')
+    rendered = S5Z_FIXTURE[:1279]
     for needed in ('abn4=', 'lc=', 'lw=', 'lo=', 'tramp=', 'ln=',
-                   'ls=', 's2=', 'm1=', 'w=255/9/R/12345:backbo'):
+                   'ls=', 'bs=', 's2=', 'm1=', 'w=255/9/R/12345:backbo'):
         require(needed in rendered,
                 f'S5z rendered line lost {needed}')
     labels = set(re.findall(r'[a-z][a-z0-9]*=', fmt.replace('%s', ' ')))
@@ -938,8 +948,9 @@ def main():
         else:
             raise SystemExit(f'{why} was not rejected')
 
-    print('PASS: fixed fields fit under 1035 characters with worst-case '
-          '12-character wait labels, the 1023-character S5x line and '
+    print('PASS: fixed fields through bs= fit under 1279 characters (S5z16 '
+          '1280-byte buffer) with worst-case 12-character wait labels, the '
+          '1023-character S5x line and '
           '961-character S5y line are controls, the 360-byte trap record can '
           'truncate only itself, the peer read is reference-counted, '
           'single-port-locked, bounded and deadline-only, and the state-2 '
