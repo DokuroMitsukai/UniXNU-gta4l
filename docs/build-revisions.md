@@ -12,11 +12,18 @@ These are development integration pins, not hardware-qualified releases.
 | Mu-Silicium | `DokuroMitsukai/Mu-Silicium` | `—` | `e14626a3757007a2dbc902d3db323620d5568923` |
 | DarwinBoot | `DokuroMitsukai/DarwinBoot` | `bringup/shared-video` | `3f2f304784f8fbfbf2ebfdc8eba3af3577d92967` |
 | ArmCpu | `DokuroMitsukai/ArmCpu` | `main` | `c9c4bd87cabc1fe6736e171cd2540313ac4b7883` |
+| GopFramebuffer | `UniXNU/GopFramebuffer` | `gta4l-s5z20` | `f035c47fdbe447eea0dbfdb0554a7614889519cf` |
 | SM6115 SoC tree | `gta4lunix/UniXNU-sm6115-common` | `main` | `4137c1c1fbe2b3693e5a61985fd01bbacc8fdabc` |
 | Tab A7 device | `gta4lunix/UniXNU-gta4l` | `main` | upstream of this checkout; use the branch head |
 
 The UniXNU and Mu-Silicium integration commits are pinned by SHA and are not on
 the shared `main` branches.
+
+The S5z21 host build used the shared UniXNU checkout at local commit
+`18a80bf…` (branch `gta4l-sync-20261121`), which pins GopFramebuffer
+`f035c47…` in both `components.toml` and the submodule gitlink. That pin
+commit and the GopFramebuffer commit are local, not published; the published
+integration pin above is unchanged.
 
 The 2026-11-05 Linux/QEMU storage-ABI qualification uses the shared UniXNU
 checkout at commit `0a1cc71` for `scripts/audit-storage-interface.py` and

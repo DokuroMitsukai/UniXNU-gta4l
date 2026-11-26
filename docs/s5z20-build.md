@@ -1,7 +1,8 @@
 # S5z20: exact scanout-rejection capture
 
-Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
-recorded under [Device write](#device-write-2026-11-26). S5z19 is consumed (see
+Status: **flashed once (BOOT-only, p69) and booted once; consumed.** The write
+is recorded under [Device write](#device-write-2026-11-26) and the boot under
+[Owner boot result](#owner-boot-result-2026-11-27). S5z19 is consumed (see
 `docs/s5z19-build.md`); do not reboot or reflash S5z20.
 
 ## Why this rung
@@ -58,6 +59,47 @@ The device-repository commit is recorded with the write record.
 | Payload | `dc682837…`; kernel args unchanged (`deadline=2400`, `sample=570`); seed `ce13aaf5…` |
 | BOOT | `734b86ed…` (85,688,320 bytes, 20,920 blocks, first 4 KiB `91bf0eec…`) |
 | Preflash | 44/44 at rung `s5z20-owner-read`, including `transfer-reason-runtime` |
+
+## Owner boot result (2026-11-27)
+
+One owner boot, consumed. The intentional 2,400 s deadline fired at
+`up=2433 ready=269 pid1=launchd pb=1` (`@kern_exec.c:9873`); storage and trust
+stayed clean (`bad=0`, `errors=0 recov=0 offline=0`, `vrfy=1092726`), with no
+jetsam (`ml=60`, `j=0/0/0/-1/none`).
+
+- `fa=2:99>445:c:1800e9068/c:1800edcd4:x:e:92000005:k:1`, `xe=-`, `cf=-`.
+  `fa` is `count:first_pid>last_pid`; with two records and different PIDs,
+  there was **one unresolved abort in PID 99 and one in PID 445**. Only the
+  last record's PC/LR/ESR is stored. `xe=-` because the S5z19 exit hook was
+  never wired (S5z21 fixes it); `cf=-` because no swap rejection occurred.
+- The last fault is in `/usr/lib/libobjc.A.dylib` at `0x1800e9068`
+  (`+0x1068`), LR `0x1800edcd4` (`+0x5cd4`). The code reads an object's isa,
+  masks it with `0xffffffff8`, and faults on `ldr [isa+32]`; the caller
+  retains the **new value** it is about to store. ESR `0x92000005` is an EL0
+  read translation fault at level 1; `k:1` is `KERN_INVALID_ADDRESS`.
+  `MACH_VM_MAX_ADDRESS_RAW` is `0xFC0000000`, so the mask did not truncate a
+  valid user address. The fault fits a freed/overwritten object, a corrupted
+  isa, or a pointer that was never an object; the fault alone does not choose.
+  The libobjc names are inferred from instruction patterns, not a symbol
+  lookup.
+- The first sampled reply owner was lsd PID 99 at 603 s; the deadline owner
+  was lsd PID 571. The timeline sampled the armed identity at
+  `libsystem_kernel workq_kernreturn` at 1060 s and then lost it (state `g`).
+  Three lsd PIDs are in evidence (99, 445, 571); the faults are leads, not
+  proven fatal exits, and lsd is not in `abn4=`/`s2=`.
+- No swap validation or prepare happened: `dsp=10/0/1/1/1/1/0 1200x2000
+  s0/1 p0/0 w0/0/0 f0`, `cf=-`. The S5z19 `copy=e00002c2` did not recur and
+  no frame was presented. The display stall and the lsd wait are correlated,
+  not causally linked by this boot.
+- `data=65536/5633/5633`: ~22.0 MiB available at 2433 s. Data is the payload
+  RAM seed, so each boot starts from the same image; the cross-rung numbers
+  are per-boot consumption.
+- The last two abnormal exits are privacyaccountingd (659, signal 5) and pkd
+  (591, signal 6); the lsd exits are older and fell out of the bounded lists.
+- Corrections to the first read: the libobjc names were stated as fact but are
+  pattern-inferred; the faulting object is the new stored value; the fault is
+  not proven fatal; the display link is correlation only; and `xe=` was dead
+  code. The S5z20 capture remains unexercised.
 
 ## Reading the next boot
 

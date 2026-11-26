@@ -1,0 +1,20 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5235,7 +5235,7 @@
+ 	if (native_legacy_failure_detail != NULL) {
+ 		native_legacy_failure_detail(cf, sizeof(cf));
+ 	}
+-	snprintf(out, size, "gta4l s5z20: fa=%s xe=%s cf=%s", fa, xe, cf);
++	snprintf(out, size, "gta4l s5z21: fa=%s xe=%s cf=%s", fa, xe, cf);
+ }
+ 
+ static char gta4l_sig_last_name[32] = "none";
+@@ -9799,7 +9799,7 @@
+ 		snprintf(sbo, sizeof(sbo), "-/%s", sbo2);
+ 	}
+ 	snprintf(buffer, size,
+-	    "gta4l s5z20: %sup=%llu ready=%llu pid1=%s pb=%d "
++	    "gta4l s5z21: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+ 	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
+ 	    "ex=%llu/%llu xh=%llu "

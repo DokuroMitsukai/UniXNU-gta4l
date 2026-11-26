@@ -133,3 +133,8 @@ gta4l-s5z19-label.patch
 # and the rung label. The exact-input capture lives in the display component
 # and board probe, not in this kernel patch.
 gta4l-s5z20-diagnostics.patch
+
+# S5z21: wire the lsd exit record, record first/last fault registers and the
+# storeStrong caller, and label the rung. The S5z20 copy capture stays.
+gta4l-s5z21-diagnostics.patch
+gta4l-s5z21-label.patch

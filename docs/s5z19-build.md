@@ -29,6 +29,9 @@ line so the existing summary is untouched.
    namespace, code, and an exit count. The generation is read from the
    exiting proc; the fault record carries its own PID. A matching generation
    plus signal exit is a lead, not proof the fault delivered the signal.
+   **Correction (S5z20 audit):** the patch defined the record in
+   `kern_exec.c` but never added the `kern_exit.c` call, so `xe=` was dead
+   code in S5z19 and S5z20. S5z21 wires it and adds a binary gate.
 3. **Second deadline line.** `gta4l_deadline_fire()` prints
    `panic("%s\n%s", line, faults)` where the second line is
    `gta4l s5z19: fa=<count>:<first>><last>:<pc>/<lr>:<far>:e:<esr>:k:<code> xe=<count>:<pid>:<status>/<ns>/<code>`.

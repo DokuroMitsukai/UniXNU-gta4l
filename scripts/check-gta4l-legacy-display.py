@@ -143,7 +143,7 @@ def has_sample_tail(data):
                 b'gta4l s5z9:', b'gta4l s5z10:',
                 b'gta4l s5z11:', b'gta4l s5z12:', b'gta4l s5z13:', b'gta4l s5z14:',
                 b'gta4l s5z15:', b'gta4l s5z16:', b'gta4l s5z17:', b'gta4l s5z19:',
-                b'gta4l s5z20:')))
+                b'gta4l s5z20:', b'gta4l s5z21:')))
 
 
 def main():
