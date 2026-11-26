@@ -1,7 +1,8 @@
 # S5z16 host candidate: bounded BSD counters and a spaced-PC timeline
 
-Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
-recorded under [Device write](#device-write-2026-11-26). S5z15 is consumed (see
+Status: **flashed once (BOOT-only, p69) and booted once; consumed.** The write
+is recorded under [Device write](#device-write-2026-11-26) and the boot under
+[Owner boot result](#owner-boot-result-2026-11-26). S5z15 is consumed (see
 `docs/s5z15-build.md`). Do not reboot or reflash S5z16.
 
 ## Why this rung
@@ -17,12 +18,12 @@ Every existing diagnostic field is kept.
 
 ## Changes
 
-1. **Completion hook (`bsd/dev/arm/systemcalls.c`).** `unix_syscall_return()`
-   calls `gta4l_bsd_completion_hook(code, error)` after reading
-   `uthread->syscall_code`. It is the single completion point for ARM BSD
-   calls. Blocked calls finish through `uu_continuation`, which also calls
-   `unix_syscall_return()`, so each call is counted once. The hook is NULL
-   until the deadline arms it.
+1. **Completion hook (`bsd/dev/arm/systemcalls.c`).** **Corrected after the
+   boot:** the hook was placed in `unix_syscall_return()` only. Ordinary
+   syscalls return directly from `unix_syscall()` through
+   `arm_prepare_syscall_return()` and never reach it, so S5z16 counted only
+   continuation-style returns. See S5z17. The hook is NULL until the
+   deadline arms it.
 2. **Arming (`bsd/kern/kern_exec.c`).** The first deadline sample arms the
    counters only when the SpringBoard state-2 owner's process name is `lsd`.
    Arming zeroes the counters and records the pid and pidversion. Counting is
@@ -104,6 +105,24 @@ backups. One BOOT-only write to `/dev/block/mmcblk0p69` in TWRP 3.7.1
   rebooted**.
 - Record: `out/gta4l/ram-root-emmc-s5z16-owner-read-evidence/flash-record.json`
   (gitignored).
+
+## Owner boot result (2026-11-26)
+
+One owner boot, consumed. The screen reached the deliberate deadline
+(`up=933`, `ready=269`, `@kern_exec.c:9681`); the early storage panic did not
+recur (`bad=0`, `errors=0 recov=0 offline=0`, `vrfy=1033618`).
+
+| Field | Reading |
+| --- | --- |
+| `m1=10/1/-`, `w=10/1/-,2/1/S` | The selected SpringBoard thread sampled on hint 10 (`0x0a`, user lock); backboardd 2/1/S. Not the S5z15 state-2 reply wait. No thread identity is recorded, so neither a continuous wait nor the same thread or lock is established. |
+| `l=none`, `lc=-/-`, `lw=-/-`, `lo=-`, `ln=g/-/-`, `ls=g/g/19k` | No reply owner at either sample; these fields are missing evidence, not reuse or zero work. |
+| `bs=-`, `tl=-` | Neither collector armed: both depended on the reply owner. |
+| `data=65536/16598/16598` | ~65 MiB free, about 28 MiB less than S5z15 at the deadline. Unexplained. |
+| `abn4=…;prng_seedctl/21/3328/0/` | Exit status 3328 is exit 13, not a signal or errno. Significance unknown. |
+| `dsp=10/0/1/1/1/1/0` | Display stall unchanged. |
+
+The panel rendered through `brk=` and the `@kern_exec.c` suffix. The photo is
+not an exact byte count and does not exercise a line beyond 1023 characters.
 
 ## Not done (stated, not hidden)
 
