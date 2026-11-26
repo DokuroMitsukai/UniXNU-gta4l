@@ -1,8 +1,8 @@
 # S5z17 host candidate: one return observer, arm by name, sbo=
 
-Status: **host-built and gated; not flashed.** S5z16 is consumed (see
-`docs/s5z16-build.md`). Do not flash S5z17 without a fresh owner go and a
-read-only preflight against the S5z16 BOOT state (p69 `d2208247…`).
+Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
+recorded under [Device write](#device-write-2026-11-26). S5z16 is consumed (see
+`docs/s5z16-build.md`). Do not reboot or reflash S5z17.
 
 ## Why this rung
 
@@ -67,6 +67,25 @@ kernel `5f592308…`, payload `5a9d12e4…`, BOOT `ad026f2b…` (85,688,320 byte
 20,920 blocks, first 4 KiB `2ee78e15…`). The preflash adds
 `s5z17-kernel-label` and runs `bsd-counts-runtime`. Rerun at the final `HEAD`
 before any device write.
+
+## Device write (2026-11-26)
+
+Authorized by the owner, who again chose read-only hash verification over
+backups. One BOOT-only write to `/dev/block/mmcblk0p69` in TWRP 3.7.1
+(battery 100% and charging, userdata unmounted). The first attempt stopped at
+the recovery check because the tablet was in the bootloader; no write occurred.
+
+- Preflight matched the S5z16 state: full p69 `d2208247…`, image
+  `31f5918a…`, first 4 KiB `df94034f…`, after-image `ad7facb2…`, last
+  partition block `575bebc5…`, RECOVERY `14e11370…`, EFS `51fa824c…`,
+  sec_efs `3a265d58…` and userdata manifest `3ddf4d4f…`.
+- Bridge and device copies hashed `ad026f2b…`. Exactly 20,920 blocks
+  (85,688,320 bytes) were written and synced.
+- Readback: image region `ad026f2b…`, first 4 KiB `2ee78e15…`, last image
+  block `0c78f1b7…`, after-image `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `0768b6ca…` (the predicted image plus read-only
+  tail), protected partitions and manifest unchanged.
+- Staging removed. The device was **not** rebooted.
 
 ## Not done (stated, not hidden)
 
