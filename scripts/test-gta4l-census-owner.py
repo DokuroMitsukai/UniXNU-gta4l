@@ -142,7 +142,7 @@ static char nested_label[16];
 static void sample(const char *name, int *pid, int *version, char *label) {
     unsigned hint = 255, cls = 0, link = 0; int waiting = 9;
     CHECK(gta4l_proc_wait_class(name, &hint, &waiting, &cls, &link,
-                              label, 16, pid, version) == 1);
+                              label, 16, pid, version, NULL) == 1);
     CHECK(cls == 3 && waiting == 1 && link == 2);
 }
 static void interleave(void) {
@@ -214,7 +214,7 @@ int main(void) {
     pid = version = 999;
     unsigned hint = 255, cls = 7, link = 7; int waiting = 7;
     CHECK(gta4l_proc_wait_class("SpringBoard", &hint, &waiting, &cls,
-          &link, label, sizeof(label), &pid, &version) == 0);
+          &link, label, sizeof(label), &pid, &version, NULL) == 0);
     CHECK(pid == 0 && version == 0 && !label[0]); balanced();
     CHECK(gta4l_task_census(100, 9, label, sizeof(label)) == 0);
     CHECK(enumerations == 0 && !label[0]); balanced();

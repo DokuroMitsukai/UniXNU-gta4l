@@ -108,7 +108,7 @@ if any(seed_args) and not all(seed_args):
                      '--seed-build-report together')
 rung = args.rung.lower()
 seed_rung = rung.startswith(('s5z5', 's5z6', 's5z7', 's5z8', 's5z9', 's5z10', 's5z11',
-                             's5z12', 's5z13', 's5z14', 's5z15', 's5z16'))
+                             's5z12', 's5z13', 's5z14', 's5z15', 's5z16', 's5z17'))
 if rung.startswith('s5z4') and not all(seed_args):
     raise SystemExit('S5z4 requires the seed metadata gate')
 skip_args = (args.skip_setup_additions, args.skip_setup_base_seed,
@@ -126,11 +126,13 @@ gates.append(run('census-bounded-walk-runtime', [
     sys.executable, '-B', 'scripts/test-gta4l-census-walk.py', '--require']))
 gates.append(run('census-owner-runtime', [
     sys.executable, '-B', 'scripts/test-gta4l-census-owner.py', '--require']))
-if rung.startswith(('s5z11', 's5z12', 's5z13', 's5z14', 's5z15', 's5z16')):
+if rung.startswith(('s5z11', 's5z12', 's5z13', 's5z14', 's5z15', 's5z16',
+                     's5z17')):
     if not (args.source_manifest and args.payload_report):
         raise SystemExit('S5z11-S5z16 requires --source-manifest and '
                          '--payload-report')
-    prefix = next((name for name in ('s5z16', 's5z15', 's5z14', 's5z13', 's5z12', 's5z11')
+    prefix = next((name for name in ('s5z17', 's5z16', 's5z15', 's5z14', 's5z13',
+                                      's5z12', 's5z11')
                    if rung.startswith(name)), 's5z11')
     label_ok = f'gta4l {prefix}:'.encode() in args.kernel.read_bytes()
     print(('PASS' if label_ok else 'FAIL') + f' {prefix}-kernel-label')
@@ -151,21 +153,21 @@ if rung.startswith(('s5z11', 's5z12', 's5z13', 's5z14', 's5z15', 's5z16')):
     gates.append(run('census-hints-runtime', [
         sys.executable, '-B', 'scripts/test-gta4l-census-hints.py',
         '--source', str(tree_source), '--require']))
-    if prefix in ('s5z12', 's5z13', 's5z14', 's5z15', 's5z16'):
+    if prefix in ('s5z12', 's5z13', 's5z14', 's5z15', 's5z16', 's5z17'):
         gates.append(run('census-owner-writes-runtime', [
             sys.executable, '-B', 'scripts/test-gta4l-owner-writes.py',
             '--source', str(tree_source), '--require']))
         gates.append(run('seed-growth-self-test', [
             sys.executable, '-B', 'scripts/test-gta4l-seed-growth.py']))
-    if prefix in ('s5z14', 's5z15', 's5z16'):
+    if prefix in ('s5z14', 's5z15', 's5z16', 's5z17'):
         gates.append(run('owner-n1-runtime', [
             sys.executable, '-B', 'scripts/test-gta4l-owner-n1.py',
             '--source', str(tree_source), '--require']))
-    if prefix == 's5z16':
+    if prefix in ('s5z16', 's5z17'):
         gates.append(run('bsd-counts-runtime', [
             sys.executable, '-B', 'scripts/test-gta4l-bsd-counts.py',
             '--source', str(tree_source)]))
-    if prefix in ('s5z13', 's5z14', 's5z15', 's5z16'):
+    if prefix in ('s5z13', 's5z14', 's5z15', 's5z16', 's5z17'):
         gates.append(run('stack-frames', [
             sys.executable, '-B', 'scripts/check-gta4l-stack-frames.py',
             '--kernel', str(args.kernel),

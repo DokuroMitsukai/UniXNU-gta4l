@@ -56,8 +56,9 @@ static void complete(unsigned int code, int err) {
 		gta4l_bsd_completion_hook(code, err);
 	}
 }
+static int seam_ok = 1;
 static void format(char *out, size_t size) {
-	gta4l_bsd_format(out, size, seam_pid, seam_version);
+	gta4l_bsd_format(out, size, seam_ok);
 }
 int main(void) {
 	char out[80];
@@ -79,10 +80,12 @@ int main(void) {
 
 	/* Identity mismatch: no count, summary reports g. */
 	seam_pid = 8;
+	seam_ok = 0;
 	complete(5, 0);
 	CHECK(gta4l_bsd_done[5] == 3, "other pid is not counted");
 	format(out, sizeof(out));
 	CHECK(strcmp(out, "g") == 0, "identity mismatch summary is g");
+	seam_ok = 1;
 	seam_pid = 7;
 
 	/* Pid reuse with a new version is also a mismatch. */
@@ -98,20 +101,29 @@ int main(void) {
 	CHECK(gta4l_bsd_done[6] == 1 && gta4l_bsd_fail[6] == 1, "errno 2 counts done and fail");
 	CHECK(gta4l_bsd_errno[2] == 1, "errno 2 lands in its bucket");
 
-	/* Out-of-range code and an errno above the bucket range are unbucketed. */
-	complete(600, 0);
-	CHECK(gta4l_bsd_unbucketed == 1, "code above 511 is unbucketed");
+	/* A valid high code is counted (515 ulock_wait); codes above 599 and
+	 * errnos above 127 are unbucketed. */
+	complete(515, 0);
+	CHECK(gta4l_bsd_done[515] == 1, "valid code 515 is counted");
+	complete(700, 0);
+	CHECK(gta4l_bsd_unbucketed == 1, "code above 599 is unbucketed");
 	complete(6, 200);
 	CHECK(gta4l_bsd_fail[6] == 2 && gta4l_bsd_unbucketed == 2, "errno 200 is unbucketed");
+	complete(6, 105);
+	CHECK(gta4l_bsd_errno[105] == 1, "errno 105 (EOWNERDEAD) is bucketed");
 
 	/* A dead proc reference is ignored. */
 	seam_has_proc = 0;
 	complete(6, 0);
-	CHECK(gta4l_bsd_done[6] == 2, "PROC_NULL is ignored");
+	CHECK(gta4l_bsd_done[6] == 3, "PROC_NULL is ignored");
 	seam_has_proc = 1;
 
+	seam_ok = 0;
 	format(out, sizeof(out));
-	CHECK(strcmp(out, "c5:4/0,c6:2/2;r=1;o=2;e=2:1") == 0, "summary lists top codes, buckets and errno");
+	CHECK(strcmp(out, "g") == 0, "identity loss summary is g");
+	seam_ok = 1;
+	format(out, sizeof(out));
+	CHECK(strcmp(out, "c5:4/0,c6:3/3,c515:1/0;r=1;o=2;e=2:1") == 0, "summary lists top codes, buckets and errno");
 
 	/* Ties keep the lower code first. */
 	gta4l_bsd_arm(7, 3);
@@ -142,12 +154,12 @@ int main(void) {
 	/* S5z16 timeline: slots print as sec:pc, identity loss as g, unset as -. */
 	gta4l_tl[0].state = 0; gta4l_tl[1].state = 0; gta4l_tl[2].state = 0;
 	gta4l_timeline_format(out, sizeof(out));
-	CHECK(strcmp(out, "-") == 0, "unset timeline reads dash");
+	CHECK(strcmp(out, "0:-/0:-/0:-") == 0, "unset timeline keeps slot positions");
 	gta4l_tl[0].up = 653; gta4l_tl[0].state = 1; strcpy(gta4l_tl[0].pc, "c:187e747a0");
-	gta4l_tl[1].up = 703; gta4l_tl[1].state = 2; strcpy(gta4l_tl[1].pc, "-");
-	gta4l_tl[2].up = 753; gta4l_tl[2].state = 1; strcpy(gta4l_tl[2].pc, "-");
+	gta4l_tl[1].up = 703; gta4l_tl[1].state = 3; strcpy(gta4l_tl[1].pc, "-");
+	gta4l_tl[2].up = 753; gta4l_tl[2].state = 2; strcpy(gta4l_tl[2].pc, "-");
 	gta4l_timeline_format(out, sizeof(out));
-	CHECK(strcmp(out, "653:c:187e747a0/703:g/753:-") == 0, "timeline lists pc, identity loss and empty pc");
+	CHECK(strcmp(out, "653:c:187e747a0/703:?/753:g") == 0, "timeline lists pc, no-usable-pc and identity loss");
 	gta4l_tl[0].up = 99999; gta4l_tl[1].up = 99999; gta4l_tl[2].up = 99999;
 	gta4l_tl[0].state = 1; gta4l_tl[1].state = 1; gta4l_tl[2].state = 1;
 	strcpy(gta4l_tl[0].pc, "c:fffffffff"); strcpy(gta4l_tl[1].pc, "c:fffffffff"); strcpy(gta4l_tl[2].pc, "c:fffffffff");
@@ -191,7 +203,7 @@ def build_unit(kern_text):
         extract(kern_text, 'static void\ngta4l_format_compact(unsigned long long value'),
         extract(kern_text, 'static void\ngta4l_bsd_completion(unsigned int code, int error)'),
         extract(kern_text, 'static void\ngta4l_bsd_arm(int pid, int version)'),
-        extract(kern_text, 'static void\ngta4l_bsd_format(char *out, size_t size, int pid, int version)'),
+        extract(kern_text, 'static void\ngta4l_bsd_format(char *out, size_t size, int ok)'),
     ]
     return HEADER + decls(kern_text) + timeline_decls(kern_text) + '\n'.join(funcs) + DRIVER
 
@@ -242,20 +254,34 @@ def source_checks(source):
         results.append((name, ok))
         print(('PASS ' if ok else 'FAIL ') + name, flush=True)
 
-    hook = 'gta4l_bsd_completion_hook((unsigned int)code, error);'
-    body_start = sysc.index('unix_syscall_return(int error)\n{')
-    body_end = sysc.index('callp = (code >= nsysent)', body_start)
-    body = sysc[body_start:body_end]
-    check('hook call sits after syscall_code is read, before the sysent lookup',
-          body.count(hook) == 1 and 'code = uthread->syscall_code;' in body)
-    check('hook is not called from unix_syscall() (single completion point)',
-          sysc.count(hook) == 1)
-    check('owner must be named lsd before arming',
-          'if (strcmp(owner_name, "lsd") == 0) {' in kern)
-    check('bs= field sits after ls= and before the trap record',
-          '"ln=%s ls=%s bs=%s' in kern and 'bs=%s tl=%s brk=%s",' in kern)
-    check('timeline field sits between bs= and brk= and is passed in order',
-          '"ln=%s ls=%s bs=%s tl=%s brk=%s",' in kern and 'ln, ls, bs, tl, brk);' in kern)
+    flat = ' '.join(sysc.split())
+    hook = ('gta4l_bsd_completion_hook((unsigned int)uthread->syscall_code,'
+            ' error);')
+    check('exactly one observer call site, in the shared return helper',
+          flat.count('gta4l_bsd_completion_hook(') == 1 and
+          flat.index(hook) > flat.index('arm_prepare_syscall_return(const struct sysent *callp, '
+                                         'struct arm_saved_state *state, uthread_t uthread, int error) {') and
+          flat.index(hook) < flat.index('if (is_saved_state32(state)) {',
+                                        flat.index(hook)))
+    check('observer runs before the 32/64 return dispatch',
+          flat.index(hook) < flat.index('if (is_saved_state32(state)) {',
+                                        flat.index('arm_prepare_syscall_return(const struct sysent *callp, '
+                                                   'struct arm_saved_state *state, uthread_t uthread, int error) {')))
+    check('both return paths call the shared helper once each',
+          flat.count('arm_prepare_syscall_return(callp, state, uthread, error)') == 1 and
+          flat.count('arm_prepare_syscall_return(callp, regs, uthread, error)') == 1)
+    check('tables cover syscalls.master 555 and ELAST 106',
+          '#define GTA4L_BSD_CODES 600' in kern and
+          '#define GTA4L_BSD_ERRNOS 128' in kern)
+    check('arming resolves lsd by name and pidversion, not the reply owner',
+          'gta4l_proc_ident_named("lsd", &lsd_pid, &lsd_version)' in kern and
+          'gta4l_first_sample.sb_owner_pid, owner_name' not in kern)
+    check('bs=, tl= and sbo= sit after ls= and before the trap record',
+          '"ln=%s ls=%s bs=%s tl=%s sbo=%s brk=%s",' in kern and
+          'ln, ls, bs, tl, sbo, brk);' in kern)
+    check('timeline is gated on the armed identity only',
+          'os_atomic_load(&gta4l_bsd_armed, acquire) == 0)) {' in kern and
+          'os_atomic_store(&s->state, 1, release);' in kern)
     check('timeline samples are clamped to five digits and scheduled between the samples',
           '99999u :' in kern and 'GTA4L_TL_SLOTS + 1u' in kern)
     check('deadline panic line buffer is 1280 bytes',

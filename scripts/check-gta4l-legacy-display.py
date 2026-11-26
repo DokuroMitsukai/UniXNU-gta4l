@@ -136,12 +136,13 @@ def has_sample_tail(data):
     return (b'm1=%s ' in data and
             (b'tramp=%llu brk=%s' in joined or
              b'tramp=%llu ln=%s ls=%s brk=%s' in joined or
-             b'tramp=%llu ln=%s ls=%s bs=%s tl=%s brk=%s' in joined) and
+             b'tramp=%llu ln=%s ls=%s bs=%s tl=%s brk=%s' in joined or
+             b'tramp=%llu ln=%s ls=%s bs=%s tl=%s sbo=%s brk=%s' in joined) and
             any(label in data for label in (
                 b'gta4l s5z6:', b'gta4l s5z7:', b'gta4l s5z8:',
                 b'gta4l s5z9:', b'gta4l s5z10:',
                 b'gta4l s5z11:', b'gta4l s5z12:', b'gta4l s5z13:', b'gta4l s5z14:',
-                b'gta4l s5z15:', b'gta4l s5z16:')))
+                b'gta4l s5z15:', b'gta4l s5z16:', b'gta4l s5z17:')))
 
 
 def main():

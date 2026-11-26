@@ -113,7 +113,8 @@ def worst_case_s5z():
               'ls=999k/999k/999k '
               'bs=c511:999k/999k,c510:999k/999k,c509:999k/999k;'
               'r=999k;o=999k;e=63:999k '
-              'tl=99999:c:fffffffff/99999:c:fffffffff/99999:g')
+              'tl=99999:c:fffffffff/99999:c:fffffffff/99999:g '
+              'sbo=1>s0aw/1>f10n')
     return fixed + ' ' + brk
 
 
@@ -175,7 +176,7 @@ def check_peer(thread):
 
 STRING_EXPRS = {'boot', 'name', 's2', 'gta4l_jetsam_name', 'm1', 'sbw',
                 'census', 'dsp', 'pres', 'summary', 'abn4', 'lc1', 'lc2', 'lw1', 'lw2', 'lo',
-                'ln', 'ls', 'bs', 'tl', 'brk'}
+                'ln', 'ls', 'bs', 'tl', 'sbo', 'brk'}
 EXPECTED_ARGS = [
     'boot',
     '(unsigned long long)(up_ns / 1000000000ULL)',
@@ -249,6 +250,7 @@ EXPECTED_ARGS = [
     'ls',
     'bs',
     'tl',
+    'sbo',
     'brk',
 ]
 
@@ -622,13 +624,13 @@ def main():
     for field in ('mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu', 'm1=%s',
                   'j=%llu', 'w=%s', 'l=%s', 's2=%s', 'dsp=%s',
                   'pres=%s', 'abn4=%s', 'lc=%s/%s', 'lw=%s/%s', 'lo=%s',
-                  'tramp=%llu', 'ln=%s', 'ls=%s', 'brk=%s'):
+                  'tramp=%llu', 'ln=%s', 'ls=%s', 'sbo=%s', 'brk=%s'):
         require(field in fmt, f'format lacks {field}')
     order = [fmt.index(field) for field in
              ('s2=%s', 'j=%llu', 'mem=%u', 'ml=%u', 'pg=%u', 'm0=%llu',
               'm1=%s', 'w=%s', 'l=%s', 'dsp=%s', 'pres=%s',
               'abn4=%s', 'lc=%s/%s', 'lo=%s', 'tramp=%llu',
-              'ln=%s', 'ls=%s', 'brk=%s')]
+              'ln=%s', 'ls=%s', 'sbo=%s', 'brk=%s')]
     require(order == sorted(order),
             'signal/jetsam/memory/wait/display/exit fields are out of order')
     require('snprintf(lc2, sizeof(lc2), "g");' in kern_exec,
@@ -698,12 +700,13 @@ def main():
     real_plus_new = 899 + len(' ln=c:1812e12f0/c:1812e12f0/m:3ef8') + \
         len(' ls=999k/999k/999k') + 28 + \
         len(' bs=c187:52k/3k,c35:1k/0;r=0;o=0;e=-') + \
-        len(' tl=653:c:187e747a0/703:c:187e74690/753:-')
+        len(' tl=653:c:187e747a0/703:c:187e74690/753:-') + \
+        len(' sbo=1>s0aw/1>f10n')
     require(real_plus_new < 1279,
             f'real S5z16 line with new fields is {real_plus_new}, over 1279')
     rendered = S5Z_FIXTURE[:1279]
     for needed in ('abn4=', 'lc=', 'lw=', 'lo=', 'tramp=', 'ln=',
-                   'ls=', 'bs=', 'tl=', 's2=', 'm1=', 'w=255/9/R/12345:backbo'):
+                   'ls=', 'bs=', 'tl=', 'sbo=', 's2=', 'm1=', 'w=255/9/R/12345:backbo'):
         require(needed in rendered,
                 f'S5z rendered line lost {needed}')
     labels = set(re.findall(r'[a-z][a-z0-9]*=', fmt.replace('%s', ' ')))
@@ -951,7 +954,7 @@ def main():
         else:
             raise SystemExit(f'{why} was not rejected')
 
-    print('PASS: fixed fields through bs= fit under 1279 characters (S5z16 '
+    print('PASS: fixed fields through bs= fit under 1279 characters (S5z17 '
           '1280-byte buffer) with worst-case 12-character wait labels, the '
           '1023-character S5x line and '
           '961-character S5y line are controls, the 360-byte trap record can '

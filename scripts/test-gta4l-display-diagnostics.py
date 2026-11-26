@@ -153,8 +153,9 @@ def joined_literals(patch):
 def check_format(patch):
     """Return only for the S5z15 label, order and bounded tail."""
     patch = joined_literals(patch)
-    require(('gta4l s5z15:' in patch) or ('gta4l s5z16:' in patch),
-            'panic label is not s5z15/s5z16')
+    require(any(l in patch for l in ('gta4l s5z15:', 'gta4l s5z16:',
+                                          'gta4l s5z17:')),
+            'panic label is not s5z15-s5z17')
     require('char dsp[608]' in patch and 'char pres[96]' in patch,
             'display/presence buffer caps changed')
     require('cap > 176' in patch and 'cap - 176' in patch,
@@ -162,7 +163,7 @@ def check_format(patch):
     require('m1=%s' in patch, 'post-ready wait sample is missing')
     require('w=%s,%u/%d/%c' in patch,
             'special-reply detail or backboardd wait is missing')
-    require('abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu ln=%s ls=%s bs=%s tl=%s brk=%s' in patch,
+    require('abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu ln=%s ls=%s bs=%s tl=%s sbo=%s brk=%s' in patch,
             'fixed tail is not before the trap record')
     require('s2=%s j=%llu' in patch,
             'signal/jetsam fields are missing')
@@ -178,18 +179,19 @@ def test_sample_tail():
     exec(compile(ast.Module(body=[function], type_ignores=[]),
                  '<display-summary-check>', 'exec'), namespace)
     check = namespace['has_sample_tail']
-    fields = b'm1=%s tramp=%llu ln=%s ls=%s bs=%s tl=%s brk=%s'
+    fields = b'm1=%s tramp=%llu ln=%s ls=%s bs=%s tl=%s sbo=%s brk=%s'
     for label in (b'gta4l s5z6:', b'gta4l s5z7:', b'gta4l s5z8:',
                   b'gta4l s5z9:', b'gta4l s5z10:', b'gta4l s5z11:', b'gta4l s5z12:',
-                  b'gta4l s5z13:', b'gta4l s5z14:', b'gta4l s5z15:', b'gta4l s5z16:'):
+                  b'gta4l s5z13:', b'gta4l s5z14:', b'gta4l s5z15:', b'gta4l s5z16:',
+                  b'gta4l s5z17:'):
         valid = label + fields
         require(check(valid), 'known sample/tail label rejected')
-        for field in (b'm1=%s ', b'tramp=%llu ln=%s ls=%s bs=%s tl=%s brk=%s'):
+        for field in (b'm1=%s ', b'tramp=%llu ln=%s ls=%s bs=%s tl=%s sbo=%s brk=%s'):
             require(not check(valid.replace(field, b'')),
                     'missing sample/tail field accepted')
     for label in (b'', b'gta4l s5z:', b'gta4l s5za:', b'gta4l s5z100:',
                   b'gta4l s5z110:', b'gta4l s5z120:', b'gta4l s5z130:', b'gta4l s5z140:',
-                  b'gta4l s5z150:', b'gta4l s5z160:'):
+                  b'gta4l s5z150:', b'gta4l s5z160:', b'gta4l s5z170:'):
         require(not check(label + fields), 'unknown sample/tail label accepted')
 
 
@@ -235,8 +237,8 @@ def main():
                          'not rejected')
     try:
         check_format(joined_literals(patch).replace(
-            'abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu ln=%s ls=%s bs=%s tl=%s brk=%s',
-            'brk=%s abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu ln=%s ls=%s bs=%s tl=%s', 1))
+            'abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu ln=%s ls=%s bs=%s tl=%s sbo=%s brk=%s',
+            'brk=%s abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu ln=%s ls=%s bs=%s tl=%s sbo=%s', 1))
     except SystemExit:
         pass
     else:

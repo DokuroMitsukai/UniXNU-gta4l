@@ -117,3 +117,9 @@ gta4l-s5z15-label.patch
 # brk and a 1280-byte deadline line. The label is its own patch.
 gta4l-s5z16-diagnostics.patch
 gta4l-s5z16-label.patch
+
+# S5z17: one return observer in arm_prepare_syscall_return (fixes the S5z16
+# miss of ordinary unix_syscall returns), arm by lsd name/pidversion, safe
+# timeline publication, SpringBoard turnstile inheritor sbo=, 600/128 tables.
+gta4l-s5z17-diagnostics.patch
+gta4l-s5z17-label.patch
