@@ -1,7 +1,8 @@
 # S5z18: one longer boot on the S5z17 kernel
 
-Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
-recorded under [Device write](#device-write-2026-11-26). S5z17 is consumed (see
+Status: **flashed once (BOOT-only, p69) and booted once; consumed.** The write
+is recorded under [Device write](#device-write-2026-11-26) and the boot under
+[Owner boot result](#owner-boot-result-2026-11-26). S5z17 is consumed (see
 `docs/s5z17-build.md`). Do not reboot or reflash S5z18.
 
 ## Why this rung
@@ -61,6 +62,31 @@ backups. One BOOT-only write to `/dev/block/mmcblk0p69` in TWRP 3.7.1
 - Readback: image `7ac121dd…`, first 4 KiB `0e41dd57…`, full p69
   `44ec4aad…` (predicted image plus read-only tail), protected partitions and
   manifest unchanged. Staging removed; not rebooted.
+
+## Owner boot result (2026-11-26)
+
+One owner boot, consumed. `up=2431 ready=266`; storage clean (`bad=0`,
+`errors=0 recov=0 offline=0`); no reported jetsam; display unchanged
+(`dsp=10/0/1/1/1/1/0`).
+
+- `s2=lsd/555/11`, `abn4=lsd/555/11/2/b`: **one confirmed fatal signal exit
+  for lsd**, PID 555, signal 11 (`SIGSEGV`), namespace 2, code `0xb`. The
+  bounded lists do not date it or prove other exits did not occur.
+- `m1=2/1/R/2:97:lsd` at 601 s, `w=2/1/R/2:698:lsd` at the deadline: the
+  sampled reply owner changed, but this is not a lifecycle trace.
+- `tl=1058:-/1516:g/1973:g`, `bs=g`, `lc=17/g`, `lw=2/g`, `ls=g/g/47k`: the
+  original identity was no longer observable by 1516 s; owners changed, so
+  deltas are not comparable. `47k` eMMC requests are system-wide.
+- `ln=g/c:1dd56ebfc/c:187e78474`: the deadline owner, not PID 555. Nearest
+  symbols `_os_unfair_lock_unlock$VARIANT$mp+0x10` and `__CFRelease+0x4a0`;
+  not a backtrace and no fault address.
+- `data=65536/9056/9056`: ~35.4 MiB available, ~21.7 MiB below S5z17's endpoint.
+- `brk=…X:biomed…c:1812e12f0…`: the known Swift assertion trap; distinct from
+  the lsd signal exit.
+
+The long boot established that lsd fails while the stall persists, but not the
+fault site, the exit time, or whether the replacement restarts from scratch.
+S5z19 captures unresolved lsd faults and correlates them with exits.
 
 ## Limits
 
