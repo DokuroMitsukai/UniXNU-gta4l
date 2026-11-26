@@ -1,8 +1,9 @@
 # S5z21: lsd fault caller and live exit correlation
 
-Status: **host-qualified, not flashed.** Kernel, payload and BOOT exist and the
-preflash report passes 45/45. No device write is authorized by this document.
-S5z20 is consumed (see `docs/s5z20-build.md`); do not reboot or reflash it.
+Status: **flashed once (BOOT-only, p69); owner boot pending.** Kernel, payload
+and BOOT exist and the preflash report passes 45/45. The write is recorded
+under [Device write](#device-write-2026-11-27). S5z20 is consumed (see
+`docs/s5z20-build.md`); do not reboot or reflash S5z21.
 
 ## Why this rung
 
@@ -86,9 +87,27 @@ local pin commit is `18a80bf…`. The kernel source patch stack is 31 patches.
 - The libobjc names remain pattern-inferred until the 21H461 `.symbols`
   lookup is recorded.
 
-## Device write
+## Device write (2026-11-27)
 
-Not performed. The next step is the read-only S5z20 close-out (full p69
-`5eb3bef8…`, image `734b86ed…`, boundaries, RECOVERY/EFS/sec_efs, manifest,
-both vroots), then a fresh owner go and backup decision before one BOOT-only
-write.
+Authorized by the owner as a BOOT-only write with no backups; the owner chose
+no backups in the S5z21 flash decision. TWRP 3.7.1, battery 99% charging,
+userdata unmounted.
+
+- Preflight passed 45/45 at device commit `971b2bd…`, then matched the S5z20
+  state read-only: full p69 `5eb3bef8…`, image `734b86ed…`, first 4 KiB
+  `91bf0eec…`, after-image `ad7facb2…`, last partition block `575bebc5…`,
+  RECOVERY `14e11370…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata
+  manifest `3ddf4d4f…`, OS.vroot `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
+- Bridge and device staging hashed `51dd7edc…`; 20,920 blocks (85,688,320
+  bytes) written and synced.
+- Readback: image `51dd7edc…`, first 4 KiB `d8beb338…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `e84e2370…` (predicted image plus read-only tail),
+  protected partitions, userdata manifest and both vroots unchanged.
+- Staging removed from the device and bridge. Not rebooted; one owner boot
+  pending. Do not reboot or reflash S5z21 without a new owner decision.
+
+The owner boot is the single boot for this image. The fault line carries the
+first/last sites, the last registers and the guarded caller (`c:`); `xe=`
+dates every lsd exit. If a swap is rejected, the guard's `cf=` line still
+carries its original `gta4l s5z20:` prefix.

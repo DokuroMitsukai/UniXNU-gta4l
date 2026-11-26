@@ -101,6 +101,14 @@ jetsam (`ml=60`, `j=0/0/0/-1/none`).
   not proven fatal; the display link is correlation only; and `xe=` was dead
   code. The S5z20 capture remains unexercised.
 
+## Read-only close-out (2026-11-27)
+
+The S5z21 preflight re-read the S5z20 state before overwriting p69: full p69
+`5eb3bef8…`, image `734b86ed…`, first 4 KiB `91bf0eec…`, after-image
+`ad7facb2…`, last partition block `575bebc5…`, RECOVERY/EFS/sec_efs,
+userdata manifest, OS.vroot `5f14cb46…` and SystemOS.vroot `e3cbe583…` all
+matched. The S5z20 write record remains valid.
+
 ## Reading the next boot
 
 If the boot stops at the slot-345 guard, the guard prints a second line:
@@ -160,8 +168,9 @@ was connected. TWRP 3.7.1, battery 100% charging, userdata unmounted.
   `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
   `575bebc5…`, full p69 `5eb3bef8…` (predicted image plus read-only tail),
   protected partitions, userdata manifest and both vroots unchanged.
-- Staging removed from the device and bridge. Not rebooted; one owner boot
-  pending. Do not reboot or reflash S5z20 without a new owner decision.
+- Staging removed from the device and bridge. Not rebooted at write time; the
+  one owner boot followed (see Owner boot result). Do not reboot or reflash
+  S5z20 without a new owner decision.
 
 The owner boot is the single boot for this image. The first failure record, if
 any, is the guard's second line (`cf=`); if no guard fires, the deadline's
