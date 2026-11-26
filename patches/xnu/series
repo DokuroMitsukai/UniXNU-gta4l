@@ -128,3 +128,8 @@ gta4l-s5z17-label.patch
 # lsd exit record, reported on a second deadline line (fa=, xe=). Label patch.
 gta4l-s5z19-diagnostics.patch
 gta4l-s5z19-label.patch
+
+# S5z20: exact first scanout copy/fill rejection on the deadline line (cf=)
+# and the rung label. The exact-input capture lives in the display component
+# and board probe, not in this kernel patch.
+gta4l-s5z20-diagnostics.patch

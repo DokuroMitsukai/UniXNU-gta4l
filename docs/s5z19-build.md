@@ -1,7 +1,8 @@
 # S5z19: lsd fault capture on the 2400 s boot
 
-Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
-recorded under [Device write](#device-write-2026-11-26). S5z18 is consumed (see
+Status: **consumed.** The single owner boot reached a validated swap and then
+stopped in the slot-345 guard after the copy failed; the write is recorded under
+[Device write](#device-write-2026-11-26). S5z18 is consumed (see
 `docs/s5z18-build.md`). Do not reboot or reflash S5z19.
 
 ## Why this rung
@@ -48,6 +49,35 @@ after the S5z17 patches. The six-patch stack reproduces the built sources.
 | Payload | `c0dfbc3e…`; args unchanged from S5z18 (`deadline=2400`, `sample=570`) |
 | BOOT | `6768b36c…` (85,688,320 bytes, 20,920 blocks, first 4 KiB `6a55afd7…`) |
 | Preflash | 43/43 at rung `s5z19-owner-read` |
+
+## Owner boot result (2026-11-26)
+
+The owner photo shows the guard stop before the 2,400 s deadline:
+
+`NativeLegacyDisplay: leaf=345 caller=fffffff00578c1cc stage=10 PM=4 swap=1/0 copy=e00002c2 bytes=0 retire=0 handoff=0/1 @Gta4lLegacyDisplayProbe.cpp:655`
+
+- The frame stack matches the flashed kernel. The top frame is the return after
+  `bl _panic` in `_native_legacy_backend_guard`; the caller is
+  `swap_wait_gated+0xd7c`, the five-second timeout path. Slot 345 supplies the
+  one-bit `TimingEnable` value for that timeout log and the backend guard
+  deliberately stops there. The stop is downstream of the transfer failure,
+  not its cause.
+- `swap=1/0` is the last recorded validation: accepted, reason 0 (a real
+  IOSurface swap; a blank swap uses reason 5). `copy=e00002c2 bytes=0` is the
+  last recorded transfer: `kIOReturnBadArgument`, no bytes. `retire=0` and
+  `handoff=0/1` are the retirement count and the last prepare result. These
+  are separate last-value records; the screen does not tie them to the same
+  swap or name the failing copy clause.
+- This is the first S5 rung to reach an accepted swap; S5z18 recorded no swap
+  validation (`w0/0/0`). S5z19 changed only diagnostics, so the swap is
+  boot-to-boot variation, not an effect of the new code.
+- The `fa=`/`xe=` deadline lines are not printed because the guard fired
+  first. The `lsd` fault/exit outcome is unknown for this boot.
+- No frame was presented. The guard is not evidence of a bad surface, a
+  particular copy input, or a panel handoff failure.
+
+The follow-up is S5z20 (`docs/s5z20-build.md`): capture the exact inputs at
+the three BadArgument sites without changing the guard or the copy.
 
 ## Reading the next boot
 

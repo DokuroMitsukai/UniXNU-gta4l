@@ -87,6 +87,17 @@ volatile int native_legacy_transfer_status=-1;
 volatile uint64_t native_legacy_transfer_bytes,native_legacy_transfer_request;
 volatile uint32_t native_legacy_retirement_calls,native_legacy_retired_generation,native_legacy_presented_generation,native_legacy_retired_frames;
 volatile uint64_t native_legacy_retired_current,native_legacy_retired_pending;
+// S5z20: one-shot exact inputs of the first scanout copy/fill rejection. The
+// component calls native_legacy_transfer_failed() at the three BadArgument
+// sites before it releases the source mapping, so these values describe the
+// failed attempt itself, not a later reconstruction.
+volatile uint32_t native_legacy_failure_ready,native_legacy_failure_calls;
+volatile uint32_t native_legacy_failure_site,native_legacy_failure_surface,native_legacy_failure_reason;
+volatile uint32_t native_legacy_failure_width,native_legacy_failure_height;
+volatile uint64_t native_legacy_failure_uptime,native_legacy_failure_request;
+volatile uint64_t native_legacy_failure_dst,native_legacy_failure_dst_bytes,native_legacy_failure_dst_stride;
+volatile uint64_t native_legacy_failure_src,native_legacy_failure_src_bytes,native_legacy_failure_src_stride;
+static uint32_t native_legacy_failure_seen;
 char native_legacy_properties[4096];
 volatile uint32_t native_legacy_client_calls,native_legacy_client_type;
 volatile int native_legacy_client_pid,native_legacy_client_status=-1;
@@ -267,6 +278,60 @@ __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,c
           (unsigned)status,native_legacy_prepare_reason,native_legacy_prepare_attempts);
         boot_progress_stage(message);
     }
+}
+// S5z20: called at each BadArgument copy/fill site with the exact arguments
+// the helper used, before the source mapping is released. Only the first
+// rejection is kept; later failures increment the count. The request's surface
+// slot distinguishes a blank presentation from a real IOSurface copy.
+__attribute__((noinline)) void native_legacy_transfer_failed(unsigned site,const void *request,
+    const volatile void *destination,uint64_t destinationBytes,uint64_t destinationStride,
+    const void *source,uint64_t sourceBytes,uint64_t sourceStride,
+    uint32_t width,uint32_t height,unsigned reason) {
+    uint32_t seen=__atomic_add_fetch(&native_legacy_failure_seen,1,__ATOMIC_RELAXED);
+    native_legacy_failure_calls=seen;
+    if(seen!=1)return;
+    OSObject *surface=nullptr;
+    if(request)memcpy(&surface,reinterpret_cast<const unsigned char *>(request)+2624,sizeof(surface));
+    native_legacy_failure_site=site;
+    native_legacy_failure_uptime=probeNowUs()/1000;
+    native_legacy_failure_request=(uintptr_t)request;
+    native_legacy_failure_dst=(uintptr_t)destination;
+    native_legacy_failure_dst_bytes=destinationBytes;
+    native_legacy_failure_dst_stride=destinationStride;
+    native_legacy_failure_src=(uintptr_t)source;
+    native_legacy_failure_src_bytes=sourceBytes;
+    native_legacy_failure_src_stride=sourceStride;
+    native_legacy_failure_width=width;
+    native_legacy_failure_height=height;
+    native_legacy_failure_surface=surface?1:0;
+    native_legacy_failure_reason=reason;
+    __atomic_store_n(&native_legacy_failure_ready,1,__ATOMIC_RELEASE);
+}
+// Compact deadline form: site/uptime/calls/surface/reason/destinationStride/geometry.
+extern "C" unsigned native_legacy_failure_detail(char *out,unsigned cap) {
+    if(!out||!cap)return 0;
+    if(!__atomic_load_n(&native_legacy_failure_ready,__ATOMIC_ACQUIRE))
+        return (unsigned)snprintf(out,cap,"-");
+    return (unsigned)snprintf(out,cap,"%u/%llu/%u/%u/%x/%llu/%ux%u",
+        native_legacy_failure_site,(unsigned long long)native_legacy_failure_uptime,
+        native_legacy_failure_calls,native_legacy_failure_surface,native_legacy_failure_reason,
+        (unsigned long long)native_legacy_failure_dst_stride,
+        native_legacy_failure_width,native_legacy_failure_height);
+}
+// Full guard form: the exact destination and source values of the failed call.
+extern "C" unsigned native_legacy_failure_summary(char *out,unsigned cap) {
+    if(!out||!cap)return 0;
+    if(!__atomic_load_n(&native_legacy_failure_ready,__ATOMIC_ACQUIRE))
+        return (unsigned)snprintf(out,cap,"gta4l s5z20: cf=none");
+    return (unsigned)snprintf(out,cap,
+        "gta4l s5z20: cf=%u/%llus/%u/%u r=%x d=%llx/%llu/%llu s=%llx/%llu/%llu %ux%u",
+        native_legacy_failure_site,(unsigned long long)native_legacy_failure_uptime,
+        native_legacy_failure_calls,native_legacy_failure_surface,native_legacy_failure_reason,
+        (unsigned long long)native_legacy_failure_dst,(unsigned long long)native_legacy_failure_dst_bytes,
+        (unsigned long long)native_legacy_failure_dst_stride,
+        (unsigned long long)native_legacy_failure_src,(unsigned long long)native_legacy_failure_src_bytes,
+        (unsigned long long)native_legacy_failure_src_stride,
+        native_legacy_failure_width,native_legacy_failure_height);
 }
 bool native_legacy_gpu_offer(void *display,IOMemoryDescriptor *memory,uint64_t stride,uint32_t width,uint32_t height) {
     return gpuHandoffPresenter && native_gop_gpu_offer(gpuHandoffPresenter,display,memory,stride,width,height);
@@ -648,11 +713,13 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
 }
 __attribute__((noreturn,noinline)) void native_legacy_backend_guard(unsigned slot,void *object,void *caller) {
     native_legacy_guard_slot=slot;native_legacy_guard_object=(uintptr_t)object;native_legacy_guard_caller=(uintptr_t)caller;
-    panic("NativeLegacyDisplay: leaf=%u caller=%llx stage=%u PM=%u swap=%u/%u copy=%08x bytes=%llu retire=%u handoff=%u/%u",
+    char failure[192];
+    native_legacy_failure_summary(failure,sizeof failure);
+    panic("NativeLegacyDisplay: leaf=%u caller=%llx stage=%u PM=%u swap=%u/%u copy=%08x bytes=%llu retire=%u handoff=%u/%u\n%s",
       slot,(uint64_t)(uintptr_t)caller,native_legacy_stage,native_legacy_pm_stage,
       native_legacy_swap_validation_result,native_legacy_swap_validation_reason,
       (unsigned)native_legacy_transfer_status,native_legacy_transfer_bytes,native_legacy_retirement_calls,
-      native_legacy_prepare_reason,native_legacy_prepare_attempts);
+      native_legacy_prepare_reason,native_legacy_prepare_attempts,failure);
 }
 void native_legacy_display_probe(void);
 void native_legacy_display_probe(void) {

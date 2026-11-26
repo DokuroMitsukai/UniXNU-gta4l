@@ -1,0 +1,39 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5226,11 +5226,16 @@
+ {
+ 	extern void gta4l_lsd_fault_summary(char *, size_t);
+ 	extern void gta4l_lsd_exit_summary(char *, size_t);
+-	char fa[96] = "-", xe[48] = "-";
++	extern unsigned native_legacy_failure_detail(char *, unsigned)
++	    __attribute__((weak_import));
++	char fa[96] = "-", xe[48] = "-", cf[96] = "-";
+ 
+ 	gta4l_lsd_fault_summary(fa, sizeof(fa));
+ 	gta4l_lsd_exit_summary(xe, sizeof(xe));
+-	snprintf(out, size, "gta4l s5z19: fa=%s xe=%s", fa, xe);
++	if (native_legacy_failure_detail != NULL) {
++		native_legacy_failure_detail(cf, sizeof(cf));
++	}
++	snprintf(out, size, "gta4l s5z20: fa=%s xe=%s cf=%s", fa, xe, cf);
+ }
+ 
+ static char gta4l_sig_last_name[32] = "none";
+@@ -9794,7 +9799,7 @@
+ 		snprintf(sbo, sizeof(sbo), "-/%s", sbo2);
+ 	}
+ 	snprintf(buffer, size,
+-	    "gta4l s5z19: %sup=%llu ready=%llu pid1=%s pb=%d "
++	    "gta4l s5z20: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+ 	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
+ 	    "ex=%llu/%llu xh=%llu "
+@@ -9860,7 +9865,7 @@
+     thread_call_param_t p1 __unused)
+ {
+ 	char line[1280];
+-	char faults[192];
++	char faults[320];
+ 
+ 	gta4l_deadline_context = 1;
+ 	gta4l_build_summary(line, sizeof(line));
