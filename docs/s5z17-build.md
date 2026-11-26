@@ -1,7 +1,8 @@
 # S5z17 host candidate: one return observer, arm by name, sbo=
 
-Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
-recorded under [Device write](#device-write-2026-11-26). S5z16 is consumed (see
+Status: **flashed once (BOOT-only, p69) and booted once; consumed.** The write
+is recorded under [Device write](#device-write-2026-11-26) and the boot under
+[Owner boot result](#owner-boot-result-2026-11-26). S5z16 is consumed (see
 `docs/s5z16-build.md`). Do not reboot or reflash S5z17.
 
 ## Why this rung
@@ -86,6 +87,27 @@ the recovery check because the tablet was in the bootloader; no write occurred.
   `575bebc5…`, full p69 `0768b6ca…` (the predicted image plus read-only
   tail), protected partitions and manifest unchanged.
 - Staging removed. The device was **not** rebooted.
+
+## Owner boot result (2026-11-26)
+
+One owner boot, consumed. `up=931 ready=266`; storage clean (`bad=0`,
+`errors=0 recov=0 offline=0`); the whole 1280-byte line rendered through
+`brk=`.
+
+| Field | Reading |
+| --- | --- |
+| `m1=`, `w=` | `2/1/R/2:101:lsd` at both samples: SpringBoard was back in the state-2 lsd reply wait. `sbo=-/-`: no 0x0a/0x10 wait to classify. |
+| `bs=` | `c398:13k/7842,c220:7453/488,c75:6777/0;r=0;o=0;e=2:10k`: `open_nocancel` ~13k completions with 7,842 failures, `getattrlist` 7,453/488, `madvise` 6,777/0. Top errno ENOENT (~10k) is across all syscalls, not attributable to 398. |
+| `ln=` | Final PC `_posix_madvise+0x8` (after `svc`), LR `-[_LSDataBackedPropertyList prewarm]+0x74` in CoreServices; first PC `_objc_msgSend$length+0x8`. UUID-matched symbols. |
+| `tl=` | `683:c:1cb780c30/766:-/848:c:1cb780b58`: `_mk_timer_create`, no usable PC, `_mach_msg2_trap`; possibly different threads. |
+| `lc=`, `lw=`, `ls=` | `16/69` (~53 CPU s, ~16% of a core), `2/2` (no whole-MiB write crossing), `69k/8800/18k` (eMMC count is system-wide). |
+| `lo=` | `0a>n`: no turnstile inheritor observed for the sampled user-lock waiter; compare-and-wait can legitimately have none. |
+| `data=` | `65536/14607/14607`: ~57 MiB free (S5z16 ~65, S5z15 ~93). |
+
+Interpretation: lsd was doing real LaunchServices work (file probing and
+property-list prewarm) while SpringBoard waited, which supports slow seeding
+over a tight spin. One 330 s window cannot distinguish a finite first pass
+from repeated scanning; S5z18 extends the deadline on the same kernel.
 
 ## Not done (stated, not hidden)
 
