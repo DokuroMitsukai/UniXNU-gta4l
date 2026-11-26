@@ -1,8 +1,9 @@
 # S5z15 host candidate: fix the S5z14 verifySpans panic and the n1/ls edge cases
 
-Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
-recorded under [Device write](#device-write-2026-11-26). S5z14 is consumed after
-one boot and is not booted again. Do not reboot or reflash S5z15.
+Status: **flashed once (BOOT-only, p69) and booted once; consumed.** The write
+is recorded under [Device write](#device-write-2026-11-26) and the boot under
+[Owner boot result](#owner-boot-result-2026-11-26). S5z14 is consumed after one
+boot and is not booted again. Do not reboot or reflash S5z15.
 
 ## Why this rung
 
@@ -151,8 +152,47 @@ Authorized by the owner. One BOOT-only write to `/dev/block/mmcblk0p69` in TWRP
   the S5z15 image plus the read-only pre-write tail), protected partitions
   and userdata manifest unchanged.
 - Staging files were removed from device and bridge. The device was **not
-  rebooted**.
+  rebooted** by the write.
 - Record: `out/gta4l/ram-root-emmc-s5z15-owner-read-evidence/flash-record.json`
   (gitignored).
 
-One owner boot is pending. Do not reboot or reflash twice.
+## Owner boot result (2026-11-26)
+
+One owner boot of the S5z15 image, consumed. The screen reached the
+deliberate deadline (`up=933`, `ready=269`); the S5z14 early `writeBytes`
+panic did not recur.
+
+| Field | Reading |
+| --- | --- |
+| `bad=0`, `vrfy=1032166`, `drv=online=1`, `errors=0 recov=0 offline=0` | Verified storage stayed online with no root-driver errors or recoveries on this run. |
+| `data=65536/23828/23828` | About 93 MiB free (4096-byte blocks). |
+| `m0=603`, `m1=2/1/R/2:95:lsd` | First sample at 603 s uptime, not 570 s; SpringBoard waited on the state-2 reply associated with lsd. |
+| `lc=17/57`, `lw=2/2` | About 40 CPU s over 330 s; logical writes did not cross a MiB bucket. |
+| `lo=0a>n` | Sampled user-lock waiter with no observed turnstile inheritor. |
+| `ln=-/c:187e747a0/c:187e74690` | No usable first PC; the second PC/LR is one saved user-state pair from one eligible thread. |
+| `ls=52k/7930/19k` | About 52k Unix and 7,930 Mach entries for the sampled owner; about 19k system-wide eMMC reads. |
+| `tramp=0`, `brk=SB:none;LA:none;X:none` | No recorded trampoline aborts or tracked user `brk` sites. |
+
+Host symbol check (read-only, UUID-matched cache subcaches): PC `0x187e747a0`
+is CoreFoundation `+0x37a0`, in a private function starting at `0x187e74784`.
+LR `0x187e74690` is `+0x3690`, in a private function starting at
+`0x187e745e8`. Neither address is the exported `_CFEqual` (`0x187e7d26c`) or
+`_CFStringCompare` (`0x187e9485c`); both local names are stripped in the
+decoded linkedit. The `BL` at `0x187e7468c` targets a different function
+entry, so the pair does not show a direct call into the PC's function.
+
+Interpretation. lsd was doing substantial work while SpringBoard stayed
+blocked at both samples. Sustained write-heavy seeding is less likely
+(`lw` flat). The data does not establish a retry loop: a loop, repeated
+bursts, read-heavy processing, or a different thread holding up the reply all
+remain possible. One saved-state pair is not an atomic snapshot and not a call
+stack.
+
+Read-only TWRP close-out passed afterwards (battery 84%, userdata unmounted,
+no write or reboot): full p69 `6b19cdc4…`, image region `f98725c6…`, first
+4 KiB `eee83c65…`, last image block `0c78f1b7…`, after-image block `ad7facb2…`,
+last partition block `575bebc5…`, RECOVERY `14e11370…`, EFS `51fa824c…`,
+sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…` and
+SystemOS.vroot `e3cbe583…` all matched.
+
+Do not reboot or reflash S5z15. The next rung (S5z16) is not built yet.
