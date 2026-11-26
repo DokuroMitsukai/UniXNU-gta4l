@@ -90,6 +90,14 @@ the three BadArgument sites without changing the guard or the copy.
 - **Abort without a fatal exit:** not a crash.
 - **No recurrence:** record it; absence of a repeat does not refute S5z18.
 
+## Read-only close-out (2026-11-26)
+
+The S5z20 preflight re-read the S5z19 state before overwriting p69: full p69
+`1d23635e…`, image `6768b36c…`, first 4 KiB `6a55afd7…`, after-image
+`ad7facb2…`, last partition block `575bebc5…`, RECOVERY/EFS/sec_efs,
+userdata manifest and both vroots all matched. No backup was taken; the owner
+waived it. The S5z19 write record remains valid.
+
 ## Device write (2026-11-26)
 
 Authorized by the owner, read-only hash verification. TWRP 3.7.1, battery 96%

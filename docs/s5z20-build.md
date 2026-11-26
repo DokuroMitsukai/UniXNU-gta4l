@@ -1,9 +1,8 @@
 # S5z20: exact scanout-rejection capture
 
-Status: **host-qualified, not flashed.** The payload and BOOT image exist and
-the preflash report passes 44/44. The device-write section is filled only
-after an owner-authorized BOOT-only write. S5z19 is consumed (see
-`docs/s5z19-build.md`); do not reboot or reflash it.
+Status: **flashed once (BOOT-only, p69); owner boot pending.** The write is
+recorded under [Device write](#device-write-2026-11-26). S5z19 is consumed (see
+`docs/s5z19-build.md`); do not reboot or reflash S5z20.
 
 ## Why this rung
 
@@ -78,10 +77,13 @@ If the boot stops at the slot-345 guard, the guard prints a second line:
 - `d` and `s` are the exact values passed to the helper, before the source
   mapping was released. The expected destination is the GOP mapping;
   the expected geometry is 1200x2000 with destination stride 4800.
-- `cf=none` means the hook did not run. If the guard fires without `cf=`,
-  audit the call path before changing anything. If the boot reaches the
-  deadline, the same `cf=` appears on the `fa=`/`xe=` line; that means the
-  transfer failed but no client waited in the guard path.
+- `cf=none` in the guard means the hook did not run. If the guard fires
+  without `cf=`, audit the call path before changing anything. If the boot
+  reaches the deadline, the `fa=`/`xe=` line carries the compact
+  `cf=<site>/<up>/<calls>/<surf>/<reason>/<stride>/<width>x<height>` form
+  (`cf=-` means no record). A deadline `cf=` means the transfer failed but no
+  client waited in the guard path; the guard's full `d=`/`s=` values are not
+  printed there.
 
 The guard still does not implement slot 345. The capture is diagnostic only;
 it does not claim a frame, a panel handoff or a fixed copy.
@@ -96,9 +98,29 @@ it does not claim a frame, a panel handoff or a fixed copy.
   stride are enough to evaluate the copy clauses.
 - The `lsd` question from S5z19 remains separate. The display guard fires
   before the deadline, so a guard stop still does not print `fa=`/`xe=`.
-- No device write is implied by this document until the write record below is
-  filled.
+- The write record below is the only device authorization for this image; the
+  capture itself is diagnostic and claims no frame or fix.
 
-## Device write
+## Device write (2026-11-26)
 
-Pending.
+Authorized by the owner as a BOOT-only write with no backups; the owner
+explicitly waived EFS/sec_efs/BOOT backups and asked for a flash if the tablet
+was connected. TWRP 3.7.1, battery 100% charging, userdata unmounted.
+
+- Preflight passed 44/44 at device commit `fbbc151…`, then matched the S5z19
+  state read-only: full p69 `1d23635e…`, image `6768b36c…`, first 4 KiB
+  `6a55afd7…`, after-image `ad7facb2…`, last partition block `575bebc5…`,
+  RECOVERY `14e11370…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata
+  manifest `3ddf4d4f…`, OS.vroot `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
+- Bridge and device staging hashed `734b86ed…`; 20,920 blocks (85,688,320
+  bytes) written and synced.
+- Readback: image `734b86ed…`, first 4 KiB `91bf0eec…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `5eb3bef8…` (predicted image plus read-only tail),
+  protected partitions, userdata manifest and both vroots unchanged.
+- Staging removed from the device and bridge. Not rebooted; one owner boot
+  pending. Do not reboot or reflash S5z20 without a new owner decision.
+
+The owner boot is the single boot for this image. The first failure record, if
+any, is the guard's second line (`cf=`); if no guard fires, the deadline's
+`fa=`/`xe=` line carries the compact `cf=`.
