@@ -149,3 +149,13 @@ gta4l-s5z22-diagnostics.patch
 # live in the board display probe; this patch only moves the diagnostic
 # label from S5z22 to S5z24.
 gta4l-s5z24-label.patch
+
+# S5z25: DarwinBoot marks the physical GOP base with bit 0 in
+# PE_state.video.v_baseAddr, but initialize_screen() masks it only in its own
+# copy. PE_current_console() now hands out the aligned physical base so the
+# display probe's IODeviceMemory and every GopFramebuffer comparison agree.
+# PE_create_console() still passes the tagged PE_state.video directly, so the
+# console mapping is unchanged. The label patch moves the diagnostics from
+# S5z24 to S5z25. The 1 GiB seed, boot args and every field are unchanged.
+gta4l-s5z25-console-base.patch
+gta4l-s5z25-label.patch

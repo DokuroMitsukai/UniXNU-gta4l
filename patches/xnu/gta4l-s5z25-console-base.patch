@@ -1,0 +1,16 @@
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -544,6 +544,13 @@
+ int
+ PE_current_console(PE_Video * info)
+ {
+ 	*info = PE_state.video;
++	/*
++	 * DarwinBoot marks the physical GOP base with bit 0 so that
++	 * initialize_screen() maps it; video_console.c masks the bit only in
++	 * its local copy.  Console consumers treat v_baseAddr as the physical
++	 * framebuffer base, so hand out the aligned address here.
++	 */
++	info->v_baseAddr &= ~3UL;
+ 	return 0;
+ }
