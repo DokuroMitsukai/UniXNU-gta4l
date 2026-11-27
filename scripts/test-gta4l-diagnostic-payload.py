@@ -140,6 +140,12 @@ def common_arguments(unixnu, uefi, device, data, trust):
     ]
 
 
+
+def kernel_arguments(argv):
+    """Kernel arguments as the builder passes them to UniXNU."""
+    return [value.split('=', 1)[1] for value in argv
+            if value.startswith('--kernel-arg=')]
+
 def write_fixture_manifest(base, diagnostic='fs-timer-hold', hold=None):
     fixture = base / 'fixture.json'
     record = {'diagnostic': diagnostic}
@@ -170,10 +176,9 @@ def test_explicit_kernel(base):
     argv = json.loads(record.read_text())
     assert argv[:2] == ['build', 'payload']
     assert argv[argv.index('--kernel') + 1] == str(kernel.resolve())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     assert kernel_args == ['rd=md0', 'sheng-pmgr=2', 'gta4l-sdhci-audit=1']
-    assert argv[-2:] == ['--kernel-arg', 'gta4l-sdhci-audit=1']
+    assert argv[-1] == '--kernel-arg=gta4l-sdhci-audit=1'
     assert '--owner-trust-cache' in argv
     assert '--trust-cache' not in argv
     transformed = tomllib.loads(board_record.read_text())
@@ -256,8 +261,7 @@ def check_emmc_probe(base, number):
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     assert kernel_args[-1] == argument
     assert json.loads(manifest.read_text())['diagnostic_argument'] == \
         argument
@@ -334,8 +338,7 @@ def test_emmc_block_1(base):
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     assert kernel_args[-1] == 'gta4l-emmc-block=1'
     assert json.loads(manifest.read_text())['diagnostic_argument'] == \
         'gta4l-emmc-block=1'
@@ -360,8 +363,7 @@ def test_emmc_block_3(base):
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     assert kernel_args[-1] == 'gta4l-emmc-block=3'
     assert json.loads(manifest.read_text())['diagnostic_argument'] == \
         'gta4l-emmc-block=3'
@@ -389,8 +391,7 @@ def check_observation_personality(base, personality, block_mode,
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     modifier_argument = f'gta4l-emmc-{modifier}={modifier_value}'
     assert kernel_args[-2:] == [f'gta4l-emmc-block={block_mode}',
                                 modifier_argument], kernel_args
@@ -589,8 +590,7 @@ def test_emmc_block_3_vread(base):
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     expected = ['gta4l-emmc-block=3', 'gta4l-emmc-windows=1',
                 'gta4l-emmc-verify=1', 'gta4l-emmc-dma=1',
                 'gta4l-emmc-vread=1']
@@ -626,8 +626,7 @@ def test_emmc_block_3_root(base):
     argv = json.loads(record.read_text())
     assert '--data-ramdisk' not in argv
     assert '--data-ramdisk-manifest' not in argv
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     expected = ['gta4l-emmc-block=3', 'gta4l-emmc-windows=1',
                 'gta4l-emmc-verify=1', 'gta4l-emmc-dma=1',
                 'gta4l-emmc-root=1']
@@ -707,8 +706,7 @@ def test_emmc_block_3_root_data(base):
     assert transformed['payload']['adt']['packed_data_ramdisk'] is True
     argv = json.loads(record.read_text())
     assert '--data-ramdisk' in argv
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     expected = ['gta4l-emmc-block=3', 'gta4l-emmc-windows=1',
                 'gta4l-emmc-verify=1', 'gta4l-emmc-dma=1',
                 'gta4l-emmc-root=1']
@@ -906,8 +904,7 @@ def test_emmc_block_3_live(base):
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     expected = ['gta4l-emmc-block=3', 'gta4l-emmc-bulk=1',
                 'gta4l-emmc-dma=1', 'gta4l-emmc-live=1']
     assert kernel_args[-4:] == expected, kernel_args

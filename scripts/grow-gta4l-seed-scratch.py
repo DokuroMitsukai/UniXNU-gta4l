@@ -20,18 +20,20 @@ import shutil
 import subprocess
 
 
-def container_for(dev):
+def container_for(devs):
     listing = plistlib.loads(subprocess.check_output(
         ['diskutil', 'apfs', 'list', '-plist']))
+    names = [dev.rsplit('/', 1)[-1] for dev in devs]
     found = []
     for container in listing.get('Containers', []):
         for store in container.get('PhysicalStores', []):
             ident = store.get('DeviceIdentifier', '')
-            if ident == dev or ident.startswith(dev + 's'):
-                found.append(container)
+            if any(ident == name or name.startswith(ident + 's') for name in names):
+                found.append((container, ident))
                 break
     if len(found) != 1:
-        raise SystemExit('expected one container on %s, found %d' % (dev, len(found)))
+        raise SystemExit('expected one container on %s, found %d'
+                         % (','.join(names), len(found)))
     return found[0]
 
 
@@ -54,11 +56,18 @@ def main():
         'hdiutil', 'attach', '-nomount', '-imagekey', 'diskimage-class=CRawDiskImage',
         '-plist', str(args.destination)]))
     entries = attach.get('system-entities', [])
-    base = entries[0]['dev-entry']
+    # macOS 27 lists the whole disk before the APFS partition; older releases
+    # list the container/partition first. Pick the APFS entity explicitly.
+    apfs = [entry for entry in entries
+            if entry.get('volume-kind') == 'apfs' or
+            entry.get('content-hint') == '41504653-0000-11AA-AA11-00306543ECAC']
+    devs = [entry['dev-entry'] for entry in entries]
+    store = (apfs or entries)[0]['dev-entry']
     try:
-        container = container_for(base.split('/')[-1])
+        container, store_id = container_for(devs)
         ref = container['ContainerReference']
         report['container'] = ref
+        report['container_store'] = store_id
         report['capacity_before'] = container['CapacityCeiling']
         if container['CapacityCeiling'] != source_bytes:
             raise SystemExit('refusing: container is %d bytes, not the %d-byte seed'
@@ -69,9 +78,9 @@ def main():
         report['resize_tail'] = (result.stdout + result.stderr)[-400:]
         if result.returncode != 0:
             raise SystemExit('resizeContainer failed; see resize_tail')
-        report['capacity_after'] = container_for(base.split('/')[-1])['CapacityCeiling']
+        report['capacity_after'] = container_for(devs)[0]['CapacityCeiling']
     finally:
-        subprocess.run(['hdiutil', 'detach', base],
+        subprocess.run(['hdiutil', 'detach', '/dev/' + report.get('container_store', store.rsplit('/', 1)[-1])],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print(json.dumps(report, indent=2))
 

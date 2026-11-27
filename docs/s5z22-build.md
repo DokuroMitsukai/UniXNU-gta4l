@@ -209,4 +209,4 @@ seed size is the next lever. Caveat: `ENOSPC` can include APFS reserve behavior
 rather than raw block exhaustion; a larger container tests both. S5z23 grows
 the seed to 1 GiB, keeps this kernel, adds the three CoreAnimation
 plain-framebuffer preferences and `-no_corpses`. See
-`docs/s5z23-build.md` (when written) for the next rung.
+`docs/s5z23-build.md` for the next rung.

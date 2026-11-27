@@ -21,6 +21,12 @@ DEFAULT_S5Z5 = ROOT / 'out/gta4l/owner-data-fixture-s5z5'
 S5Z5_RAW_SHA256 = '8f7de1eeca80c9c895bf20381c097ab498bb1d9ae82049484d957fc670dc8f18'
 S5Z5_DBR_SHA256 = '575026c2d16deb6ebbf87bd9ebf30e29074a249ce83c9c33d17547ae3934ddf8'
 S5Z5_BYTES = 64 * 1024 ** 2
+# The S5z12 grow was measured with this revision of the grow tool. The hash is
+# part of the committed report; later host-portability fixes to the tool do not
+# change the recorded S5z12 artifact, so the generator pins the historical
+# revision instead of hashing the current file.
+S5Z12_GROW_TOOL_SHA256 = (
+    'd09b094708c5f4cbe9fd9630bca8070e4a071cdc3164afcf1adddbb364e10c78')
 GROWN_BYTES = 256 * 1024 ** 2
 VARIANT = 's5z12-grow-256'
 POLICY_LABELS = {'com.apple.watchdogd', 'com.apple.locationd',
@@ -85,7 +91,7 @@ def main():
     out = args.out_dir
     out.mkdir(parents=True, exist_ok=True)
     tool_sha = sha256(SCRIPTS / 'measure-gta4l-seed-growth.py')
-    grow_sha = sha256(SCRIPTS / 'grow-gta4l-seed-scratch.py')
+    grow_sha = S5Z12_GROW_TOOL_SHA256
     tree_sha = after['tree_sha256']
 
     report = dict(s5z5_report)
