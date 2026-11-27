@@ -1,10 +1,11 @@
 # S5z22: name the system-content database save failure and bypass its UAF
 
-Status: **flashed once (BOOT-only, p69); owner boot pending.** Kernel, payload
-and BOOT exist and the preflash report passes 46/46. The write is recorded
-under [Device write](#device-write-2026-11-27). No write beyond p69 was made.
-S5z21 is consumed (see `docs/s5z21-build.md`); do not reboot or reflash
-S5z22 without a new owner decision.
+Status: **consumed (one owner boot, 2026-11-27).** Kernel, payload and BOOT
+exist and the preflash report passes 46/46. The write is recorded under
+[Device write](#device-write-2026-11-27) and the boot under
+[Owner boot result](#owner-boot-result-2026-11-27). No write beyond p69 was
+made. Do not reboot or reflash S5z22. S5z23 continues from this result (1 GiB
+Data seed, plain-framebuffer preferences, `-no_corpses`, same kernel).
 
 ## Why this rung
 
@@ -167,3 +168,45 @@ if it is nonzero, the fixup reached the running kernel; `dp=`/`sv=`/`enospc=`
 record the save failure either way. `fa=-` with a guard stop and `cf=` means
 `lsd` survived and SpringBoard reached swap validation; `fa=-` with `cf=-`
 means another blocker holds SpringBoard.
+
+## Owner boot result (2026-11-27)
+
+One owner boot; S5z22 is consumed. The photo was transcribed read-only and
+matched against kernel `47746112…`.
+
+- Top frame `0xfffffff007a84564` is the return after `bl _panic` in
+  `_gta4l_deadline_fire`: the intentional 2,400 s deadline (`up=2433`,
+  `ready=269`), not an early panic. `bad=0`, `errors=0 recov=0 offline=0`,
+  `vrfy=1091500`, `ml=61`, no jetsam, no compressed pages.
+- **The fixup works.** `tf=3`: the kernel applied three signed-text fixups and
+  reached the UAF bypass page. `fa=-` and `xe=-`: no unresolved `lsd` fault
+  and no `lsd` exit for the whole 40 minutes. `dp=95/228@2433s` is a live
+  `lsd` PID 95, version 228.
+- **The save still fails, now with `ENOSPC`.** `dp=95/228@2433s:124/43`:
+  124 protected `O_CREAT` opens, 43 failed. The first failure is
+  `e28:fa02/3/0/600@1149s:/var/mobile/tmp/ls-…` and the last is
+  `l@1460s:e28:fa02/4/0/660/fd-1:.apple.LaunchServices-5028-v2(425b30dd~).csstore`,
+  both under `/var/mobile/tmp`. `sv=6:397:28@1148s,…,136:28@1164s` records
+  `write_nocancel` then `mkdir` failing with `ENOSPC` from 1148 s.
+  `enospc=25508:launchd` counts 25,508 system-wide `ENOSPC` returns, the last
+  from launchd. Permissions and data-protection classes are ruled out: 81 of
+  the 124 opens succeeded with classes 3 and 4.
+- **The 256 MiB Data volume is full.** Writers fill it from about 1148 s, so
+  the effect is not specific to `lsd`. `data=65536/4948/4948` (~19.3 MiB free
+  at the deadline) is misleading because failed temporary `.csstore` files are
+  removed on error. `ram=499/158934/0` is about 2× the S5z21 RAM-disk writes.
+- **SpringBoard still waits on `lsd`.** `m1=` and `w=` are still
+  `2/1/R/2:95:lsd` at 603 s and at the deadline; display stays `w0/0/0 f0`,
+  `cf=-`. SpringBoard never reached swap validation.
+- `tl=1060:c:1cb7862c4/1518:-/1975:-` samples `lsd` in
+  `libsystem_kernel +0x72c4` at 1060 s and then has no user PC; `ln=c:187ed7b58`
+  is the deadline owner in CoreFoundation `+0x66b58`. `ns=…/39/…` and
+  `abn4=suggestd…;pkd/955/6` are 39 signal exits, mostly daemons reacting to the
+  full volume (`pkd` SIGABRT, `suggestd`, `biomed` in `libswiftCore +0x312f0`).
+
+Verdict: the use-after-free is fixed, the save failure is `ENOSPC`, and the
+seed size is the next lever. Caveat: `ENOSPC` can include APFS reserve behavior
+rather than raw block exhaustion; a larger container tests both. S5z23 grows
+the seed to 1 GiB, keeps this kernel, adds the three CoreAnimation
+plain-framebuffer preferences and `-no_corpses`. See
+`docs/s5z23-build.md` (when written) for the next rung.
