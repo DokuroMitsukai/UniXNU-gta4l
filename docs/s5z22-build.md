@@ -1,10 +1,10 @@
 # S5z22: name the system-content database save failure and bypass its UAF
 
-Status: **host-qualified, not flashed.** Kernel, payload and BOOT exist and the
-preflash report passes 46/46. No device write has been made. S5z21 is consumed
-(see `docs/s5z21-build.md`); the read-only S5z21 TWRP close-out and a fresh
-owner decision (including approval of the 4-byte Apple text fixup and a backup
-choice) are required before any S5z22 write.
+Status: **flashed once (BOOT-only, p69); owner boot pending.** Kernel, payload
+and BOOT exist and the preflash report passes 46/46. The write is recorded
+under [Device write](#device-write-2026-11-27). No write beyond p69 was made.
+S5z21 is consumed (see `docs/s5z21-build.md`); do not reboot or reflash
+S5z22 without a new owner decision.
 
 ## Why this rung
 
@@ -137,3 +137,33 @@ first 4 KiB `d8beb338…`, RECOVERY `14e11370…`, EFS `51fa824c…`, sec_efs
 `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`,
 SystemOS.vroot `e3cbe583…`. Then a fresh owner go, the owner's decision on the
 Apple-binary text fixup and on backups, and one BOOT-only write.
+
+## Device write (2026-11-27)
+
+Authorized by the owner as a BOOT-only write with no backups; the owner
+explicitly waived BOOT/EFS/sec_efs backups and explicitly approved the
+4-byte Apple text fixup in the S5z22 flash decision. TWRP 3.7.1, battery 94%
+charging, userdata unmounted.
+
+- The read-only S5z21 close-out passed before the write: full p69
+  `e84e2370…`, image `51dd7edc…`, first 4 KiB `d8beb338…`, after-image
+  `ad7facb2…`, last partition block `575bebc5…`, RECOVERY `14e11370…`, EFS
+  `51fa824c…`, sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot
+  `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 46/46 at device commit `f27bc07…`; the report's BOOT hash
+  `14ed6012…` and kernel `47746112…` matched the local files.
+- Bridge and device staging hashed `14ed6012…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `14ed6012…`, first 4 KiB `ff4fbaa0…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `c55b3602…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed from the device and bridge. Not rebooted; one owner boot
+  pending. Do not reboot or reflash S5z22 without a new owner decision.
+
+The owner boot is the single boot for this image. The touchstone is `tf=`:
+if it is nonzero, the fixup reached the running kernel; `dp=`/`sv=`/`enospc=`
+record the save failure either way. `fa=-` with a guard stop and `cf=` means
+`lsd` survived and SpringBoard reached swap validation; `fa=-` with `cf=-`
+means another blocker holds SpringBoard.
