@@ -1,10 +1,9 @@
 # S5z23: give the Data seed room to finish and request a plain framebuffer
 
-Status: **flashed once (BOOT-only, p69); owner boot pending.** Kernel
-`47746112…` is reused unchanged from S5z22. The write is recorded under
-[Device write](#device-write-2026-11-27). S5z22 is consumed (see
-`docs/s5z22-build.md`); do not reboot or reflash S5z23 without a new owner
-decision.
+Status: **consumed (one owner boot, 2026-11-27).** The boot result is recorded
+under [Owner boot result](#owner-boot-result-2026-11-27). Kernel `47746112…`
+was reused from S5z22. Do not reboot or reflash S5z23. S5z24 continues from
+this result with a longer display wait and the same seed.
 
 ## Why this rung
 
@@ -161,3 +160,42 @@ the read-only hashes. TWRP 3.7.1, battery 94% charging, userdata unmounted.
 The owner boot is the single boot for this image. The touchstones are
 `enospc=` (near zero expected), `dp=` (a clean save) and `cf=` (any remaining
 copy rejection), then `f>0`/`w>0` for a presented frame.
+
+## Owner boot result (2026-11-27)
+
+One owner boot; S5z23 is consumed. The photo matches the S5z22 label because
+the kernel is the S5z22 build.
+
+- Top frame `0xfffffff007a84564` is the deadline return; `up=2438`,
+  `ready=272`. Storage and trust are clean: `bad=0`, `errors=0 recov=0
+  offline=0`, `vrfy=1076229`. No jetsam (`j=0/0/0/-1/none`) and no
+  compressed pages.
+- **The space problem is fixed.** `enospc=0:-`, `dp=95/228@2438s:101/0`:
+  all 101 protected `O_CREAT` opens succeeded, and the last one at 2408 s
+  returned `e0:fa02/4/0/660/fd3` with `fd=3` where S5z22 failed with
+  `ENOSPC`. `data=262144/197930/197930` is ~250.8 MiB used with ~773 MiB
+  free. `sv=2:475:17@373s` is only two `mkdirat` `EEXIST` returns. The
+  RAM-disk write count fell from 158,934 to 9,010.
+- **The display failed before publication.** `dsp=8/0/1/0/0/0/1 0x0 s0/0`;
+  `s0/` records that `com.apple.iokit.IOSurface` loaded, but
+  `surface_found=0`: `waitForMatchingService("IOCoreSurfaceRoot", 5 s)`
+  timed out, the display was released (`stage=8`, `released=1`), and no
+  client opened (`c=0/0 n=0 no-client`).
+- **SpringBoard crash-looped on the missing display.** `brk=SB:26-462/19/0/
+  0/c:19f3df2ec` is 19 traps at `FrontBoardServices +0x1e2ec`, the known
+  `_initWithBookendObserver:transformer:` main-display lookup. All 19
+  signal exits are SpringBoard `SIGTRAP`; the full-disk daemon crashes
+  (`pkd`, `biomed`, `suggestd`, `xpcproxy`) are gone.
+- `tf=2` is the aggregate text-fixup counter (not proof that a specific
+  fixup ran); `fa=-` and `xe=-` show `lsd` did not fault or exit.
+  `m1=255/9/-` and `w=255/9/-,2/1/S` show SpringBoard was dead at both
+  samples, so `lsd`'s former wait was never exercised. `cf=-` and `f0`
+  mean no swap or frame was recorded and the new preferences remain
+  untested.
+
+The leading explanation is that the 1 GiB seed's `NativeRamBlock` start
+hashes the whole logical disk (including zero pages) on the single boot CPU
+and delays `IOCoreSurfaceRoot` matching past the probe's five-second wait.
+This is not yet measured. S5z24 raises the bounded wait to 60 s, records
+the wait time and RamBlock readiness in the panic line, and keeps the same
+1 GiB seed.
