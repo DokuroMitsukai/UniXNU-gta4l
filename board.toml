@@ -137,6 +137,18 @@ size_mib = 192
 loader = "firmware"
 title = "gta4l first boot: source 4K XNU to console"
 dram_size = "0xC0000000"
+# S5z22: the board list replaces the OS profile's, so all five entries are
+# repeated. The last one turns the CoreServices save failure branch's
+# `cbz x23,#16` into an unconditional branch, keeping the freed NSError away
+# from the caller's objc_storeStrong. The kernel applies it only after the
+# page passed signature validation and only when the original bytes match.
+text_fixups = [
+    "dyld_shared_cache_arm64.15,421e8bc,28ad1bb0008544f9,c0035fd6008544f9",
+    "dyld_shared_cache_arm64.13,1b05bec,44008052,24008052",
+    "dyld_shared_cache_arm64.13,1b05b08,44008052,24008052",
+    "BTAudioHALPlugin,38bec,ffc300d1f44f01a9,000080d2c0035fd6",
+    "dyld_shared_cache_arm64.03,f91bd4,970000b4,04000014",
+]
 skip_setup_tool = "scripts/seed-data-skip-setup.py"
 panic_screen = true
 kernel_args = [

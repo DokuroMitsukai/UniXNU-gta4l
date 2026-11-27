@@ -714,12 +714,17 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
 __attribute__((noreturn,noinline)) void native_legacy_backend_guard(unsigned slot,void *object,void *caller) {
     native_legacy_guard_slot=slot;native_legacy_guard_object=(uintptr_t)object;native_legacy_guard_caller=(uintptr_t)caller;
     char failure[192];
+    char probe[384]="-";
     native_legacy_failure_summary(failure,sizeof failure);
-    panic("NativeLegacyDisplay: leaf=%u caller=%llx stage=%u PM=%u swap=%u/%u copy=%08x bytes=%llu retire=%u handoff=%u/%u\n%s",
+    // S5z22: the deadline probe line also lands here, so a slot-345 stop
+    // still carries the lsd save diagnostics.
+    { extern void gta4l_s5z22_probe_line(char *,size_t) __attribute__((weak_import));
+      if(gta4l_s5z22_probe_line!=0)gta4l_s5z22_probe_line(probe,sizeof probe); }
+    panic("NativeLegacyDisplay: leaf=%u caller=%llx stage=%u PM=%u swap=%u/%u copy=%08x bytes=%llu retire=%u handoff=%u/%u\n%s\n%s",
       slot,(uint64_t)(uintptr_t)caller,native_legacy_stage,native_legacy_pm_stage,
       native_legacy_swap_validation_result,native_legacy_swap_validation_reason,
       (unsigned)native_legacy_transfer_status,native_legacy_transfer_bytes,native_legacy_retirement_calls,
-      native_legacy_prepare_reason,native_legacy_prepare_attempts,failure);
+      native_legacy_prepare_reason,native_legacy_prepare_attempts,failure,probe);
 }
 void native_legacy_display_probe(void);
 void native_legacy_display_probe(void) {

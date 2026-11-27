@@ -138,3 +138,9 @@ gta4l-s5z20-diagnostics.patch
 # storeStrong caller, and label the rung. The S5z20 copy capture stays.
 gta4l-s5z21-diagnostics.patch
 gta4l-s5z21-label.patch
+
+# S5z22: track the live lsd identity, capture its protected-open failures and
+# failing mutating syscalls, add fault uptimes and an exit ring, and print the
+# dp=/sv= line (also from the display guard). The 4-byte dyld text fixup that
+# bypasses the CoreServices save UAF is a board.toml input, not this patch.
+gta4l-s5z22-diagnostics.patch
