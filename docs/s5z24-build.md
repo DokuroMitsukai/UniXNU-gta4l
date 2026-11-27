@@ -1,9 +1,11 @@
 # S5z24: wait long enough for the surface service and measure the wait
 
-Status: **flashed once (BOOT-only, p69); the single boot is in progress.**
-S5z23 booted once and is consumed (see `docs/s5z23-build.md`). The write is
-recorded under [Device write](#device-write-2026-11-27). Do not reboot or
-reflash S5z24 again.
+Status: **consumed (one owner boot, 2026-11-28).** The boot published the
+display and reached the first accepted real `1200x2000` swap; only the odd
+framebuffer base rejected the copy. The result is recorded under
+[Owner boot result](#owner-boot-result-2026-11-28). The write is recorded
+under [Device write](#device-write-2026-11-27). Do not reboot or reflash
+S5z24. S5z25 continues from this result with an aligned console base.
 
 ## Why this rung
 
@@ -109,3 +111,69 @@ TWRP 3.7.1, battery 100% charging, userdata unmounted.
 The boot touchstones are `dsp=` (`s0/1` expected), `sw=` (the wait time and
 RamBlock readiness), `cf=` (any copy rejection), then `f>0`/`w>0` for a
 presented frame.
+
+## Owner boot result (2026-11-28)
+
+One owner boot; S5z24 is consumed. The photo shows the slot-345 guard, the
+S5z20 copy capture and the lsd/space line:
+
+```
+NativeLegacyDisplay: leaf=345 caller=fffffff00578c1cc stage=10 PM=4 swap=1/0 copy=e00002c2 bytes=0 retire=0 handoff=0/1
+gta4l s5z20: cf=2/1807559s/1/1 r=4 d=fffffff334263001/9600000/4800 s=fffffffbf96d6000/9728000/4864 1200x2000
+gta4l s5z24: dp=98/243@1812s:84/0;l@1580s:e0:fa02/4/0/660/fd3;sv=2:475:17@374s,475:17@376s;enospc=0:-;tf=3 @Gta4lLegacyDisplayProbe.cpp:730
+```
+
+The `cf=` line keeps the component's own `gta4l s5z20:` label by
+construction; the board summary line is `gta4l s5z24:`.
+
+- `stage=10 PM=4`: the display probe reached the published display and joined
+  platform power. The 60 s wait worked, and SpringBoard had a display.
+- `swap=1/0`: the last swap validation accepted a real `IOSurface`
+  (reason 0, not a blank swap).
+- `cf=2/1807559s/1/1 r=4`: the S5z20 capture ran at copy site 2 (the layout
+  check) at 1,807.559 s (the probe prints milliseconds with an `s` suffix),
+  first rejection, `surf=1`. `r=4` is `kNativeLegacyCopyDstAlign`
+  (`1 << 2`). The destination is `fffffff334263001`, 9,600,000 bytes at
+  stride 4,800 for 1200x2000 (the plain 32-bit BGRA GOP scanout). The source
+  is `fffffffbf96d6000`, 9,728,000 bytes at stride 4,864 (the padded
+  IOSurface). Every other clause passed; the destination is odd by one byte.
+- `handoff=0/1`: the last prepare succeeded, so the failure is after
+  preparation. `bytes=0 retire=0`: the copy returned `e00002c2`
+  (`kIOReturnBadArgument`) without writing, and no swap retired.
+- Five seconds later the slot-345 swap-wait timeout fires (1,812 s against
+  1,807.559 s), so the guard prints this line instead of the deadline line.
+  `sw=` is therefore not shown, but `stage=10` already proves
+  `IOCoreSurfaceRoot` matched inside the 60 s window.
+- **The space and fixup results hold.** `enospc=0:-`, `dp=98/243@1812s:84/0`
+  (all 84 protected `O_CREAT` opens succeeded), the last protected open at
+  1,580 s returned `e0` (errno 0) with `fd=3`,
+  `sv=2:475:17@374s,475:17@376s` is only two `mkdirat` `EEXIST` returns, and
+  `tf=3` shows the signed-text fixup applied. `lsd` is PID 98/243 on this
+  boot and survived.
+- The 1 GiB seed's plain-framebuffer preferences are exercised for the first
+  time: the accepted surface is a plain `1200x2000` 32-bit surface (stride
+  4,864, 9,728,000 bytes), not `b3a8` and not compressed.
+
+This is the same stop as S5z19 (`docs/s5z19-build.md`), now with the exact
+cause:
+
+1. `../UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c:681`
+   (`3f2f304`) sets `Args->Video[0] |= 1` so `initialize_screen()` maps the
+   GOP base as physical.
+2. `pexpert/arm/pe_init.c:428` copies that value into
+   `PE_state.video.v_baseAddr` unchanged.
+3. `osfmk/console/video_console.c:2848` clears the bit only in its local
+   `new_vinfo` copy; `PE_state.video` keeps `0x5c000001`.
+4. `PE_current_console()` (`pe_init.c:547`) returns it unchanged; the probe
+   calls `IODeviceMemory::withRange(video.v_baseAddr, ...)`
+   (`Gta4lLegacyDisplayProbe.cpp:783`), so the mapping's physical address is
+   `0x5c000001` and its virtual address is `0xfffffff334263001`.
+5. `NativeLegacyDisplay.cpp:321-329` and `NativeLegacyRequest.h:73` accept
+   every geometry check and reject `(dst & 3) != 0`.
+
+S5z25 masks the bit in `PE_current_console()` so every
+`PE_current_console()` consumer gets the aligned base while
+`PE_create_console()` keeps the tagged value for the console mapping. The
+expected result is a 4 KiB-aligned destination (`& 7 == 0`) with a stride
+that is also `& 7 == 0`, which selects the 64-bit aligned copy loop in
+`NativeLegacyRequest.h:167` and lets `finishTransfer()` retire the swap.
