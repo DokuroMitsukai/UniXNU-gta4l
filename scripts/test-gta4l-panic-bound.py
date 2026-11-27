@@ -103,6 +103,7 @@ def worst_case_s5z():
     fixed = fixed.replace(' sb=1/0/0/0/0', '', 1)
     fixed = fixed[:fixed.index(' objc=none/0')]
     fixed = fixed.replace('data=16384/10012', 'data=16384/99999/99999', 1)
+    fixed = fixed.replace('s0/1 p0/0', 's0/1 sw=12345/1/1 p0/0', 1)
     fixed = fixed.replace('w=2/1/R,2/1/S',
                           'w=255/9/R/12345:backbo,255/9/S '
                           'l=' + '0123456789' * 4, 1)

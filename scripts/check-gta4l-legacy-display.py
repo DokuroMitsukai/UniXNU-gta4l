@@ -143,7 +143,8 @@ def has_sample_tail(data):
                 b'gta4l s5z9:', b'gta4l s5z10:',
                 b'gta4l s5z11:', b'gta4l s5z12:', b'gta4l s5z13:', b'gta4l s5z14:',
                 b'gta4l s5z15:', b'gta4l s5z16:', b'gta4l s5z17:', b'gta4l s5z19:',
-                b'gta4l s5z20:', b'gta4l s5z21:', b'gta4l s5z22:')))
+                b'gta4l s5z20:', b'gta4l s5z21:', b'gta4l s5z22:',
+                b'gta4l s5z24:')))
 
 
 def main():
@@ -226,6 +227,9 @@ def main():
                  '_native_legacy_display_late_probe',
                  '_native_legacy_vsync_sent',
                  '_native_legacy_diagnostics',
+                 '_native_legacy_surface_wait_ms',
+                 '_native_legacy_ram_ready_before',
+                 '_native_legacy_ram_ready_after',
                  '_gta4l_legacy_display_summary',
                  '_boot_progress_prepare_scanout'):
         require(name in found, f'final kernel lacks {name}')
@@ -234,6 +238,21 @@ def main():
             'final kernel display probe symbols are not real definitions')
     require(b'dsp=%s pres=%s ' in kernel.read_bytes(),
             'final kernel panic summary lacks the display/presence fields')
+    probe_source = None
+    for rel in ('kits/gta4l/Gta4lLegacyDisplayProbe.cpp',
+                'package/Gta4lLegacyDisplayProbe.cpp'):
+        candidate = args.source_root / rel
+        if candidate.is_file():
+            probe_source = candidate
+            break
+    require(probe_source is not None,
+            f'missing display probe source under {args.source_root}')
+    probe_text = probe_source.read_text()
+    require('waitForMatchingService(matching,60000000000ULL)' in probe_text,
+            'display probe still uses the five-second surface wait')
+    require('native_legacy_surface_wait_ms' in probe_text and
+            'sw=%u/%u/%u' in probe_text,
+            'display probe lacks the S5z24 wait-time/readiness field')
     require(has_sample_tail(kernel.read_bytes()),
             'final kernel panic summary lacks the S5z sample/tail fields')
     key_store_info = None

@@ -144,3 +144,8 @@ gta4l-s5z21-label.patch
 # dp=/sv= line (also from the display guard). The 4-byte dyld text fixup that
 # bypasses the CoreServices save UAF is a board.toml input, not this patch.
 gta4l-s5z22-diagnostics.patch
+
+# S5z24: the bounded display-service wait and the wait-time/RamBlock fields
+# live in the board display probe; this patch only moves the diagnostic
+# label from S5z22 to S5z24.
+gta4l-s5z24-label.patch

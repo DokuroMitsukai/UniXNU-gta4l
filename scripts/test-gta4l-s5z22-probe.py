@@ -179,7 +179,8 @@ int main(void) {
 	/* The probe line carries dp/sv/enospc/tf and fits 1280 bytes. */
 	cs_text_fixup_applied = 1;
 	gta4l_s5z22_probe_line(out, sizeof(out));
-	CHECK(strncmp(out, "gta4l s5z22: dp", 15) == 0, "probe line has the label");
+	CHECK((strncmp(out, "gta4l s5z22: dp", 15) == 0 ||
+	       strncmp(out, "gta4l s5z24: dp", 15) == 0), "probe line has the label");
 	CHECK(strstr(out, "enospc=1:containerman") != NULL, "probe line has enospc");
 	CHECK(strstr(out, "tf=1") != NULL, "probe line has the fixup counter");
 	CHECK(strlen(out) < 1280, "probe line fits 1280 bytes");

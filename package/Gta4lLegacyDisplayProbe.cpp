@@ -71,6 +71,8 @@ volatile uint32_t native_legacy_guard_slot;
 volatile uint64_t native_legacy_guard_object,native_legacy_guard_caller;
 volatile int native_legacy_surface_status=-1;
 volatile uint32_t native_legacy_surface_found;
+extern volatile uint32_t native_ram_block_ready __attribute__((weak_import));
+volatile uint32_t native_legacy_surface_wait_ms,native_legacy_ram_ready_before,native_legacy_ram_ready_after;
 volatile uint64_t native_legacy_video_base,native_legacy_video_bytes;
 volatile uint64_t native_legacy_gop_map,native_legacy_gop_virtual,native_legacy_gop_physical,native_legacy_gop_bytes;
 volatile uint32_t native_legacy_gop_width,native_legacy_gop_height;
@@ -528,10 +530,11 @@ static void selectorTotals(uint32_t selector,uint32_t &calls,uint32_t &errors,ui
 extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
     if(!out || !cap)return 0;
     out[0]=0;unsigned at=0;
-    at=diagAppendf(out,cap,at,"%u/%d/%u/%u/%u/%u/%u %ux%u s%d/%u p%u/%u w%u/%u/%u f%u v%llu/%u/%llu/%llu/%llu/%llu/%llu",
+    at=diagAppendf(out,cap,at,"%u/%d/%u/%u/%u/%u/%u %ux%u s%d/%u sw=%u/%u/%u p%u/%u w%u/%u/%u f%u v%llu/%u/%llu/%llu/%llu/%llu/%llu",
         native_legacy_stage,native_legacy_meta_status,native_legacy_init_result,native_legacy_start_result,
         native_legacy_probe_match,native_legacy_dt_attached,native_legacy_released,
         native_legacy_gop_width,native_legacy_gop_height,native_legacy_surface_status,native_legacy_surface_found,
+        native_legacy_surface_wait_ms,native_legacy_ram_ready_before,native_legacy_ram_ready_after,
         native_legacy_prepare_calls,native_legacy_prepare_failures,
         native_legacy_swap_validation_calls,native_legacy_swap_accepted_count,native_legacy_swap_rejected_count,
         native_legacy_frame_count,(unsigned long long)native_legacy_vsync_sent,native_legacy_vsync_hz,
@@ -765,7 +768,15 @@ void native_legacy_display_late_probe(void) {
     IOService *display=pendingLegacyDisplay;if(!display)return;pendingLegacyDisplay=nullptr;
     native_legacy_surface_status=OSKextLoadKextWithIdentifier("com.apple.iokit.IOSurface");
     OSDictionary *matching=IOService::nameMatching("IOCoreSurfaceRoot");
-    IOService *surface=matching?IOService::waitForMatchingService(matching,5000000000ULL):nullptr;
+    // S5z24: the 1 GiB seed makes NativeRamBlock hash every logical page
+    // before it is ready.  On the single boot CPU that can outlast the old
+    // five-second wait, so keep a bounded wait long enough for the service
+    // and record how long it took plus RamBlock's state at both ends.
+    uint64_t waitStart=probeNowUs();
+    native_legacy_ram_ready_before=(&native_ram_block_ready)?native_ram_block_ready:0;
+    IOService *surface=matching?IOService::waitForMatchingService(matching,60000000000ULL):nullptr;
+    native_legacy_surface_wait_ms=(uint32_t)((probeNowUs()-waitStart)/1000);
+    native_legacy_ram_ready_after=(&native_ram_block_ready)?native_ram_block_ready:0;
     native_legacy_surface_found=surface!=nullptr;OSSafeReleaseNULL(surface);OSSafeReleaseNULL(matching);
     PE_Video video={};
     if(!native_legacy_surface_status && native_legacy_surface_found && !PE_current_console(&video)
