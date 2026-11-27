@@ -1,9 +1,9 @@
 # S5z24: wait long enough for the surface service and measure the wait
 
-Status: **host-built and preflight-passed; not flashed.** S5z23 booted once
-and is consumed (see `docs/s5z23-build.md`). S5z24 keeps the S5z23 1 GiB
-plain-framebuffer seed (`9f652bad…`) and changes only the display startup
-wait and its diagnostics.
+Status: **flashed once (BOOT-only, p69); the single boot is in progress.**
+S5z23 booted once and is consumed (see `docs/s5z23-build.md`). The write is
+recorded under [Device write](#device-write-2026-11-27). Do not reboot or
+reflash S5z24 again.
 
 ## Why this rung
 
@@ -83,3 +83,29 @@ first 4 KiB `141bc4b2…`, after-image `ad7facb2…`, last partition block
 userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot
 `e3cbe583…`. The owner authorized the write and chose read-only hashes as
 the backup policy.
+
+## Device write (2026-11-27)
+
+Authorized by the owner together with the read-only-hash backup policy.
+TWRP 3.7.1, battery 100% charging, userdata unmounted.
+
+- The read-only S5z23 close-out passed before the write: full p69
+  `a5b3399e…`, image `3a8eb1c9…`, first 4 KiB `141bc4b2…`, after-image
+  `ad7facb2…`, last partition block `575bebc5…`, RECOVERY `14e11370…`, EFS
+  `51fa824c…`, sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot
+  `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 38/38 at final HEAD `7fd5b26…`; the report's BOOT hash
+  `b1ce2279…` and kernel `9209b0d6…` matched the local files.
+- Bridge and device staging hashed `b1ce2279…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `b1ce2279…`, first 4 KiB `36cf7c9c…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `8f2cfe34…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed from the device and bridge. The single boot was started;
+  do not reboot or reflash S5z24 again.
+
+The boot touchstones are `dsp=` (`s0/1` expected), `sw=` (the wait time and
+RamBlock readiness), `cf=` (any copy rejection), then `f>0`/`w>0` for a
+presented frame.
