@@ -1,12 +1,15 @@
 # S5z31: low-clock settles and CMD6 attribution
 
-Status: **consumed (one owner boot; live SpringBoard).** The boot reached
-SpringBoard, so the S1 high-speed entry and the later storage path work with
-the 40 us/1 ms settles and `armcpu-timer-intid=19`. The Apple logo does not
-appear on this legacy display path; that is expected. Deadline telemetry is
-pending. S5z30 is consumed: identification and the revert passed, but its
-speed entry timed out. See `docs/s5z30-build.md`. Do not reboot or reflash
-S5z28, S5z29, S5z30 or S5z31.
+Status: **consumed (one owner boot; live Lock Screen + full deadline
+telemetry).** The boot reached the live Lock Screen (`Wednesday, November 25`,
+`8:51`, battery icon, `"Press Home to Open"`) with the first retired frame at
+**635 s** (10.6 min, down from 1,698 s / 28.3 min in S5z27) and ran cleanly to
+the 2,400 s deadline (`up=2432`). The timer storm is gone (`ti=19
+n=443723@2432s`, ~182 IRQ/s vs ~500,000/s on 27; `cl=43%` vs 98%), and eMMC
+ran 405,935 operations / 1,336,437 verified blocks with zero errors and zero
+recoveries. Touch is not enabled yet (all three SPI touch nodes are disabled
+in `board.toml`). S5z30 is consumed; see `docs/s5z30-build.md`. Do not reboot
+or reflash S5z28, S5z29, S5z30 or S5z31.
 
 ## Why this rung
 
@@ -127,22 +130,68 @@ If it boots, watch `fst=`: `fst=0` means the settles fixed the S1 entry; a
 repeat `fst=3` now carries `hss=` and `hf=` to separate the pre-CMD6 CMD8
 from the readback CMD8.
 
-## Boot result (2026-11-28, owner observation)
+## Boot result (2026-11-28, owner observation + deadline photo)
 
-S5z31 is consumed. The owner reports a **live SpringBoard**; the normal Apple
-logo did not appear. The legacy display path publishes the framebuffer
-directly and does not render the boot logo, so its absence is expected.
+S5z31 is consumed. The owner observed the live Lock Screen (`Wednesday,
+November 25`, `8:51`, battery icon, `"Press Home to Open"`, no Apple logo —
+expected on the legacy GOP display path; no touch yet because all three SPI
+touch nodes are disabled in `board.toml` and no touch/HID driver is enabled)
+and left it running to the intentional 2,400 s deadline.
 
-This boot proves end to end:
+Captured deadline report:
 
-- eMMC identification and the S1/S2 speed path passed; the root data is
-  readable, because SpringBoard is running from it.
-- The 40 us PIO/init settles and the 1 ms post-CMD6 settle are compatible
-  with the full boot.
-- `armcpu-timer-intid=19` (no self-IPI) works through the whole boot with no
-  storm.
-- The console-base mask, 60 s display wait, seed and text fixups still work.
+```
+gta4l s5z26: dp=93/228@2432s:34/0;1@527s:e0:fa02/4/0/660/fd3;sv=2:
+  475:17@216s,475:17@217s;enospc=0;-;tf=5
+gta4l s5z26: up=2432 ready=166 pid1=launchd pb=1 ram=3785/25760/0
+  emmc=405935 vrfy=1336437 np=260 bad=0 sr=1/3/0/0/54 union=1/14809021
+  ex=3/1229 xh=721 ns=1/2/8/9/o=0/1/0/0/500 s2=com.apple.mo/389/9
+  j=0/0/0/-1/none mem=1074/184984/0 ml=39 pg=99721/99372/1093
+  m0=602/1405/149149/0 a=11111 m1=6/1/- w=2/1/S,2/1/S l=none
+  dsp=10/0/1/1/1/1/0 1200x2000 s0/1 sw=2581/0/1 p90/0 w45/45/0 f32
+  v0/60/0/0/0/1/0 x0/9600000/45 c=13/0 n=8 C55:backboar:0:205/60 ...
+  C278:PosterBo:0:1/0 ... oo=5 aks=3/0/0/168/1908/44
+  f31=45:keybagd/3/e00002c7 w=31/0/10/0 u=164/1893/41
+  pres=cd1/la1/cs1/loc0/ids0/kbd1 data=262144/165436/165436
+  owner-root: trust=1 apple=80 decision=1 accepted=1 ro=1 drv=online=1
+  win=2 errors=0 recov=0 offline=0 mount=1
+  abn4=ProactiveSha/426/9/15/0;mount_hfs/439/256/0/0
+  lc=-/- lw=-/- lo=- tramp=0 ln=g/-/- ls=g/g/123k
+  bs=c75:430/0,c375:322/0,c368:283/0;r=0;o=0;e=2:48
+  tl=1059:-/1517:-/1974:- sbo=-/- brk=SB:none;LA:none;X:none
+gta4l s5z26: fa=- xe=- cf=-
+gta4l s5z26: ti=19 n=443723@2432s sgi=0/0 spi=0/0 cl=43%/243119
+  tv=a/0ms g=800ff/8200000/0 st=173/633/635 x=45/45/45 v=0
+  @kern_exec.c:10367
+```
 
-Deadline telemetry (`ti=`, `n=`, `cl=`, `sw=`, `st=`, `fst=`, storage fields)
-is not captured yet; it prints only on the deadline panic. The image has
-used its single boot and must not be reflashed.
+Comparison with S5z27 (INTID-27 storm, 1 CPU):
+
+| Metric | S5z27 (`ti=27`, 1 CPU) | S5z31 (`ti=19`, 1 CPU) |
+| --- | --- | --- |
+| Timer interrupts | `1,217,982,976` (~500,000/s) | **`443,723`** (~182/s, **2,745× fewer**) |
+| Cumulative CPU busy (`cl=`) | `98%` | **`43%`** (`243119`) |
+| GIC state (`g=`) | `80000ff/8200000/0` (bit 27 stuck) | **`800ff/8200000/0`** (bit 19 clean) |
+| `IOCoreSurfaceRoot` wait (`sw=`) | `5,880 ms` | **`2,581 ms`** (2.3× faster) |
+| Kernel `ready=` | `~268 s` | **`166 s`** |
+| First SpringBoard (`st[0]`) | `288 s` | **`173 s`** (2.9 min) |
+| First accepted swap (`st[1]`) | `1,690 s` (28.2 min) | **`633 s`** (10.5 min, **2.7× faster**) |
+| First retired frame (`st[2]`) | `1,698 s` (28.3 min) | **`635 s`** (10.6 min, **2.7× faster**) |
+| Swaps / retired (`x=`, `w`) | `33/33/33`, `w33/33/0`, `cf=-` | **`45/45/45`**, **`w45/45/0`**, `p90/0`, `cf=-` |
+| eMMC & verified root | clean (`errors=0 recov=0 bad=0`) | **`emmc=405935`**, **`vrfy=1336437`**, `errors=0 recov=0 offline=0 bad=0` |
+| Data free / daemons | `~762 MiB`, `enospc=0`, `fa=- xe=- j=0` | **`~646 MiB`** (`165436`), `enospc=0`, `dp=34/0`, `tf=5`, `fa=- xe=- brk=none j=0` |
+
+This proves end to end:
+
+- **The INTID-27 timer storm is completely eliminated**, cutting single-CPU
+  time to the first retired Lock Screen frame from 28.3 min to 10.6 min.
+- **The S5z30/S5z31 eMMC settles work cleanly under full-speed CPU
+  execution:** 405,935 eMMC operations and 1,336,437 verified blocks with
+  zero errors, zero recoveries and zero offline events.
+- **Display, storage, trust, space and text fixups all hold** with 45/45
+  clean swaps and zero daemon faults or jetsams.
+
+S5z31 has used its single boot and must not be reflashed. The next work is
+SMP (`cpus=4` / `cpus=8` + ArmCpu SMP bring-up) to reduce the 10.6 min
+single-CPU boot time further, and input (SPI touch controller + Home button
+unlock).
