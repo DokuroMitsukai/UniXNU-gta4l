@@ -1,9 +1,11 @@
 # S5z29: eMMC settle fix and diagnostics on the timer PPI
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** S5z28 is consumed (one boot: eMMC identification
-passed, the S1 speed path failed; see `docs/s5z28-build.md`). Do not
-reboot or reflash S5z28.
+Status: **consumed (one owner boot).** The timer fix works (INTID 19 delivers
+about 12 interrupts/s), but the new R1b DAT0 wait was inverted and stopped the
+eMMC path at CMD7 with `stage=11 code=-14`. S5z30 fixes the polarity and makes
+the wait tolerant. S5z28 is consumed (one boot: eMMC identification passed,
+the S1 speed path failed; see `docs/s5z28-build.md`). Do not reboot or reflash
+S5z28 or S5z29.
 
 ## Why this rung
 
@@ -20,9 +22,10 @@ with the storm gone the next command arrives while the card is still busy.
 
 1. **R1b busy release (`package/Gta4lEmmc.c`).** After CMD7 and CMD6 (HS
    timing and BUS_WIDTH) wait for `PRESENT_STATE` DAT0 high and CMD/DAT
-   inhibit clear before the status poll. The wait is tolerant: on timeout it
-   falls through to the existing CMD13 poll, so no previous path is
-   reordered.
+   inhibit clear before the status poll. The wait was intended to be
+   tolerant: on timeout it falls through to the existing CMD13 poll, so no
+   previous path is reordered. See the boot result below: the CMD7 call was
+   not tolerant and the DAT0 test was inverted.
 2. **Clock settle.** `gta4l_emmc_program_rcg()` waits 1 ms after a
    successful RCG update, covering every clock change (400 kHz↔50 MHz).
 3. **Diagnostics.** The eMMC panic now prints a second line
@@ -64,6 +67,56 @@ console-base mask, `-no_corpses`, the five text fixups,
   stage and code directly; only that settle point needs work.
 - **Stop with `ti=19 n≈0`:** 19 is enabled but not delivered; revisit the
   GIC selection.
+
+## Boot result (2026-11-28, owner boot)
+
+S5z29 is consumed. The owner started the single boot; the captured report was:
+
+```
+GTA4L-EMMC P5 REPORT: rc=4294967282 stop=11 mode=3 blocks=0 ... clk=400000
+GTA4L-EMMC P5 DRV: online=0 ... reads=0
+GTA4L-EMMC P5 FAIL: valid=1 stage=11 code=-14 block=0 error=0
+gta4l s5z29: fst=0 frc=0
+gta4l s5z26: ti=19 n=347@29s sgi=0/0 spi=0/0 cl=12%/2982 tv=0/0ms
+  g=800ff/8200000/0 st=-1/-1/-1 x=0/0/0 v=0 @Gta4lEmmcBlock.cpp:13977
+```
+
+- **The timer fix works on hardware.** INTID 19 delivers about 12
+  interrupts/s (`n=347@29s`) instead of the ~500,000/s storm on INTID 27, and
+  CPU use is `cl=12%` instead of 98%. `ISENABLER0=0x000800ff` enables bit 19
+  plus SGIs 0..7. `ISPENDR0=0x08200000` still shows bits 27 and 21 pending in
+  the GIC, now unenabled and harmless; bit 19 is not stuck.
+- **The stop is a bug in the S5z29 settle code, not the card.** `code=-14` is
+  `GTA4L_EMMC_ERR_CARD_NOT_READY`, the return value of the new
+  `gta4l_emmc_wait_busy_release()`. `stage=11` (CMD9 done, CMD7 not yet
+  recorded) places it inside `gta4l_emmc_send_command()` for CMD7, where the
+  new R1b call is not tolerant, unlike the three `(void)` calls after
+  CMD7/CMD6.
+- **Root cause: inverted DAT0 polarity.** SDHCI `PRESENT_STATE` bit 20 is the
+  DAT[0] line level: 1 = high = card idle, 0 = low = busy. The helper waited
+  for `(state & (CMD_INHIBIT | DAT_INHIBIT | PRESENT_DAT0)) == 0`, i.e. for
+  DAT0 low, so an idle card spun the full 1 s and returned -14. The real
+  controller reports DAT[3:0] high when idle (earlier captures
+  `present=0x03f800f0`/`0x03f801f6` have bits 20-23 set). The host simulator
+  never modeled DAT0, so the inverted check passed every suite.
+- `fst=0 frc=0` is expected: the stop is in identification, before the speed
+  path. The new diagnostic line and the timer line both printed on the eMMC
+  panic as designed.
+
+## S5z30
+
+1. Fix the polarity: ready when `(state & (CMD_INHIBIT | DAT_INHIBIT)) == 0`
+   **and** `(state & PRESENT_DAT0) != 0`.
+2. Make the R1b call inside `gta4l_emmc_send_command()` tolerant like the
+   other three, so the settle code can never again be the only cause of an
+   init failure.
+3. Model DAT0 in the core and probe simulators (high when idle, low while
+   busy), add idle/release/stuck scenarios and mutation controls for inverted
+   polarity and a non-tolerant call.
+4. Keep the 1 ms clock settle, the `gta4l s5z29:` line, the
+   `gta4l s5z26:` timer line, `armcpu-timer-intid=19` (no self-IPI), the
+   S5z25 arguments, seed `9f652bad…` and every other field.
+
 
 ## Device gate
 
