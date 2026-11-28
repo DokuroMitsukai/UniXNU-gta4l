@@ -1,7 +1,8 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** This is the first touch rung. It maps the
+Status: **T1b flashed once (BOOT-only, p69); the single T1b boot is pending
+and is started by the owner.** T1 hung in the synchronous probe and is
+consumed; T1b moves the probe to a delayed kernel thread. It maps the
 QUP SE0 clocks and pins, identifies the controller, parses the zero-flash
 image, uploads it with the hardware CRC, reads the firmware version back and
 starts the event path. HID publication is compiled in but off. The owner
