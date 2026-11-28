@@ -1,11 +1,13 @@
 # S5z33: all eight cores on the same kernel
 
-Status: **host-building; not flashed.** S5z33 keeps the S5z32 kernel
-`f10c794b…` and changes only the payload argument `cpus=4` → `cpus=8`, so the
-four A73 cores (`0x100..0x103`) join the four A53 cores. S5z32 is consumed:
-all four A53 cores ran (`smp=3/1:07770000 f=00000000`), native SGIs are
-dropped (`ib=536/0`), and the first retired frame moved from 635 s to 429 s
-(7.15 min). See `docs/s5z32-build.md`. Do not reboot or reflash S5z28–S5z32.
+Status: **flashed once (BOOT-only, p69); the single boot is pending and is
+started by the owner.** S5z33 keeps the S5z32 kernel `f10c794b…` and changes
+only the payload argument `cpus=4` → `cpus=8`, so the four A73 cores
+(`0x100..0x103`) join the four A53 cores. S5z32 is consumed: all four A53
+cores ran (`smp=3/1:07770000 f=00000000`), native SGIs are dropped
+(`ib=536/0`), and the first retired frame moved from 635 s to 429 s
+(7.15 min). See `docs/s5z32-build.md`. Do not reboot or reflash
+S5z28–S5z32.
 
 ## Why this rung
 
@@ -40,13 +42,13 @@ guard, the `gta4l s5z29:` and `gta4l s5z26:` lines, and every other field.
 
 | Check | Result |
 | --- | --- |
-| SMP wiring (`--cpus 8`) | TBD |
-| ArmCpu timer wiring | TBD |
+| SMP wiring (`--cpus 8`) | PASS: 15 needles + 1 structural control (`cpus=8`, `MAX_CPUS=8`, `0xFFFF` MPIDR, locked/clamped SPI-IPI 536, Group-1 probe) |
+| ArmCpu timer wiring | PASS: 22 needles + 2 literals |
 | Kernel | `f10c794b…` reused unchanged; audit `storage-abi-f10c794b9cc0ea` |
-| Legacy display gate | TBD |
-| Payload | TBD |
-| BOOT | TBD |
-| Preflight | TBD |
+| Legacy display gate | PASS in the preflight |
+| Payload | `15cd260b…`, 83,886,080 bytes; seed `9f652bad…`; `gta4l-deadline=900` plus `cpus=8` (658 / 1,000 bytes) |
+| BOOT | `7f7699cd…`, 85,688,320 bytes; first 4 KiB `9a6078a6…` |
+| Preflight | 41/41 at rung `s5z33-owner-read` (HEAD `95615df`), including `s5z33-kernel-label`, `s5z33-armcpu-timer`, `s5z33-smp-wiring` and `s5z33-seed` |
 
 ## How S5z33 decides
 
@@ -67,3 +69,27 @@ first 4 KiB `4f6921be…`, after-image `ad7facb2…`, last partition block
 userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot
 `e3cbe583…`. One BOOT-only write, then the owner starts the single boot; the
 agent never reboots the tablet.
+
+## Device write (2026-11-28)
+
+Battery 96% (charging, above the 60% floor). TWRP 3.7.1, userdata unmounted.
+
+- The read-only S5z32 close-out passed before the write: full p69
+  `a82341db…`, image `7af3a12f…`, first 4 KiB `4f6921be…`, after-image
+  `ad7facb2…`, last partition block `575bebc5…`, RECOVERY `14e11370…`, EFS
+  `51fa824c…`, sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot
+  `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 41/41 at HEAD `95615df`; the report's BOOT hash
+  `7f7699cd…`, payload `15cd260b…` and kernel `f10c794b…` matched the local
+  files.
+- Bridge and device staging hashed `7f7699cd…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `7f7699cd…`, first 4 KiB `9a6078a6…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `f82f70e0…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed. **The owner starts the single boot; the agent does not
+  reboot the tablet.**
+
+At the 900 s deadline check `smp=7/1:07777777 f=00000000`, `c1=` and `st=`.
