@@ -1,7 +1,12 @@
 # S5z34: repair the dropped instructions, measure the clock, unlock by swipe
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** S5z34 fixes the inline-assembly
+Status: **consumed (one owner boot, 900 s deadline).** The
+repaired instructions produced real values: the timer control register reads
+`tv=1/0ms` instead of the uninitialized `3b9aca00`, and the SGI probe now
+reports `ib=536/1`, so SM6115 native SGIs do arrive. The new clock line reads
+`mhz=1305/1305/1305/1305/300/300/300/300`: the four A73 cores sat at their
+lowest table step. Everything else stayed stable (`st=180/452/453`,
+`emmc=431797 vrfy=1374178 errors=0`, no jetsam). S5z34 fixes the inline-assembly
 templates that the Mach-O ARM64 assembler silently truncated, measures the
 effective per-core clock, and moves the Lock Screen from "Press Home to
 Open" to the swipe-up gesture. S5z33 is consumed (all eight cores ran but
@@ -107,6 +112,46 @@ Battery 100% (full). TWRP 3.7.1, userdata unmounted.
   unchanged.
 - Staging removed. **The owner starts the single boot; the agent does not
   reboot the tablet.**
+
+## Boot result (2026-11-28, owner photo)
+
+S5z34 is consumed. The repaired instructions changed three readings:
+
+```
+gta4l s5z26: up=938 ready=173 pid1=launchd pb=1 ram=3264/26311/0
+  emmc=431797 vrfy=1374178 np=256 bad=0 sr=1/3/0/0/54 union=1/14809021
+  ex=3/630 xh=416 ns=1/2/8/9/o=0/14/0/0/200 s2=Kaleidoscope/385/11
+  j=0/0/0/-1/none mem=1840/217737/0 ml=28 pg=75632/71714/4147
+  m0=608/1556/216740/0 a=11111 ... data=262144/137512/137512
+  owner-root: trust=1 apple=80 decision=1 accepted=1 ro=1 drv=online=1
+  win=2 errors=0 recov=0 offline=0 mount=1
+  abn4=Kaleidoscope/385/11/2/b;com.apple.mo/295/9/2/9
+gta4l s5z26: fa=- xe=- cf=-
+gta4l s5z26: ti=19 n=318387@938s sgi=814211/812787 spi=0/0 cl=25%/93562
+  tv=1/0ms g=800ff/8200000/0 st=180/452/453 x=14/14/14 v=0
+  smp=7/1:07777777 f=00000000 ib=536/1 gt=7904f4
+  c1=72582/54418/36574 gta4l s5z34:
+  c=72582/54418/36574/25234/23366/22155/22243
+  mhz=1305/1305/1305/1305/300/300/300/300
+```
+
+| Field | S5z33 | S5z34 | Meaning |
+| --- | --- | --- | --- |
+| `tv=` | `3b9aca00` | **`1/0ms`** | The timer control register is now actually read; the timer is enabled and not masked. |
+| `ib=` | `536/0` | **`536/1`** | The SGI self-probe really signals the boot CPU: native `ICC_SGI1R_EL1` works on SM6115. |
+| `mhz=` | — | **1305 ×4 / 300 ×4** | The A53 cluster was at 1305 MHz of 1804.8; the A73 cluster sat at the lowest step, 300 MHz of 2016. |
+| `st=` | 177/449/450 | 180/452/453 | Stable; the boot did not get faster or slower. |
+| `emmc=`/`vrfy=` | 422370/1358562 | 431797/1374178 | Storage and verification stay clean. |
+
+- The first-frame timeline is unchanged, consistent with the clock diagnosis:
+  a boot phase that runs on the A73s cannot use them while they idle at
+  300 MHz.
+- `abn4` repeats the Kaleidoscope SIGSEGV and adds `com.apple.mo…`; neither
+  stopped the Lock Screen.
+- Cosmetic: the second line starts immediately after `c1=…` with no
+  separator; S5z35 fixes the spacing.
+- The deadline text covers the Lock Screen bottom, so this photo cannot
+  confirm the swipe-up hint. The ADT node itself is verified in the image.
 
 ## How S5z34 decides
 
