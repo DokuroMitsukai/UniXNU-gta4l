@@ -256,3 +256,32 @@ unmounted.
   agent never reboots the tablet. Do not flash or boot T1 or T1b again.**
 
 Report: `out/gta4l/t1c-touch-owner-read-evidence/flash-record.json`.
+
+## Owner test routine for the single T1c boot
+
+The 480 s panic is a timer armed by `load_init_program`; it fires on its own.
+Do not touch "until the panic". After the Lock Screen appears, run this fixed
+routine once, then leave the tablet alone and wait for the panic.
+
+| Step | Action | Expected transition |
+| --- | --- | --- |
+| 1 | 5 single taps, each held ~0.2 s, ~1 s apart: centre, top-left, top-right, bottom-left, bottom-right | 5 down, 5 up |
+| 2 | 3 one-finger drags of ~2–3 cm, then release: left→right, top→bottom, diagonal | 3 down, 3 up |
+| 3 | 2 two-finger taps: both fingers down together for ~1 s, then release | 2 down, 2 up, peak 2 contacts |
+
+Expected report if decode works:
+
+- `dn=10 up=10` (5 + 3 + 2), `max=2` from the two-finger taps.
+- `ev` well above 10 (drag motion frames), `ck=0`, `raw=0`, `poll` rising
+  from the 8 ms thread.
+- `last=0/<x>/<y>` after the final release (`last_count` clears; x/y keep the
+  last contact).
+- HID is off, so iOS sees nothing; taps on the Lock Screen are safe and
+  produce no onscreen response.
+
+If `poll=0` and `ev=0`, the probe never reached the event path; the `st`,
+`h` and `-10x` marker show where it stopped, and the routine is not the
+cause. The probe thread starts at 60 s and the first frame is around 344 s,
+so a visible Lock Screen means the event path has had several minutes.
+
+The panic is the report; photograph the full `gta4l t1:` line.
