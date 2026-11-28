@@ -10,7 +10,7 @@
 //
 // T1 stages are numbered so one panic photo localises a failure:
 //   0 boot-argument/panel table
-//   1 GCC votes and halt check (no QUP register is touched before this)
+//   1 GCC maps, votes and halt check (no QUP register is touched before this)
 //   2 pinmux and GPIO directions
 //   3 SE0 snapshot, GENI SPI init/setup/clock
 //   4 identification without a reset
@@ -49,6 +49,16 @@ extern "C" {
 #define GTA4L_HIMAX_STAGE_VERSION 9u
 #define GTA4L_HIMAX_STAGE_EVENTS 10u
 #define GTA4L_HIMAX_STAGE_DONE 11u
+
+/* While stage 1 runs, the error field carries a negative progress marker so
+ * one panic photo shows the last step reached. A real error replaces it.
+ * Halt bits: 1 core 2x, 2 core, 4 M AHB, 8 S AHB, 16 SE0, 32 vote readback. */
+#define GTA4L_HIMAX_PROGRESS_MAP (-101)
+#define GTA4L_HIMAX_PROGRESS_SNAPSHOT (-102)
+#define GTA4L_HIMAX_PROGRESS_VOTE (-103)
+#define GTA4L_HIMAX_PROGRESS_HALT (-104)
+#define GTA4L_HIMAX_PROGRESS_QUP (-105)
+#define GTA4L_HIMAX_HALT_VOTE_MISSING (1u << 5)
 
 /* The panic report is a single bounded line assembled by the board glue. */
 struct gta4l_himax_state {

@@ -1,12 +1,14 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1b flashed once (BOOT-only, p69); the single T1b boot is pending
-and is started by the owner.** T1 hung in the synchronous probe and is
-consumed; T1b moves the probe to a delayed kernel thread. It maps the
-QUP SE0 clocks and pins, identifies the controller, parses the zero-flash
-image, uploads it with the hardware CRC, reads the firmware version back and
-starts the event path. HID publication is compiled in but off. The owner
-starts the single boot; the agent never reboots the tablet.
+Status: **T1 and T1b are consumed. T1b booted to the Lock Screen and fired
+the 480 s deadline panic, but its touch probe stopped in the clock gate;
+T1c corrects the GCC page, CBCR halt bits, reset tile and QUP wrapper and
+adds a clock progress marker.** T1 hung in the synchronous probe because it
+ran before the deadline was armed; T1b moved it to a delayed kernel thread.
+The probe maps the QUP SE0 clocks and pins, identifies the controller,
+parses the zero-flash image, uploads it with the hardware CRC, reads the
+firmware version back and starts the event path. HID publication is compiled
+in but off. The owner starts every boot; the agent never reboots the tablet.
 
 ## What T1 answers
 
@@ -37,7 +39,7 @@ starts the single boot; the agent never reboots the tablet.
   `0x400` to SRAM `0x20000000` (CRC 0), config `0x410` bytes at
   `0x10007000` (CRC `0xEABE6523`).
 - Boot arguments: `gta4l-touch=1`, `gta4l-touch-spimode=1`,
-  `gta4l-touch-hid=0`, `gta4l-touch-reset=1`.
+  `gta4l-touch-hid=0`, `gta4l-touch-poll=1`, `gta4l-touch-reset=1`.
 
 ## Host gates
 
@@ -105,6 +107,15 @@ gta4l t1: st=<stage>/<error> id=<4 bytes> r=<reset path>/<panel default>
   hid=<requested>/<reports>
 ```
 
+- `st=1/-10x` is a clock progress marker, not a final error: 101 after the
+  maps, 102 at the pre-vote snapshot, 103 at the vote write, 104 in the halt
+  loop. The marker is replaced on success; `st=1/-6` with a nonzero `h` is a
+  real halt/readback timeout.
+- `h` bits: 1 core 2x, 2 core, 4 M-AHB, 8 S-AHB, 16 SE0, 32 vote readback
+  missing. A completed poll that still sees a bit means the branch stayed
+  off; inspect that branch before writing any RCG.
+- `st=3/-105` means the probe reached the post-gate SE snapshot; `se=` stays
+  0/0 if that read never returned.
 - `st` below 4: clock, pinmux or SPI setup. Fix from the snapshot.
 - `st=4` with an ID other than `00 2e 10 83`: framing or mode; the GPIO path
   may not have been allowed.
@@ -143,3 +154,58 @@ consumed without a result.
 T1b moves the probe to a kernel thread that sleeps 60 s (the deadline is armed
 by then) and caps the GENI poll limit at 100,000 (~100 ms). `bsd_init` only
 parses the arguments. A hung probe can no longer hold the boot or the panic.
+
+## T1b boot result (2026-11-29): boot unblocked, probe stopped in stage 1
+
+The owner booted T1b once. The Lock Screen appeared (SpringBoard marker
+`st=159/342/344`, first retired frame 344 s), `pid1=launchd`, storage
+`online=1 errors=0`, and the 480 s deadline panic fired. T1b is consumed and
+must not be booted again.
+
+```
+gta4l t1: st=0/0 id=00000000 r=0/1 m=1/0 se=1/2 rcg=00000000/00000000
+h=0 blob=0 mc=00000000 cc=00000000/00000000 tr=0/0 fw=0000/0000/00
+irq=0/0 poll=0 ev=0 dn=0 up=0 ck=0 raw=0 last=0/0/0 max=0 hid=0/0
+@kern_exec.c:10676
+```
+
+`se=1/2` is the SE0 firmware protocol/revision, so that read completed. In
+T1b the stage only advanced after the halt check passed, `h` was written only
+when the halt loop finished and `rcg` was only set by the pre-vote read, so
+`st=0/0 h=0 rcg=0/0` means the probe never returned from the clock gate. The
+deadline panic still fired, so the generic counter was advancing at panic
+time. The likely cause is a bus access that never completed, not the delay.
+
+## T1c source corrections (2026-11-29)
+
+T1b mapped the QUP branch page at `0x0015F000`. That is not GCC: GCC is
+`0x01400000` and the QUPv3 wrap0 CBCR/RCG page is GCC + `0x1F000`, i.e.
+`0x0141F000`. The four halt offsets were also shifted (they pointed at
+`0x1F004/8/C/10` for core 2x/core/M-AHB/S-AHB, while the pinned
+`gcc-sm6115.c` puts M-AHB at `0x1F004`, S-AHB at `0x1F008`, core at `0x1F00C`
+and core 2x at `0x1F014`), and the halt test used bit 0 instead of CBCR bit
+31. The QUP wrapper read `0x04A00000`, which is the GPI DMA page; the wrapper
+is `0x04AC0000`. The seam also used one TLMM mapping for every GPIO, while
+reset GPIO 31 is in the east tile (`0x00D00000`). T1c fixes all four and adds
+a progress marker in the error field, so the next photo shows the last clock
+step reached.
+
+T1c changes, all board glue except the added payload argument:
+
+- correct GCC page/offsets and CBCR bit 31, with the Linux NoC-FSM and
+  hardware-gated exceptions; the vote readback is checked and reported as
+  halt-mask bit 5;
+- the QUP block is mapped and read only after the clock gate passes;
+- GPIO 31 moved to the east tile and its deasserted level is latched before
+  the output is enabled, so the reset is not glitched low;
+- polling is explicit (`gta4l-touch-poll=1`): the GPIO 80 interrupt and the
+  GIC route stay masked, GENI stays in poll-only mode and the board thread
+  reads the level; the summary INTID is 259 (DT SPI 227), not 227;
+- long protocol delays sleep; the short GENI poll delay is capped and marks a
+  fault that fails the transfer;
+- stages and the report format are unchanged.
+
+Host gates: `test-gta4l-himax-t1.py` now pins the GCC page, the four halt
+offsets, bit 31, the wrapper page, the east reset with the latch order, the
+poll-only path and the bounded delays (58 needles + 14 structural controls),
+and the protocol simulator still passes 8 scenarios and 4 mutations.

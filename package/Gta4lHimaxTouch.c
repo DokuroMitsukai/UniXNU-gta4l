@@ -23,22 +23,37 @@ extern const unsigned int gta4l_himax_firmware_djn_jdi_size;
 struct gta4l_himax_state gta4l_himax;
 
 #define GTA4L_GCC_VOTE_PHYS 0x01479000u
-#define GTA4L_GCC_BRANCH_PHYS 0x015F000u
-#define GTA4L_QUP_WRAP_PHYS 0x04A00000u
+/* GCC + 0x1F000 is the QUPv3 wrap0 CBCR/RCG page. T1b used 0x0015F000,
+ * which is not part of GCC (base 0x01400000); that first branch read is
+ * the prime suspect for the T1b hang. */
+#define GTA4L_GCC_BRANCH_PHYS 0x0141F000u
+#define GTA4L_GCC_BRANCH_SIZE 0x1000u
+/* geniqup@4ac0000 is the QUP wrapper; 0x04a00000 is the GPI DMA page. */
+#define GTA4L_QUP_WRAP_PHYS 0x04AC0000u
+#define GTA4L_QUP_WRAP_SIZE 0x2000u
 #define GTA4L_QUP_SE0_PHYS 0x04A80000u
 #define GTA4L_QUP_SE0_SIZE 0x4000u
-#define GTA4L_TLMM_PHYS 0x00500000u
-#define GTA4L_TLMM_SIZE 0x60000u
+/* GPIO 0-3 and 80 live in the west tile, GPIO 31 in the east tile. */
+#define GTA4L_TLMM_WEST_PHYS 0x00500000u
+#define GTA4L_TLMM_WEST_SIZE 0x00060000u
+#define GTA4L_TLMM_EAST_PHYS 0x00D00000u
+#define GTA4L_TLMM_EAST_SIZE 0x00020000u
 
 #define GTA4L_GCC_VOTE_OFF 0x00Cu
 #define GTA4L_GCC_GPLL0_OFF 0x000u
-#define GTA4L_GCC_HALT_CORE_2X 0x004u
-#define GTA4L_GCC_HALT_CORE 0x008u
-#define GTA4L_GCC_HALT_M_AHB 0x00Cu
-#define GTA4L_GCC_HALT_S_AHB 0x010u
+/* Offsets inside the 0x1F000 page, from gcc-sm6115.c clk_branch entries. */
+#define GTA4L_GCC_HALT_M_AHB 0x004u
+#define GTA4L_GCC_HALT_S_AHB 0x008u
+#define GTA4L_GCC_HALT_CORE 0x00Cu
+#define GTA4L_GCC_HALT_CORE_2X 0x014u
 #define GTA4L_GCC_HALT_SE0 0x144u
 #define GTA4L_GCC_RCG_CMD 0x148u
 #define GTA4L_GCC_RCG_CFG 0x14Cu
+/* CBCR bits shared by every clk_branch2: CLK_OFF is bit 31, not bit 0. */
+#define GTA4L_GCC_CBCR_CLK_OFF (1u << 31)
+#define GTA4L_GCC_CBCR_NOC_FSM_MASK (7u << 28)
+#define GTA4L_GCC_CBCR_FSM_ON (1u << 29)
+#define GTA4L_GCC_CBCR_HWCG (1u << 1)
 #define GTA4L_GCC_VOTE_M_AHB (1u << 6)
 #define GTA4L_GCC_VOTE_S_AHB (1u << 7)
 #define GTA4L_GCC_VOTE_CORE (1u << 8)
@@ -54,14 +69,18 @@ struct gta4l_himax_state gta4l_himax;
 #define GTA4L_TLMM_CTL_PULL_UP 0x003u
 #define GTA4L_TLMM_CTL_OE (1u << 9)
 #define GTA4L_TLMM_INTR_ENABLE 0x001u
-#define GTA4L_TLMM_INTR_ACTIVE_LOW 0x002u
+/* Level-low is the zero encoding: detection 0, polarity 0 (pinctrl-msm.c). */
+#define GTA4L_TLMM_INTR_LEVEL 0x000u
 #define GTA4L_TLMM_INTR_TARGET_KPSS (3u << 5)
 
 #define GTA4L_TOUCH_RESET_GPIO 31u
 #define GTA4L_TOUCH_IRQ_GPIO 80u
 #define GTA4L_TOUCH_RESET_LOW_MS 20u
 #define GTA4L_TOUCH_RESET_HIGH_MS 50u
-#define GTA4L_TLMM_SUMMARY_SPI 227u
+/* The DT summary line is GIC_SPI 227; ArmCpu wants the architectural INTID. */
+#define GTA4L_TLMM_SUMMARY_INTID 259u
+/* Short waits are capped so a frozen generic counter fails the probe. */
+#define GTA4L_HIMAX_SPIN_LIMIT 200000u
 #define GTA4L_TOUCH_SPI_HZ 10000000u
 #define GTA4L_TOUCH_SCLK_HZ 19200000u
 #define GTA4L_TOUCH_EVENT_MS 56u
@@ -87,6 +106,7 @@ static const struct gta4l_panel gta4l_panels[] = {
 static vm_offset_t gta4l_gcc_vote;
 static vm_offset_t gta4l_gcc_branch;
 static vm_offset_t gta4l_tlmm;
+static vm_offset_t gta4l_tlmm_east;
 static vm_offset_t gta4l_se0;
 static vm_offset_t gta4l_qup_wrap;
 static struct geni_spi gta4l_spi;
@@ -98,6 +118,7 @@ static uint8_t gta4l_event[HIMAX_TOUCH_INFO_LEN];
 static uint8_t gta4l_event_drain[GTA4L_TOUCH_EVENT_DRAIN];
 static volatile uint32_t gta4l_events_lock;
 static volatile uint32_t gta4l_poll_run;
+static volatile uint32_t gta4l_delay_fault;
 static uint32_t gta4l_touch_enabled;
 static uint32_t gta4l_touch_poll;
 static uint32_t gta4l_touch_hid;
@@ -159,23 +180,34 @@ gta4l_himax_counter_hz(void)
 	return value;
 }
 
-/* Busy delay, safe in the interrupt path. */
+/* Protocol delays run in a kernel thread, so millisecond waits sleep instead
+ * of spinning. The short GENI poll delay stays a bounded spin: a frozen
+ * counter must fail the transfer rather than hang the probe thread. */
 static void
 gta4l_himax_delay(void *context, uint32_t microseconds)
 {
-	uint64_t hz = gta4l_himax_counter_hz();
+	uint64_t hz;
 	uint64_t ticks;
 	uint64_t start;
+	uint32_t spins;
 
 	(void)context;
+	if (microseconds >= 1000u) {
+		IOSleep((microseconds + 999u) / 1000u);
+		return;
+	}
+	hz = gta4l_himax_counter_hz();
 	if (hz == 0u) {
-		hz = 19200000u;
+		hz = GTA4L_TOUCH_SCLK_HZ;
 	}
 	ticks = (((uint64_t)microseconds * hz) + 999999u) / 1000000u;
 	start = gta4l_himax_counter();
-	while ((gta4l_himax_counter() - start) < ticks) {
-		__asm__ volatile("yield");
+	for (spins = 0; spins < GTA4L_HIMAX_SPIN_LIMIT; spins++) {
+		if ((gta4l_himax_counter() - start) >= ticks) {
+			return;
+		}
 	}
+	gta4l_delay_fault = 1u;
 }
 
 static uint32_t
@@ -203,7 +235,16 @@ static int
 gta4l_himax_spi_transfer(const uint8_t *tx, uint8_t *rx, uint32_t len,
     int keep_cs)
 {
-	return geni_spi_transfer(&gta4l_spi, tx, rx, len, keep_cs);
+	int result;
+
+	if (gta4l_delay_fault != 0u) {
+		return GENI_ERR_TIMEOUT;
+	}
+	result = geni_spi_transfer(&gta4l_spi, tx, rx, len, keep_cs);
+	if (gta4l_delay_fault != 0u) {
+		return GENI_ERR_TIMEOUT;
+	}
+	return result;
 }
 
 static int
@@ -272,11 +313,18 @@ static void
 gta4l_himax_reset_pin(void *context)
 {
 	(void)context;
-	gta4l_himax_write32(gta4l_tlmm, GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO),
-	    0u);
+	/* GPIO 31 is in the east tile. Latch the deasserted level before OE
+	 * so enabling the output cannot glitch the reset line low. */
+	gta4l_himax_write32(gta4l_tlmm_east,
+	    GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO), 2u);
+	gta4l_himax_write32(gta4l_tlmm_east,
+	    GTA4L_TLMM_CTL(GTA4L_TOUCH_RESET_GPIO),
+	    GTA4L_TLMM_CTL_MUX_GPIO | GTA4L_TLMM_CTL_OE);
+	gta4l_himax_write32(gta4l_tlmm_east,
+	    GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO), 0u);
 	IOSleep(GTA4L_TOUCH_RESET_LOW_MS);
-	gta4l_himax_write32(gta4l_tlmm, GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO),
-	    2u);
+	gta4l_himax_write32(gta4l_tlmm_east,
+	    GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO), 2u);
 	IOSleep(GTA4L_TOUCH_RESET_HIGH_MS);
 }
 
@@ -345,57 +393,86 @@ gta4l_himax_panel_select(uint32_t *is_default)
 	return 0;
 }
 
+/* clk_branch2 enable check: CLK_OFF clear, or the NoC FSM reports on.
+ * M-AHB and S-AHB are also hardware-gated (BRANCH_HALT_VOTED + hwcg); Linux
+ * skips the halt check for those when the hwcg bit is set. */
+static uint32_t
+gta4l_himax_branch_off(uint32_t value, uint32_t hwcg_aware)
+{
+	if ((hwcg_aware != 0u) && ((value & GTA4L_GCC_CBCR_HWCG) != 0u)) {
+		return 0u;
+	}
+	if ((value & GTA4L_GCC_CBCR_CLK_OFF) == 0u) {
+		return 0u;
+	}
+	if ((value & GTA4L_GCC_CBCR_NOC_FSM_MASK) ==
+	    GTA4L_GCC_CBCR_FSM_ON) {
+		return 0u;
+	}
+	return 1u;
+}
+
 static int
 gta4l_himax_vote_clocks(void)
 {
+	uint32_t expected;
 	uint32_t halt = 0u;
+	uint32_t readback;
 	uint32_t vote;
 	uint32_t retry;
 
-	gta4l_himax.se_proto =
-	    (gta4l_himax_read32(gta4l_se0, GENI_FW_REVISION_RO) >> 8) & 0xFFu;
-	gta4l_himax.se_fw_revision =
-	    gta4l_himax_read32(gta4l_se0, GENI_FW_REVISION_RO) & 0xFFu;
+	/* No QUP register is read here: the SE snapshot is taken only after
+	 * this gate. -102 is the last step before the first GCC read. */
+	gta4l_himax.error = GTA4L_HIMAX_PROGRESS_SNAPSHOT;
 	gta4l_himax.rcg_cfg = gta4l_himax_read32(gta4l_gcc_branch,
 	    GTA4L_GCC_RCG_CFG);
 	gta4l_himax.rcg_cmd = gta4l_himax_read32(gta4l_gcc_branch,
 	    GTA4L_GCC_RCG_CMD);
 	vote = gta4l_himax_read32(gta4l_gcc_vote, GTA4L_GCC_VOTE_OFF);
-	vote |= GTA4L_GCC_VOTE_M_AHB | GTA4L_GCC_VOTE_S_AHB |
+	expected = vote | GTA4L_GCC_VOTE_M_AHB | GTA4L_GCC_VOTE_S_AHB |
 	    GTA4L_GCC_VOTE_CORE | GTA4L_GCC_VOTE_CORE_2X |
 	    GTA4L_GCC_VOTE_SE0;
-	gta4l_himax_write32(gta4l_gcc_vote, GTA4L_GCC_VOTE_OFF, vote);
-	vote = gta4l_himax_read32(gta4l_gcc_vote, GTA4L_GCC_GPLL0_OFF);
-	gta4l_himax_write32(gta4l_gcc_vote, GTA4L_GCC_GPLL0_OFF, vote | 1u);
+
+	gta4l_himax.error = GTA4L_HIMAX_PROGRESS_VOTE;
+	gta4l_himax_write32(gta4l_gcc_vote, GTA4L_GCC_VOTE_OFF, expected);
+	gta4l_himax_write32(gta4l_gcc_vote, GTA4L_GCC_GPLL0_OFF,
+	    gta4l_himax_read32(gta4l_gcc_vote, GTA4L_GCC_GPLL0_OFF) | 1u);
+
+	gta4l_himax.error = GTA4L_HIMAX_PROGRESS_HALT;
 	for (retry = 0; retry < 100u; retry++) {
 		halt = 0u;
-		if ((gta4l_himax_read32(gta4l_gcc_branch,
-		    GTA4L_GCC_HALT_CORE_2X) & 1u) != 0u) {
+		if (gta4l_himax_branch_off(gta4l_himax_read32(
+		    gta4l_gcc_branch, GTA4L_GCC_HALT_CORE_2X), 0u) != 0u) {
 			halt |= 1u;
 		}
-		if ((gta4l_himax_read32(gta4l_gcc_branch,
-		    GTA4L_GCC_HALT_CORE) & 1u) != 0u) {
+		if (gta4l_himax_branch_off(gta4l_himax_read32(
+		    gta4l_gcc_branch, GTA4L_GCC_HALT_CORE), 0u) != 0u) {
 			halt |= 2u;
 		}
-		if ((gta4l_himax_read32(gta4l_gcc_branch,
-		    GTA4L_GCC_HALT_M_AHB) & 1u) != 0u) {
+		if (gta4l_himax_branch_off(gta4l_himax_read32(
+		    gta4l_gcc_branch, GTA4L_GCC_HALT_M_AHB), 1u) != 0u) {
 			halt |= 4u;
 		}
-		if ((gta4l_himax_read32(gta4l_gcc_branch,
-		    GTA4L_GCC_HALT_S_AHB) & 1u) != 0u) {
+		if (gta4l_himax_branch_off(gta4l_himax_read32(
+		    gta4l_gcc_branch, GTA4L_GCC_HALT_S_AHB), 1u) != 0u) {
 			halt |= 8u;
 		}
-		if ((gta4l_himax_read32(gta4l_gcc_branch,
-		    GTA4L_GCC_HALT_SE0) & 1u) != 0u) {
+		if (gta4l_himax_branch_off(gta4l_himax_read32(
+		    gta4l_gcc_branch, GTA4L_GCC_HALT_SE0), 0u) != 0u) {
 			halt |= 16u;
 		}
+		readback = gta4l_himax_read32(gta4l_gcc_vote,
+		    GTA4L_GCC_VOTE_OFF);
+		if ((readback & expected) != expected) {
+			halt |= GTA4L_HIMAX_HALT_VOTE_MISSING;
+		}
+		gta4l_himax.halt_mask = halt;
 		if (halt == 0u) {
-			gta4l_himax.halt_mask = 0u;
+			gta4l_himax.error = 0;
 			return 0;
 		}
 		gta4l_himax_delay(NULL, 100u);
 	}
-	gta4l_himax.halt_mask = halt;
 	return -1;
 }
 
@@ -409,22 +486,27 @@ gta4l_himax_pins_init(void)
 		gta4l_himax_write32(gta4l_tlmm, GTA4L_TLMM_CTL(pin),
 		    GTA4L_TLMM_CTL_MUX_QUP0 | GTA4L_TLMM_CTL_PULL_UP);
 	}
-	/* Reset line: GPIO output, deasserted (high means running). */
-	gta4l_himax_write32(gta4l_tlmm,
-	    GTA4L_TLMM_CTL(GTA4L_TOUCH_RESET_GPIO),
-	    GTA4L_TLMM_CTL_MUX_GPIO | GTA4L_TLMM_CTL_OE);
-	gta4l_himax_write32(gta4l_tlmm,
-	    GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO), 2u);
-	/* IRQ line: GPIO input pull-up, level-low, routed to the APPS GIC. */
+	/* IRQ line: GPIO input pull-up. The interrupt itself stays masked
+	 * until the opted-in IRQ path configures it. */
 	gta4l_himax_write32(gta4l_tlmm,
 	    GTA4L_TLMM_CTL(GTA4L_TOUCH_IRQ_GPIO),
 	    GTA4L_TLMM_CTL_MUX_GPIO | GTA4L_TLMM_CTL_PULL_UP);
+	/* GPIO 31 is not touched here: the pulse is opt-in and has its own
+	 * stage, because a TDDI reset can blank the panel. */
+}
+
+/* Only the opted-in interrupt path calls this; T1 polls and leaves the
+ * GPIO 80 interrupt masked. Level-low is detection 0 and polarity 0, and
+ * the status acknowledge for this TLMM is a zero write (intr_ack_high=0). */
+static void
+gta4l_himax_irq_init(void)
+{
 	gta4l_himax_write32(gta4l_tlmm,
 	    GTA4L_TLMM_INTR_CFG(GTA4L_TOUCH_IRQ_GPIO),
-	    GTA4L_TLMM_INTR_ENABLE | GTA4L_TLMM_INTR_ACTIVE_LOW |
+	    GTA4L_TLMM_INTR_ENABLE | GTA4L_TLMM_INTR_LEVEL |
 	    GTA4L_TLMM_INTR_TARGET_KPSS);
 	gta4l_himax_write32(gta4l_tlmm,
-	    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO), 1u);
+	    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO), 0u);
 }
 
 static int
@@ -441,9 +523,12 @@ gta4l_himax_spi_init(void)
 	gta4l_spi.wrapper.wr = NULL;
 	gta4l_spi.wrapper.delay_us = NULL;
 	gta4l_spi.poll_limit = 100000u;
+	/* Poll-only: the engine's interrupt outputs stay off and the board
+	 * poll thread drains the controller. */
+	gta4l_spi.poll_only = (gta4l_touch_poll != 0u) ? 1 : 0;
 	result = geni_spi_read_info(&gta4l_spi);
-	if (result != 0) {
-		return result;
+	if ((result != 0) || (gta4l_delay_fault != 0u)) {
+		return (gta4l_delay_fault != 0u) ? GENI_ERR_TIMEOUT : result;
 	}
 	result = geni_spi_init(&gta4l_spi);
 	if (result != 0) {
@@ -456,16 +541,20 @@ gta4l_himax_spi_init(void)
 			return result;
 		}
 	}
+	if (gta4l_delay_fault != 0u) {
+		return GENI_ERR_TIMEOUT;
+	}
 	result = geni_spi_setup(&gta4l_spi, gta4l_touch_mode, 0);
-	if (result != 0) {
-		return result;
+	if ((result != 0) || (gta4l_delay_fault != 0u)) {
+		return (gta4l_delay_fault != 0u) ? GENI_ERR_TIMEOUT : result;
 	}
 	result = geni_spi_set_clock(&gta4l_spi, GTA4L_TOUCH_SPI_HZ,
 	    GTA4L_TOUCH_SCLK_HZ, 0);
-	if (result != 0) {
-		return result;
+	if ((result != 0) || (gta4l_delay_fault != 0u)) {
+		return (gta4l_delay_fault != 0u) ? GENI_ERR_TIMEOUT : result;
 	}
 	gta4l_himax.clock_hz = GTA4L_TOUCH_SPI_HZ / 1000u;
+	gta4l_himax.error = 0;
 	return 0;
 }
 
@@ -650,8 +739,9 @@ gta4l_himax_events_service(void)
 	first = gta4l_himax_read32(gta4l_tlmm,
 	    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO));
 	if ((first & 1u) != 0u) {
+		/* This TLMM acknowledges a status bit with a zero write. */
 		gta4l_himax_write32(gta4l_tlmm,
-		    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO), 1u);
+		    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO), 0u);
 	}
 	/* The line is level-low while the controller has data. Read a
 	 * bounded number of packets per entry so a stuck line cannot spin
@@ -694,20 +784,24 @@ gta4l_himax_poll_thread(void *parameter, wait_result_t result)
 	thread_terminate(current_thread());
 }
 
-static void
+static int
 gta4l_himax_start_events(void)
 {
 	uint32_t readback = 0u;
 	uint64_t router = 0u;
 	kern_return_t started;
-	int result;
+	int result = 0;
 
-	result = armcpu_spi_attach(GTA4L_TLMM_SUMMARY_SPI, 0, gta4l_himax_irq,
-	    NULL, &readback, &router);
-	if (result == 0) {
-		gta4l_himax.irq_attached = 1u;
-	} else if (gta4l_touch_poll == 0u) {
-		gta4l_touch_poll = 1u;
+	/* Poll-only leaves the TLMM line and the GIC route untouched. */
+	if (gta4l_touch_poll == 0u) {
+		gta4l_himax_irq_init();
+		result = armcpu_spi_attach(GTA4L_TLMM_SUMMARY_INTID, 0,
+		    gta4l_himax_irq, NULL, &readback, &router);
+		if (result == 0) {
+			gta4l_himax.irq_attached = 1u;
+		} else {
+			gta4l_touch_poll = 1u;
+		}
 	}
 	if (gta4l_touch_poll != 0u) {
 		gta4l_poll_run = 1u;
@@ -715,8 +809,10 @@ gta4l_himax_start_events(void)
 		    &gta4l_poll_thread);
 		if (started != KERN_SUCCESS) {
 			gta4l_poll_run = 0u;
+			return HIMAX_ERR_IO;
 		}
 	}
+	return 0;
 }
 
 static int
@@ -853,6 +949,8 @@ gta4l_himax_run(void)
 	}
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_BOOT;
 	gta4l_himax.error = 0;
+	gta4l_himax.halt_mask = 0u;
+	gta4l_delay_fault = 0u;
 	index = gta4l_himax_panel_select(&is_default);
 	gta4l_himax.panel_default = is_default;
 	if (index >= (sizeof(gta4l_panels) / sizeof(gta4l_panels[0]))) {
@@ -864,15 +962,19 @@ gta4l_himax_run(void)
 		gta4l_himax.error = HIMAX_ERR_BLOB;
 		return;
 	}
-	/* Stage 1: clocks before any QUP register. */
+	/* Stage 1: clocks before any QUP register. The stage and the progress
+	 * marker are set before the first map, so a hang at the GCC page is
+	 * distinguishable from a hang later. */
+	gta4l_himax.stage = GTA4L_HIMAX_STAGE_CLOCK;
+	gta4l_himax.error = GTA4L_HIMAX_PROGRESS_MAP;
 	gta4l_gcc_vote = ml_io_map(GTA4L_GCC_VOTE_PHYS, 0x1000u);
-	gta4l_gcc_branch = ml_io_map(GTA4L_GCC_BRANCH_PHYS, 0x1000u);
-	gta4l_qup_wrap = ml_io_map(GTA4L_QUP_WRAP_PHYS, 0x1000u);
-	gta4l_se0 = ml_io_map(GTA4L_QUP_SE0_PHYS, GTA4L_QUP_SE0_SIZE);
-	gta4l_tlmm = ml_io_map(GTA4L_TLMM_PHYS, GTA4L_TLMM_SIZE);
+	gta4l_gcc_branch = ml_io_map(GTA4L_GCC_BRANCH_PHYS,
+	    GTA4L_GCC_BRANCH_SIZE);
+	gta4l_tlmm = ml_io_map(GTA4L_TLMM_WEST_PHYS, GTA4L_TLMM_WEST_SIZE);
+	gta4l_tlmm_east = ml_io_map(GTA4L_TLMM_EAST_PHYS,
+	    GTA4L_TLMM_EAST_SIZE);
 	if ((gta4l_gcc_vote == 0u) || (gta4l_gcc_branch == 0u) ||
-	    (gta4l_qup_wrap == 0u) || (gta4l_se0 == 0u) ||
-	    (gta4l_tlmm == 0u)) {
+	    (gta4l_tlmm == 0u) || (gta4l_tlmm_east == 0u)) {
 		gta4l_himax.error = HIMAX_ERR_IO;
 		return;
 	}
@@ -880,9 +982,22 @@ gta4l_himax_run(void)
 		gta4l_himax.error = HIMAX_ERR_TIMEOUT;
 		return;
 	}
+	/* The clock gate passed; only now is the QUP block mapped. -105 covers
+	 * the maps, the SE snapshot and the GENI setup. */
+	gta4l_himax.error = GTA4L_HIMAX_PROGRESS_QUP;
+	gta4l_qup_wrap = ml_io_map(GTA4L_QUP_WRAP_PHYS, GTA4L_QUP_WRAP_SIZE);
+	gta4l_se0 = ml_io_map(GTA4L_QUP_SE0_PHYS, GTA4L_QUP_SE0_SIZE);
+	if ((gta4l_qup_wrap == 0u) || (gta4l_se0 == 0u)) {
+		gta4l_himax.error = HIMAX_ERR_IO;
+		return;
+	}
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_PINS;
 	gta4l_himax_pins_init();
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_SPI;
+	gta4l_himax.se_proto =
+	    (gta4l_himax_read32(gta4l_se0, GENI_FW_REVISION_RO) >> 8) & 0xFFu;
+	gta4l_himax.se_fw_revision =
+	    gta4l_himax_read32(gta4l_se0, GENI_FW_REVISION_RO) & 0xFFu;
 	result = gta4l_himax_spi_init();
 	if (result != 0) {
 		gta4l_himax.error = result;
@@ -958,7 +1073,11 @@ gta4l_himax_run(void)
 
 	/* Stage 10: the event path. */
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_EVENTS;
-	gta4l_himax_start_events();
+	result = gta4l_himax_start_events();
+	if (result != 0) {
+		gta4l_himax.error = result;
+		return;
+	}
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_DONE;
 	IOLog("GTA4L-HIMAX: ready reset=%u irq=%u poll=%u\n", path,
 	    gta4l_himax.irq_attached, gta4l_touch_poll);

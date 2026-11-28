@@ -25,6 +25,7 @@ NEEDLES = [
     ('board-touch', 'board', '"gta4l-touch=1"'),
     ('board-spimode', 'board', '"gta4l-touch-spimode=1"'),
     ('board-hid-off', 'board', '"gta4l-touch-hid=0"'),
+    ('board-poll', 'board', '"gta4l-touch-poll=1"'),
     ('board-reset', 'board', '"gta4l-touch-reset=1"'),
     ('board-archive', 'board', '"build-gta4l-himax-touch.py"'),
     ('series-entry', 'series', 'gta4l-himax-touch.patch'),
@@ -42,10 +43,23 @@ NEEDLES = [
     ('stage-version', 'header', '#define GTA4L_HIMAX_STAGE_VERSION 9u'),
     ('stage-events', 'header', '#define GTA4L_HIMAX_STAGE_EVENTS 10u'),
     ('gcc-vote', 'glue', 'GTA4L_GCC_VOTE_SE0'),
+    ('gcc-branch-page', 'glue', '#define GTA4L_GCC_BRANCH_PHYS 0x0141F000u'),
+    ('gcc-halt-offset', 'glue', '#define GTA4L_GCC_HALT_CORE 0x00Cu'),
+    ('gcc-cbcr-off', 'glue', '#define GTA4L_GCC_CBCR_CLK_OFF (1u << 31)'),
+    ('gcc-halt-helper', 'glue', 'gta4l_himax_branch_off('),
+    ('qup-wrapper', 'glue', '#define GTA4L_QUP_WRAP_PHYS 0x04AC0000u'),
+    ('tlmm-east', 'glue', '#define GTA4L_TLMM_EAST_PHYS 0x00D00000u'),
+    ('reset-latch', 'glue', 'GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO), 2u);'),
+    ('poll-only', 'glue', 'gta4l_spi.poll_only ='),
+    ('poll-guard', 'glue', 'if (gta4l_touch_poll == 0u) {'),
+    ('summary-intid', 'glue', '#define GTA4L_TLMM_SUMMARY_INTID 259u'),
+    ('progress-marker', 'glue', 'GTA4L_HIMAX_PROGRESS_HALT'),
+    ('delay-sleep', 'glue', 'IOSleep((microseconds + 999u) / 1000u);'),
+    ('delay-fault', 'glue', 'gta4l_delay_fault = 1u;'),
     ('rcg-snapshot', 'glue', 'gta4l_himax.rcg_cfg'),
     ('halt-check', 'glue', 'GTA4L_GCC_HALT_SE0'),
     ('tlmm-qup', 'glue', 'GTA4L_TLMM_CTL_MUX_QUP0'),
-    ('tlmm-irq', 'glue', 'GTA4L_TLMM_INTR_ACTIVE_LOW'),
+    ('tlmm-irq', 'glue', 'GTA4L_TLMM_INTR_LEVEL'),
     ('geni-init', 'glue', 'geni_spi_init(&gta4l_spi)'),
     ('geni-clock', 'glue', 'geni_spi_set_clock(&gta4l_spi'),
     ('id-match', 'glue', 'gta4l_himax_id_matches(id)'),
@@ -53,7 +67,8 @@ NEEDLES = [
     ('id-2e', 'glue', '(id[1] == 0x2Eu)'),
     ('upload', 'glue', 'himax_upload(&gta4l_bus, &blob'),
     ('version-read', 'glue', 'gta4l_himax_read_info(&panel, &fw, &cid'),
-    ('irq-attach', 'glue', 'armcpu_spi_attach(GTA4L_TLMM_SUMMARY_SPI'),
+    ('irq-attach', 'glue',
+     'armcpu_spi_attach(GTA4L_TLMM_SUMMARY_INTID'),
     ('poll-thread', 'glue', 'kernel_thread_start(gta4l_himax_poll_thread'),
     ('hid-publish', 'glue', 'native_touch_xs[index]'),
     ('hid-report', 'glue', 'gta4l_himax.hid_reports++'),
@@ -102,6 +117,98 @@ def structural(texts):
     qup = glue.find('gta4l_himax_spi_init()')
     if (vote < 0) or (qup < 0) or (vote > qup):
         bad.append('qup-before-clock')
+
+    # T1b read 0x0015F000, which is not GCC (base 0x01400000); the wrap0
+    # branch/RCG page is GCC + 0x1F000. CLK_OFF is CBCR bit 31.
+    if '0x015F000u' in glue:
+        bad.append('stale-branch-page')
+    if '#define GTA4L_GCC_BRANCH_PHYS 0x0141F000u' not in glue:
+        bad.append('branch-page-wrong')
+    for name, offset in (('GTA4L_GCC_HALT_M_AHB', '0x004u'),
+                         ('GTA4L_GCC_HALT_S_AHB', '0x008u'),
+                         ('GTA4L_GCC_HALT_CORE', '0x00Cu'),
+                         ('GTA4L_GCC_HALT_CORE_2X', '0x014u'),
+                         ('GTA4L_GCC_HALT_SE0', '0x144u')):
+        if f'#define {name} {offset}' not in glue:
+            bad.append('halt-offset-' + name.split('_')[-1].lower())
+    if 'GTA4L_GCC_CBCR_CLK_OFF (1u << 31)' not in glue:
+        bad.append('cbcr-off-not-bit31')
+    if 'GTA4L_GCC_HALT_CORE_2X) & 1u' in glue:
+        bad.append('halt-bit-zero')
+    if 'gta4l_himax_branch_off(' not in glue:
+        bad.append('halt-helper-missing')
+
+    # The QUP wrapper is geniqup@4ac0000; 0x04a00000 is the GPI DMA page.
+    if 'GTA4L_QUP_WRAP_PHYS 0x04A00000u' in glue:
+        bad.append('wrapper-is-gpi-dma')
+    if 'GTA4L_QUP_WRAP_PHYS 0x04AC0000u' not in glue:
+        bad.append('wrapper-wrong')
+
+    # No SE register is read inside the clock gate; the snapshot follows it,
+    # and the QUP block is not even mapped before the gate returns.
+    start = glue.find('gta4l_himax_vote_clocks(void)')
+    end = glue.find('\n}\n', start)
+    vote_body = glue[start:end] if start >= 0 else ''
+    if (start < 0) or ('gta4l_se0' in vote_body):
+        bad.append('se-before-clock-gate')
+    gate = glue.find('if (gta4l_himax_vote_clocks() != 0)')
+    qmap = glue.find('gta4l_se0 = ml_io_map')
+    if (gate < 0) or (qmap < 0) or (gate > qmap):
+        bad.append('qup-mapped-before-gate')
+    stage = glue.find('\tgta4l_himax.stage = GTA4L_HIMAX_STAGE_CLOCK;')
+    maps = glue.find('\tgta4l_gcc_branch = ml_io_map')
+    if (stage < 0) or (maps < 0) or (stage > maps):
+        bad.append('clock-stage-after-map')
+    marker = glue.find('\tgta4l_himax.error = GTA4L_HIMAX_PROGRESS_MAP;')
+    if (marker < 0) or (marker > maps):
+        bad.append('map-not-marked')
+
+    # GPIO 31 is east; pins_init must not touch it, and the reset must latch
+    # the deasserted level before enabling the output.
+    pins = glue[glue.find('gta4l_himax_pins_init(void)'):]
+    pins = pins[:pins.find('\n}\n')]
+    if 'GTA4L_TOUCH_RESET_GPIO' in pins:
+        bad.append('reset-in-pins')
+    reset = glue[glue.find('gta4l_himax_reset_pin(void *context)'):]
+    reset = reset[:reset.find('\n}\n')]
+    if 'gta4l_tlmm_east' not in reset:
+        bad.append('reset-wrong-tile')
+    latch = reset.find('GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO), 2u);')
+    outen = reset.find('GTA4L_TLMM_CTL_MUX_GPIO | GTA4L_TLMM_CTL_OE')
+    if (latch < 0) or (outen < 0) or (latch > outen):
+        bad.append('reset-glitch')
+
+    # Poll-only must not configure or attach the GPIO 80 interrupt, must not
+    # attach GIC SPI 259, and must report a failed poll thread.
+    events = glue[glue.find('gta4l_himax_start_events(void)'):]
+    events = events[:events.find('\n}\n')]
+    if 'if (gta4l_touch_poll == 0u) {' not in events:
+        bad.append('poll-still-attaches')
+    if 'armcpu_spi_attach(GTA4L_TLMM_SUMMARY_INTID' not in events:
+        bad.append('poll-intid-missing')
+    if 'return HIMAX_ERR_IO;' not in events:
+        bad.append('poll-failure-hidden')
+    if 'gta4l_spi.poll_only = (gta4l_touch_poll != 0u) ? 1 : 0;' not in glue:
+        bad.append('geni-poll-only-missing')
+
+    # Long protocol delays sleep; the short poll delay is bounded and marks
+    # a fault that fails the transfer.
+    delay = glue[glue.find('gta4l_himax_delay(void *context'):]
+    delay = delay[:delay.find('\n}\n')]
+    if 'IOSleep(' not in delay:
+        bad.append('delay-never-sleeps')
+    if 'GTA4L_HIMAX_SPIN_LIMIT' not in glue:
+        bad.append('delay-unbounded')
+    if 'gta4l_delay_fault = 1u;' not in delay:
+        bad.append('delay-fault-not-marked')
+    transfer = glue[glue.find('gta4l_himax_spi_transfer(const uint8_t *tx'):
+                    glue.find('gta4l_himax_write_reg(void *context')]
+    if 'gta4l_delay_fault' not in transfer:
+        bad.append('transfer-ignores-fault')
+
+    # The event path result must reach the report.
+    if '\tresult = gta4l_himax_start_events();\n\tif (result != 0) {' not in glue:
+        bad.append('events-result-dropped')
 
     # The ID gate must precede the blob parse and the upload.
     identify = glue.find('gta4l_himax_identify(&path)')
@@ -183,6 +290,28 @@ def main():
          'static uint32_t gta4l_touch_hid;',
          'static uint32_t gta4l_touch_hid = 1u;'),
         ('board-arg-dropped', 'board', '"gta4l-touch=1",\n', ''),
+        ('branch-page-old', 'glue', '0x0141F000u', '0x015F000u'),
+        ('cbcr-bit-zero', 'glue',
+         'GTA4L_GCC_CBCR_CLK_OFF (1u << 31)',
+         'GTA4L_GCC_CBCR_CLK_OFF (1u << 0)'),
+        ('wrapper-gpi-dma', 'glue',
+         'GTA4L_QUP_WRAP_PHYS 0x04AC0000u',
+         'GTA4L_QUP_WRAP_PHYS 0x04A00000u'),
+        ('reset-latch-removed', 'glue',
+         '\tgta4l_himax_write32(gta4l_tlmm_east,\n'
+         '\t    GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO), 2u);\n', ''),
+        ('poll-attaches', 'glue',
+         'if (gta4l_touch_poll == 0u) {\n\t\tgta4l_himax_irq_init();',
+         'if (1) {\n\t\tgta4l_himax_irq_init();'),
+        ('poll-only-dropped', 'glue',
+         '\tgta4l_spi.poll_only = (gta4l_touch_poll != 0u) ? 1 : 0;\n', ''),
+        ('clock-marker-dropped', 'glue',
+         '\tgta4l_himax.stage = GTA4L_HIMAX_STAGE_CLOCK;\n'
+         '\tgta4l_himax.error = GTA4L_HIMAX_PROGRESS_MAP;\n', ''),
+        ('delay-spins-forever', 'glue',
+         '\tif (microseconds >= 1000u) {\n'
+         '\t\tIOSleep((microseconds + 999u) / 1000u);\n'
+         '\t\treturn;\n\t}\n', ''),
     ]
     for name, key, old, new in controls:
         mutated = dict(texts)
@@ -191,10 +320,12 @@ def main():
         if not structural(mutated):
             raise SystemExit(f'{name}: control was not detected')
 
-    print('PASS T1 Himax touch wiring: boot args and archive, kernel calls '
-          'and line, clocks before QUP, ID before blob/upload, GPIO reset '
-          'last and opt-in, main CRC before any write, HID off, firmware '
-          f'hash binding; controls rejected: {len(NEEDLES)} needles + '
+    print('PASS T1c Himax touch wiring: boot args and archive, kernel calls '
+          'and line, correct GCC page and CBCR halt bits, wrapper page, '
+          'clock gate before any QUP map/read, east-tile reset with a '
+          'latched output, poll-only event path, bounded delays, ID before '
+          'blob/upload, main CRC before any write, HID off, firmware hash '
+          f'binding; controls rejected: {len(NEEDLES)} needles + '
           f'{len(controls)} structural')
 
 
