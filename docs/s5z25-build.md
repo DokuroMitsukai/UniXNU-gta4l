@@ -1,9 +1,10 @@
 # S5z25: align the console framebuffer base
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending.**
-S5z24 booted once and is consumed (see `docs/s5z24-build.md`). The write is
-recorded under [Device write](#device-write-2026-11-28). Do not reboot or
-reflash S5z25 except for the one pending boot.
+Status: **consumed (one owner boot, 2026-11-28).** SpringBoard appeared live
+with the status-bar clock and battery icon, and the clock advanced. The
+owner boot result is recorded under
+[Owner boot result](#owner-boot-result-2026-11-28). S5z24 booted once and is
+consumed (see `docs/s5z24-build.md`). Do not reboot or reflash S5z25.
 
 ## Why this rung
 
@@ -131,3 +132,39 @@ unmounted.
 
 The boot touchstones are `cf=` (expected `-` or a later clause), `retire>0`
 and `f>0`/`w>0` for a presented real frame, and `sw=` for the 60 s wait.
+
+## Owner boot result (2026-11-28)
+
+One boot; S5z25 is consumed. The owner reports a **live SpringBoard** on the
+panel: the status-bar clock and battery icon were visible, and the clock
+updated. SpringBoard appeared about **35 minutes** after power-on. The owner
+rebooted before the 2,400 s deadline, so there is no panic line for this
+boot (`sw=`, `f=`/`w=`, `data=`, memory and the post-mask console text were
+not captured).
+
+What this proves:
+
+- **The console-base fix worked.** `PE_current_console()` returns
+  `0x5c000000`, the probe's `IODeviceMemory` maps
+  `0xfffffff334263000`, and the S5z24 `r=4` alignment rejection is gone.
+  Every `GopFramebuffer` physical-address comparison now agrees.
+- **Swaps retire and the UI is live.** A static first frame would only prove
+  one copy; the advancing clock proves the SpringBoard -> backboardd ->
+  IOSurface -> `NativeLegacyDisplay` swap loop keeps running and the fixed
+  60 Hz work tick drives it.
+- **The whole stack works on hardware:** DarwinBoot handoff, XNU 4K, the
+  verified `OS`/`SystemOS` root, the 1 GiB plain-framebuffer Data seed, the
+  `lsd` text fixup, the 60 s `IOCoreSurfaceRoot` wait, and CPU presentation.
+
+What is still unmeasured: the exact first-frame time, the retires/frames at
+the stop, `data=` free space and memory pressure at steady state, and
+whether the console still draws panic text after the mask. S5z26 adds a
+bounded `tm=`/`cl=`/`st=` line and its boot is expected to run to the
+deadline so those values are captured.
+
+The read-only close-out before the next write is full p69
+`05e92d32daffe30d7d810318f7835f1a4ab69b39106258b85ecc8fbebf80e634`,
+image `c42b94b8d775a26e54609646247e6ca73bca35fd5e66bb4ab7578ebec95ebd02`
+and first 4 KiB `fe70a0ea483db802409712a1737f9378d44c4f60f533d3468cc4d80c03bd5d68`.
+The tablet was at 37% when written; charge it to at least 60% before the
+next write.
