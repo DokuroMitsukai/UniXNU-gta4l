@@ -1,10 +1,9 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1 and T1b are consumed. T1c is written once to p69 and its single
-boot is pending, started by the owner.** T1b booted to the Lock Screen and
-fired the 480 s deadline panic, but its touch probe stopped in the clock
-gate; T1c corrects the GCC page, CBCR halt bits, reset tile and QUP wrapper
-and adds a clock progress marker. T1 hung in the synchronous probe because it
+Status: **T1, T1b and T1c are consumed. T1d is written once to p69 and its
+single boot is pending, started by the owner.** T1c passed the clock gate and
+GENI setup but stopped at `st=4/-1` because the Himax transport was never
+installed; T1d adds the missing `himax_bus_init()` call. T1 hung in the synchronous probe because it
 ran before the deadline was armed; T1b moved it to a delayed kernel thread.
 The probe maps the QUP SE0 clocks and pins, identifies the controller,
 parses the zero-flash image, uploads it with the hardware CRC, reads the
@@ -317,3 +316,30 @@ hid=0/0 @kern_exec.c:10676
 - The boot gate adds a `bus-init` needle and checks the call order against
   both neighbours (59 needles + 16 controls), with remove and late-placement
   mutations rejected. The protocol simulator is unchanged and still passes.
+
+## T1d host build and device write (2026-11-29)
+
+| Item | Value |
+| --- | --- |
+| Kernel | `1eacfbc768117072f8a9534054d637461bc84b16777847ec91bcbd7ab2400f81` |
+| Storage-ABI audit | `out/gta4l/storage-abi-1eacfbc7` PASS (190 slots, 181 bindings, same ABI addresses) |
+| Payload | `out/gta4l/t1d-touch-owner-read-evidence/payload.img` |
+| BOOT | `e6d1feaeb1009d3c9ed5f3debd72adf8d11ec5561fbea07aed47a78ea4f8be39`, 85,688,320 bytes |
+| First 4 KiB | `6fbbc731ec20991ef93e0d99125bfd0c0711518d7c368f2207af7bd37643b9c9` |
+| Preflight | 27/27 at rung `t1-touch`; gate 59 needles + 16 controls |
+| Payload arguments | unchanged from T1c (poll-only, HID off, deadline 480, reset opt-in) |
+
+Owner-approved BOOT-only write. Battery 100% (full), TWRP 3.7.1, userdata
+unmounted.
+
+- Read-only T1c close-out matched full p69 `50600e30…`, image `b4651c00…`,
+  first 4 KiB `d6810692…`, boundaries, RECOVERY/EFS/sec_efs, userdata
+  manifest and both vroots.
+- 20,920 blocks written and read back: image `e6d1feae…`, first 4 KiB
+  `6fbbc731…`, last image block `0c78f1b7…`, full p69 `f74c8f18…` (the
+  predicted image plus the unchanged tail), protected partitions, manifest
+  and both vroots unchanged.
+- Staging removed. **Not booted. The owner starts the single T1d boot; the
+  agent never reboots the tablet. Do not boot T1, T1b or T1c again.**
+
+Report: `out/gta4l/t1d-touch-owner-read-evidence/flash-record.json`.
