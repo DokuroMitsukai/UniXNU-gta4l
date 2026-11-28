@@ -1,0 +1,181 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -10268,6 +10268,138 @@
+  * evidence, cumulative CPU load, virtual-timer state, live GIC masks and the
+  * first SpringBoard/swap/retire uptimes. Printing only; it changes no
+  * verdict. The probe exports the stage timestamps. */
++
++/* S5z35: board CPU-frequency control. The qcom,cpufreq-hw block (ADT
++ * /arm-io, two 4 KiB domains at 0xF521000 and 0xF523000) exposes a frequency
++ * table and one performance-state register per cluster. The boot chain leaves
++ * the A73 cluster at its lowest table step, so before userland starts this
++ * writes the highest non-turbo XO row of each domain. The offsets and the row
++ * decoding match Linux drivers/cpufreq/qcom-cpufreq-hw.c qcom_soc_data
++ * (LUT 0x110, 32-byte rows, perf state 0x920, current vote 0x704, per-core
++ * DCVS flag 0xBC bit 0). Opt-in with gta4l-cpufreq=1; a failed map, a
++ * disabled block or an empty table is reported as a negative index and no
++ * write happens. */
++#define GTA4L_EPSS_DOMAINS 2
++#define GTA4L_EPSS_LUT 0x110U
++#define GTA4L_EPSS_LUT_ROWS 12U
++#define GTA4L_EPSS_LUT_ROW 32U
++#define GTA4L_EPSS_PERF_STATE 0x920U
++#define GTA4L_EPSS_CURRENT_VOTE 0x704U
++#define GTA4L_EPSS_DCVS_CTRL 0xBCU
++
++/* BSD does not include the arm64-internal prototype; declare the two entries
++ * this file uses. ml_io_map maps with VM_WIMG_IO (device memory). */
++extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
++
++static const uint64_t gta4l_epss_phys[GTA4L_EPSS_DOMAINS] = {
++	0x0F521000ULL, 0x0F523000ULL,
++};
++int gta4l_cpufreq_index[GTA4L_EPSS_DOMAINS] = { -1, -1 };
++uint32_t gta4l_cpufreq_vote_mhz[GTA4L_EPSS_DOMAINS];
++uint32_t gta4l_cpufreq_now_mhz;
++
++static uint32_t
++gta4l_epss_read(vm_offset_t base, uint32_t offset)
++{
++	return *(volatile uint32_t *)(base + offset);
++}
++
++static void
++gta4l_epss_write(vm_offset_t base, uint32_t offset, uint32_t value)
++{
++	*(volatile uint32_t *)(base + offset) = value;
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++
++/* Highest usable row: XO-sourced (bits 31:30 == 1), a nonzero multiplier and
++ * not a single-core turbo entry. */
++static int
++gta4l_epss_max_index(vm_offset_t base)
++{
++	int best = -1;
++	uint32_t best_lval = 0;
++	for (uint32_t i = 0; i < GTA4L_EPSS_LUT_ROWS; i++) {
++		uint32_t row = gta4l_epss_read(base,
++		    GTA4L_EPSS_LUT + i * GTA4L_EPSS_LUT_ROW);
++		uint32_t lval = row & 0xffU;
++		if (((row >> 30) == 1U) && (((row >> 16) & 7U) != 1U) &&
++		    (lval != 0U) && (lval > best_lval)) {
++			best = (int)i;
++			best_lval = lval;
++		}
++	}
++	return best;
++}
++
++static uint32_t
++gta4l_clock_mhz(void)
++{
++	uint64_t pmcr = 0, start = 0, end = 0, t0 = 0, t1 = 0;
++	__asm__ volatile("isb\n\tmrs %0, pmcr_el0" : "=r"(pmcr));
++	if (((pmcr >> 11) & 31U) == 0U) {
++		return 0;
++	}
++	__asm__ volatile("msr pmcr_el0, %0\n\tisb" :: "r"(pmcr | 3U) : "memory");
++	__asm__ volatile("msr pmcntenset_el0, %0\n\tisb" :: "r"((uint64_t)(1ULL << 31)) : "memory");
++	__asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(t0));
++	__asm__ volatile("isb\n\tmrs %0, pmccntr_el0" : "=r"(start));
++	do {
++		__asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(t1));
++	} while ((t1 - t0) < 19200ULL);
++	__asm__ volatile("isb\n\tmrs %0, pmccntr_el0" : "=r"(end));
++	__asm__ volatile("msr pmcntenclr_el0, %0\n\tisb" :: "r"((uint64_t)(1ULL << 31)) : "memory");
++	if ((end <= start) || (t1 <= t0)) {
++		return 0;
++	}
++	return (uint32_t)(((end - start) * 192ULL) / ((t1 - t0) * 10ULL));
++}
++
++static void
++gta4l_cpufreq_init(void)
++{
++	uint32_t mode = 0;
++
++	if (!PE_parse_boot_argn("gta4l-cpufreq", &mode, sizeof(mode)) ||
++	    (mode != 1U)) {
++		return;
++	}
++	for (uint32_t d = 0; d < GTA4L_EPSS_DOMAINS; d++) {
++		vm_offset_t base;
++		uint32_t ctl;
++		int index;
++
++		base = ml_io_map((vm_offset_t)gta4l_epss_phys[d], 0x1000);
++		if (base == 0) {
++			gta4l_cpufreq_index[d] = -2;
++			continue;
++		}
++		ctl = gta4l_epss_read(base, 0);
++		if ((ctl & 1U) == 0U) {
++			gta4l_cpufreq_index[d] = -3;
++			continue;
++		}
++		index = gta4l_epss_max_index(base);
++		if (index < 0) {
++			gta4l_cpufreq_index[d] = -4;
++			continue;
++		}
++		gta4l_epss_write(base, GTA4L_EPSS_PERF_STATE, (uint32_t)index);
++		if ((gta4l_epss_read(base, GTA4L_EPSS_DCVS_CTRL) & 1U) != 0U) {
++			for (uint32_t lane = 1; lane < 4U; lane++) {
++				gta4l_epss_write(base,
++				    GTA4L_EPSS_PERF_STATE + lane * 4U,
++				    (uint32_t)index);
++			}
++		}
++		gta4l_cpufreq_vote_mhz[d] = (uint32_t)
++		    (((uint64_t)(gta4l_epss_read(base,
++		    GTA4L_EPSS_CURRENT_VOTE) & 0x3ffU) * 19200000ULL) /
++		    1000000ULL);
++		gta4l_cpufreq_index[d] = index;
++	}
++	gta4l_cpufreq_now_mhz = gta4l_clock_mhz();
++}
++
+ void
+ gta4l_s5z26_probe_line(char *out, size_t size)
+ {
+@@ -10368,14 +10500,15 @@
+ 	    (unsigned int)armcpu_core_timer[1],
+ 	    (unsigned int)armcpu_core_timer[2],
+ 	    (unsigned int)armcpu_core_timer[3]);
+-	/* S5z34: the C5z32 c1 field only carries cores 1..3. A second line lists
++	/* S5z34: the S5z26 c1 field only carries cores 1..3. A second line lists
+ 	 * every secondary timer count and the effective clock each core reported
+ 	 * from its PMU cycle counter (0 = the counter could not be enabled), so a
+ 	 * core that runs but never takes its timer is visible. Printing only. */
+ 	if ((written > 0) && ((size_t)written < size)) {
+ 		(void)snprintf(out + written, size - (size_t)written,
+-		    "gta4l s5z34: c=%u/%u/%u/%u/%u/%u/%u "
+-		    "mhz=%u/%u/%u/%u/%u/%u/%u/%u",
++		    "\ngta4l s5z34: c=%u/%u/%u/%u/%u/%u/%u "
++		    "mhz=%u/%u/%u/%u/%u/%u/%u/%u "
++		    "cf=%d/%u,%d/%u now=%u",
+ 		    (unsigned int)armcpu_core_timer[1],
+ 		    (unsigned int)armcpu_core_timer[2],
+ 		    (unsigned int)armcpu_core_timer[3],
+@@ -10390,7 +10523,10 @@
+ 		    (unsigned int)armcpu_core_mhz[4],
+ 		    (unsigned int)armcpu_core_mhz[5],
+ 		    (unsigned int)armcpu_core_mhz[6],
+-		    (unsigned int)armcpu_core_mhz[7]);
++		    (unsigned int)armcpu_core_mhz[7],
++		    gta4l_cpufreq_index[0], gta4l_cpufreq_vote_mhz[0],
++		    gta4l_cpufreq_index[1], gta4l_cpufreq_vote_mhz[1],
++		    gta4l_cpufreq_now_mhz);
+ 	}
+ }
+ 
+@@ -10554,6 +10690,8 @@
+ 	mach_vm_offset_t scratch_addr = 0;
+ 	mach_vm_size_t map_page_size = vm_map_page_size(map);
+ 
++	gta4l_cpufreq_init();
++
+ 	(void) mach_vm_allocate_kernel(map, &scratch_addr, map_page_size, VM_FLAGS_ANYWHERE, VM_KERN_MEMORY_NONE);
+ 	user_addr_t init_envp = USER_ADDR_NULL;
+ #if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT && \

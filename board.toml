@@ -169,6 +169,11 @@ kernel_args = [
     # Opt-in so a core that cannot enable the cycle counter is one payload
     # argument away, not a kernel rebuild.
     "armcpu-clock-probe=1",
+    # S5z35: request the highest non-turbo performance state of both SM6115
+    # clusters through qcom,cpufreq-hw. The boot chain leaves the A73 cluster
+    # at its lowest step, so the port raises both before userland starts.
+    # One payload argument away if a boot ever needs the old behaviour.
+    "gta4l-cpufreq=1",
     "debug=0x14e",
     "keepsym=1",
     "-v",

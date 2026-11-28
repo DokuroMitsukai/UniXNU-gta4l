@@ -183,3 +183,9 @@ gta4l-s5z32-smp-diagnostics.patch
 # prints a second line, `gta4l s5z34: c=<timer1..7> mhz=<cpu0..7>`, from the
 # PMU-derived per-core clocks ArmCpu records at initCPU.
 gta4l-s5z34-clock-probe.patch
+# S5z35: board CPU-frequency control. Reads the qcom,cpufreq-hw table of both
+# SM6115 clusters and writes the highest non-turbo XO row to the performance
+# state before userland starts (offsets from Linux qcom_soc_data), opt-in with
+# gta4l-cpufreq=1. The S5z34 line gains cf=<index>/<vote-MHz> per cluster and
+# now=<current core MHz>, and the second line starts on its own row.
+gta4l-s5z35-cpufreq.patch
