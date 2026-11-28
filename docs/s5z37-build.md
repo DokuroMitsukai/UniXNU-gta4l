@@ -65,6 +65,7 @@ setup, not wire time.
 | --- | --- |
 | S5z37 gate | PASS: 23 needles + 5 structural controls (`test-gta4l-s5z37.py`) |
 | Verified-read harness | PASS: 32 scenarios, including a new interleaved two-stream run-cache scenario |
+| Block host test | PASS: 47 scenarios, 35 mutation controls; the verify suite passes 32 scenarios |
 | Kernel | `a8319bb3…`, 52,015,104 bytes; audit `out/gta4l/storage-abi-a8319bb3b3ca96`; fixed point PASS; `bw=` string present |
 | Payload | `2d4c3940…`, 83,886,080 bytes; `gta4l-deadline=480`, `gta4l-sample=450`, seed `9f652bad…` |
 | BOOT | `d909cb53…`, 85,688,320 bytes; first 4 KiB `f7d82a80…` |
