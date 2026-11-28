@@ -1,6 +1,7 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **host build in progress.** This is the first touch rung. It maps the
+Status: **flashed once (BOOT-only, p69); the single boot is pending and is
+started by the owner.** This is the first touch rung. It maps the
 QUP SE0 clocks and pins, identifies the controller, parses the zero-flash
 image, uploads it with the hardware CRC, reads the firmware version back and
 starts the event path. HID publication is compiled in but off. The owner
@@ -71,10 +72,22 @@ starts the single boot; the agent never reboots the tablet.
 - Preflight 27/27; report
   `out/gta4l/t1-touch-owner-read-evidence/preflash-report.json`.
 
-## Device write
+## Device write (2026-11-29)
 
-Not yet. One BOOT-only write follows an owner approval. The current p69 is the
-consumed S5z37 image; the read-only close-out runs first.
+Battery 100% (full). TWRP 3.7.1, userdata unmounted.
+
+- The read-only S5z37 close-out passed before the write: full p69
+  `f209253c…`, image `d909cb53…`, first 4 KiB `f7d82a80…`, boundaries,
+  RECOVERY `14e11370…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata
+  manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot `e3cbe583…`.
+- Preflight 27/27; its BOOT `8c8c726c…`, first 4 KiB `73bcd94f…`, payload
+  `87480f5b…` and kernel `fdba668b…` matched the local files.
+- 20,920 blocks (85,688,320 bytes) written to p69 and synced; readback
+  matched image `8c8c726c…`, first 4 KiB `73bcd94f…`, last image block
+  `0c78f1b7…`, full p69 `5074f107…` (the predicted image plus the read-only
+  tail), and every protected region stayed unchanged.
+- Staging removed. **The owner starts the single boot; the agent does not
+  reboot the tablet.**
 
 ## Boot result
 
