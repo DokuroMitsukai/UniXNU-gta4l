@@ -1,8 +1,9 @@
 # S5z27: the S5z25 boot arguments on the S5z26 kernel
 
-Status: **in preparation; not flashed.** S5z26 is consumed (three boots, all
-stopped instantly at the same eMMC init timeout; see
-`docs/s5z26-build.md`). Do not reboot or reflash S5z26.
+Status: **flashed once (BOOT-only, p69); the single boot is pending and is
+started by the owner.** S5z26 is consumed (three boots, all stopped
+instantly at the same eMMC init timeout; see `docs/s5z26-build.md`). Do not
+reboot or reflash S5z26.
 
 ## Why this rung
 
@@ -63,3 +64,30 @@ first 4 KiB `d4a92cb5…`, after-image `ad7facb2…`, last partition block
 userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot
 `e3cbe583…`. The owner starts the single boot; the agent only writes and
 verifies.
+
+
+## Device write (2026-11-28)
+
+The owner gave broad permission; the 60% battery floor was overridden at the
+measured 56% (charging). TWRP 3.7.1, userdata unmounted.
+
+- The read-only S5z26 close-out passed before the write: full p69
+  `226c88083dc9743c4e0834b638752663322414ee640b25357e2b6677919d2d10`, image
+  `8c7c4ca3…`, first 4 KiB `d4a92cb5…`, after-image `ad7facb2…`, last
+  partition block `575bebc5…`, RECOVERY `14e11370…`, EFS `51fa824c…`,
+  sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`
+  and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 40/40 at HEAD `df2f8c5…`; the report's BOOT hash
+  `69470b2a…` and kernel `96457aee…` matched the local files.
+- Bridge and device staging hashed `69470b2a…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `69470b2a…`, first 4 KiB `8270e1b0…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `6b29ba47…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed from the device and bridge. **The owner starts the single
+  boot; the agent does not reboot the tablet.**
+
+Success is SpringBoard and the deadline line with `ti=27`; a repeat of
+`stage=12 code=-7` with the S5z25 arguments points at the ArmCpu code change.
