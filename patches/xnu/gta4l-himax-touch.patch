@@ -9,8 +9,8 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 +	 * disabled. It runs after the display is up and before launchd. */
 +	extern void gta4l_himax_preflight(void);
 +	gta4l_himax_preflight();
-+	extern void gta4l_himax_run(void);
-+	gta4l_himax_run();
++	extern void gta4l_himax_start(void);
++	gta4l_himax_start();
 +
  	/*
  	 * Initialize the calendar.

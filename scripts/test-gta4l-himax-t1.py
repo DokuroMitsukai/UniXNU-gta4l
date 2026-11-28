@@ -29,7 +29,7 @@ NEEDLES = [
     ('board-archive', 'board', '"build-gta4l-himax-touch.py"'),
     ('series-entry', 'series', 'gta4l-himax-touch.patch'),
     ('patch-preflight', 'patch', 'gta4l_himax_preflight();'),
-    ('patch-run', 'patch', 'gta4l_himax_run();'),
+    ('patch-run', 'patch', 'gta4l_himax_start();'),
     ('patch-report', 'patch', 'gta4l_himax_report(out + written,'),
     ('arg-touch', 'header', '#define GTA4L_HIMAX_ARG "gta4l-touch"'),
     ('arg-spimode', 'header', '#define GTA4L_HIMAX_SPIMODE_ARG '
@@ -57,6 +57,8 @@ NEEDLES = [
     ('poll-thread', 'glue', 'kernel_thread_start(gta4l_himax_poll_thread'),
     ('hid-publish', 'glue', 'native_touch_xs[index]'),
     ('hid-report', 'glue', 'gta4l_himax.hid_reports++'),
+    ('start-thread', 'glue', 'kernel_thread_start(gta4l_himax_thread'),
+    ('start-delay', 'glue', 'IOSleep(60000u);'),
     ('report-stage', 'glue', '"\\ngta4l t1: st=%u/%d id=%02x%02x%02x%02x'),
     ('report-crc', 'glue', 'mc=%08x cc=%08x/%08x'),
     ('report-events', 'glue', 'up=%u ck=%u raw=%u last=%u'),

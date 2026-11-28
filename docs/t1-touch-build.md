@@ -127,3 +127,18 @@ gta4l t1: st=<stage>/<error> id=<4 bytes> r=<reset path>/<panel default>
   preflight.
 - The Himax archive is built by `scripts/build-gta4l-himax-touch.py`; the
   firmware array is generated under `build/` only.
+
+## T1 boot result (2026-11-29): hung in the synchronous probe
+
+The owner booted T1 once. XNU/Darwin started and then hung: no SpringBoard
+and no 480 s panic after 20 minutes. The display kept the loader's last frame.
+
+Cause: `gta4l_himax_run()` ran synchronously in `bsd_init`, while the 480 s
+deadline is armed later in `load_init_program`. A hung probe therefore blocks
+`bsd_init`, launchd and the deadline. The QEMU storage-ABI audit of the same
+kernel reached `_bsd_init`, so the kernel image/layout is not the cause. T1 is
+consumed without a result.
+
+T1b moves the probe to a kernel thread that sleeps 60 s (the deadline is armed
+by then) and caps the GENI poll limit at 100,000 (~100 ms). `bsd_init` only
+parses the arguments. A hung probe can no longer hold the boot or the panic.

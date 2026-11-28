@@ -96,6 +96,7 @@ struct gta4l_himax_state {
 extern struct gta4l_himax_state gta4l_himax;
 
 void gta4l_himax_preflight(void);
+void gta4l_himax_start(void);
 void gta4l_himax_run(void);
 int gta4l_himax_report(char *out, size_t size);
 

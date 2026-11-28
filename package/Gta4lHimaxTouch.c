@@ -440,6 +440,7 @@ gta4l_himax_spi_init(void)
 	gta4l_spi.wrapper.rd = gta4l_himax_wrap_read;
 	gta4l_spi.wrapper.wr = NULL;
 	gta4l_spi.wrapper.delay_us = NULL;
+	gta4l_spi.poll_limit = 100000u;
 	result = geni_spi_read_info(&gta4l_spi);
 	if (result != 0) {
 		return result;
@@ -803,6 +804,34 @@ gta4l_himax_preflight(void)
 	}
 	gta4l_himax.spi_mode = gta4l_touch_mode;
 	gta4l_himax.hid_requested = gta4l_touch_hid;
+}
+
+static void
+gta4l_himax_thread(void *parameter, wait_result_t result)
+{
+	(void)parameter;
+	(void)result;
+	/* The deadline is armed by load_init_program() after bsd_init()
+	 * returns. Wait long enough that a hung probe can never block it. */
+	IOSleep(60000u);
+	gta4l_himax_run();
+	thread_terminate(current_thread());
+}
+
+void
+gta4l_himax_start(void)
+{
+	thread_t thread;
+	kern_return_t started;
+
+	if (gta4l_touch_enabled == 0u) {
+		return;
+	}
+	started = kernel_thread_start(gta4l_himax_thread, NULL, &thread);
+	if (started != KERN_SUCCESS) {
+		IOLog("GTA4L-HIMAX: probe thread start failed (%d)\n",
+		    (int)started);
+	}
 }
 
 void
