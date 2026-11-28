@@ -1,8 +1,9 @@
 # S5z25: align the console framebuffer base
 
-Status: **host-qualified; not flashed.** S5z24 booted once and is consumed
-(see `docs/s5z24-build.md`). Do not reboot or reflash S5z24. A BOOT-only
-write and one owner boot are the next device step.
+Status: **flashed once (BOOT-only, p69); the single boot is pending.**
+S5z24 booted once and is consumed (see `docs/s5z24-build.md`). The write is
+recorded under [Device write](#device-write-2026-11-28). Do not reboot or
+reflash S5z25 except for the one pending boot.
 
 ## Why this rung
 
@@ -103,3 +104,30 @@ after-image `ad7facb2…`, last partition block `575bebc5…`, RECOVERY
 `14e11370…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata manifest
 `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot `e3cbe583…`. The owner
 authorized the write and chose read-only hashes as the backup policy.
+
+## Device write (2026-11-28)
+
+Authorized by the owner together with the read-only-hash backup policy. The
+owner also chose to write at the measured 37% (charging) instead of waiting
+for the 60% floor; the one boot is at that risk. TWRP 3.7.1, userdata
+unmounted.
+
+- The read-only S5z24 close-out passed before the write: full p69
+  `8f2cfe34…`, image `b1ce2279…`, first 4 KiB `36cf7c9c…`, after-image
+  `ad7facb2…`, last partition block `575bebc5…`, RECOVERY `14e11370…`, EFS
+  `51fa824c…`, sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot
+  `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 39/39 at final HEAD `70571ee…`; the report's BOOT hash
+  `c42b94b8…` and kernel `e4a2e767…` matched the local files.
+- Bridge and device staging hashed `c42b94b8…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `c42b94b8…`, first 4 KiB `fe70a0ea…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `05e92d32…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed from the device and bridge. Not rebooted; one owner boot
+  pending. Do not reboot or reflash S5z25 again afterwards.
+
+The boot touchstones are `cf=` (expected `-` or a later clause), `retire>0`
+and `f>0`/`w>0` for a presented real frame, and `sw=` for the 60 s wait.
