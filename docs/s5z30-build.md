@@ -1,10 +1,10 @@
 # S5z30: DAT0 polarity and a tolerant R1b wait
 
-Status: **host-built; not flashed.** S5z30 fixes the S5z29 eMMC stop while
-keeping the timer fix (`armcpu-timer-intid=19`). S5z29 is consumed: the timer
-storm is gone, but the new busy-release wait required DAT0 low and one call was
-not tolerant. See `docs/s5z29-build.md`. Do not reboot or reflash S5z28 or
-S5z29.
+Status: **flashed once (BOOT-only, p69); the single boot is pending and is
+started by the owner.** S5z30 fixes the S5z29 eMMC stop while keeping the
+timer fix (`armcpu-timer-intid=19`). S5z29 is consumed: the timer storm is
+gone, but the new busy-release wait required DAT0 low and one call was not
+tolerant. See `docs/s5z29-build.md`. Do not reboot or reflash S5z28 or S5z29.
 
 ## Why this rung
 
@@ -62,10 +62,10 @@ source and boot arguments do not change.
 | eMMC block | PASS: 47 scenarios, 35 mutation controls |
 | Kernel | `4ac60b24…`, 51,982,336 bytes; audit `storage-abi-4ac60b24a1680e`; label `gta4l s5z26:` |
 | Fixed point | PASS; bootstrap audit `storage-abi-19549469f3567e` produced `4ac60b24…`; rebuild under the new audit reproduced it; ABI controls pass |
-| Legacy display gate | TBD |
-| Payload | TBD |
-| BOOT | TBD |
-| Preflight | TBD |
+| Legacy display gate | PASS in the preflight |
+| Payload | `37b9a697…`, 83,886,080 bytes; seed `9f652bad…`; the six S5z25 args plus `armcpu-timer-intid=19` |
+| BOOT | `c886e2b5…`, 85,688,320 bytes; first 4 KiB `14a87894…` |
+| Preflight | 40/40 at rung `s5z30-owner-read` (HEAD `04e6cbb`), including `s5z30-kernel-label`, `s5z30-armcpu-timer` and `s5z30-seed` |
 
 ## How S5z30 decides
 
@@ -86,3 +86,29 @@ first 4 KiB `7acf4ced…`, after-image `ad7facb2…`, last partition block
 userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot
 `e3cbe583…`. One BOOT-only write, then the owner starts the single boot; the
 agent never reboots the tablet.
+
+## Device write (2026-11-28)
+
+Battery 80% (charging, above the 60% floor). TWRP 3.7.1, userdata unmounted.
+
+- The read-only S5z29 close-out passed before the write: full p69
+  `6fb3358f…`, image `5acaa267…`, first 4 KiB `7acf4ced…`, after-image
+  `ad7facb2…`, last partition block `575bebc5…`, RECOVERY `14e11370…`, EFS
+  `51fa824c…`, sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot
+  `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 40/40 at HEAD `04e6cbb`; the report's BOOT hash
+  `c886e2b5…`, payload `37b9a697…` and kernel `4ac60b24…` matched the local
+  files.
+- Bridge and device staging hashed `c886e2b5…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `c886e2b5…`, first 4 KiB `14a87894…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `500f5d7a…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed. **The owner starts the single boot; the agent does not
+  reboot the tablet.**
+
+If it boots, `ti=19 n=` should stay at about 12 interrupts/s and the eMMC
+should pass identification; `fst=`/`frc=` then name any remaining speed-path
+failure.
