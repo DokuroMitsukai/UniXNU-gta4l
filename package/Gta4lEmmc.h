@@ -137,6 +137,13 @@ extern "C" {
  * 1 ms after it and another 1 ms after chip-select release. */
 #define GTA4L_EMMC_POWER_SETTLE_US         10000u
 #define GTA4L_EMMC_CARD_CLOCK_SETTLE_US    1000u
+/* The SM6115 low-speed path needs a settle after an interrupt clear while the
+ * card clock is <= 400 kHz. Samsung's sdhci.c applies 40 us for the same
+ * vendor version; the old timer storm stretched every gap and hid this. */
+#define GTA4L_EMMC_LOW_CLK_SETTLE_US          40u
+/* CMD6 is sent as R1, so CC can precede the card's DAT0 busy indication. Let
+ * the card enter the busy state before the DAT0 wait and the readback. */
+#define GTA4L_EMMC_CMD6_SETTLE_US           1000u
 #define GTA4L_EMMC_CMD0_DELAY_US           1000u
 #define GTA4L_EMMC_CMD0_POST_DELAY_US      2000u
 #define GTA4L_EMMC_BCR_DELAY_US             200u

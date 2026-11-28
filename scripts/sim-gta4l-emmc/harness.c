@@ -352,6 +352,7 @@ struct sim {
 	uint32_t error_clear_count;
 	uint32_t cmd_clear_count;
 	uint32_t cmd_issue_clear[64];
+	uint64_t cmd_issue_time_us[64];
 	uint32_t response_read_count;
 	uint32_t response_read_cmd[SIM_MAX_RESPONSE_READS];
 	uint32_t response_read_clear[SIM_MAX_RESPONSE_READS];
@@ -1502,6 +1503,9 @@ sim_command(struct sim *sim, uint16_t command)
 	}
 	sim->cmd_clear_count = sim->error_clear_count;
 	sim->cmd_issue_clear[index] = sim->error_clear_count;
+	if (index < 64u) {
+		sim->cmd_issue_time_us[index] = sim->time_us;
+	}
 	sim->buffer_index = 0;
 	if (index == GTA4L_EMMC_CMD0) {
 		sim->cmd0_time_us = sim->time_us;
@@ -3331,6 +3335,7 @@ main(int argc, char **argv)
 	    scenario_is(scenario, "read-no-brr") ||
 	    scenario_is(scenario, "read-repeat") ||
 	    scenario_is(scenario, "read-ext-csd") ||
+	    scenario_is(scenario, "read-pio-settle") ||
 	    scenario_is(scenario, "read-out-of-range") ||
 	    scenario_is(scenario, "read-last-block") ||
 	    scenario_is(scenario, "multi-args") ||
@@ -3450,6 +3455,18 @@ main(int argc, char **argv)
 	}
 
 	if (scenario_is(scenario, "success")) {
+		check(sim.cmd_issue_time_us[GTA4L_EMMC_CMD3] -
+		    sim.cmd_issue_time_us[GTA4L_EMMC_CMD2] >=
+		    GTA4L_EMMC_LOW_CLK_SETTLE_US,
+		    "CMD2 did not keep the low-clock settle");
+		check(sim.cmd_issue_time_us[GTA4L_EMMC_CMD13] -
+		    sim.cmd_issue_time_us[GTA4L_EMMC_CMD3] >=
+		    GTA4L_EMMC_LOW_CLK_SETTLE_US,
+		    "CMD3 did not keep the low-clock settle");
+		check(sim.cmd_issue_time_us[GTA4L_EMMC_CMD7] -
+		    sim.cmd_issue_time_us[GTA4L_EMMC_CMD9] >=
+		    GTA4L_EMMC_LOW_CLK_SETTLE_US,
+		    "CMD9 did not keep the low-clock settle");
 		check(host.rca == GTA4L_EMMC_DEFAULT_RCA,
 		    "RCA is not the assigned value");
 		check(sim.cmd3_argument == (GTA4L_EMMC_DEFAULT_RCA << 16),
@@ -5240,6 +5257,10 @@ main(int argc, char **argv)
 		check(sim.cmd6_count == 1u &&
 		    sim.cmd6_argument == 0x03B90101u,
 		    "HS enter CMD6 argument mismatch");
+		check(sim.cmd_issue_time_us[GTA4L_EMMC_CMD13] -
+		    sim.cmd_issue_time_us[GTA4L_EMMC_CMD6] >=
+		    GTA4L_EMMC_CMD6_SETTLE_US,
+		    "HS enter did not settle CMD6 before the busy check");
 		check(sim.ext_csd[SIM_HS_TIMING_OFF] == 1u,
 		    "HS enter did not update byte 185");
 		check(sim.gcc[SIM_GCC_APPS_CFG / 4u] ==
@@ -5862,6 +5883,19 @@ main(int argc, char **argv)
 		check(result == GTA4L_EMMC_OK, "EXT_CSD read failed");
 		check(ext[GTA4L_EMMC_EXT_CSD_REV_OFF] == 8u,
 		    "EXT_CSD revision mismatch");
+	} else if (scenario_is(scenario, "read-pio-settle")) {
+		uint64_t first;
+
+		result = gta4l_emmc_read_ext_csd(&host, ext);
+		check(result == GTA4L_EMMC_OK,
+		    "first settled EXT_CSD read failed");
+		first = sim.cmd_issue_time_us[GTA4L_EMMC_CMD8];
+		result = gta4l_emmc_read_ext_csd(&host, ext);
+		check(result == GTA4L_EMMC_OK,
+		    "second settled EXT_CSD read failed");
+		check(sim.cmd_issue_time_us[GTA4L_EMMC_CMD8] - first >=
+		    GTA4L_EMMC_LOW_CLK_SETTLE_US,
+		    "back-to-back PIO reads lost the low-clock settle");
 	} else if (scenario_is(scenario, "cmd2-normalized") ||
 	    scenario_is(scenario, "cmd3-identify") ||
 	    scenario_is(scenario, "cmd3-stale-cc") ||

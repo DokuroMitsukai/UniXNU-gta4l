@@ -66,6 +66,14 @@ gta4l_emmc_delay(struct gta4l_emmc_host *host, uint32_t microseconds)
 	}
 }
 
+/* Low-speed interrupt-clear settle: after a status clear at 400 kHz the
+ * controller may need up to 40 us before it admits the next command. */
+static void
+gta4l_emmc_low_clk_settle(struct gta4l_emmc_host *host)
+{
+	gta4l_emmc_delay(host, GTA4L_EMMC_LOW_CLK_SETTLE_US);
+}
+
 static void
 gta4l_emmc_log(struct gta4l_emmc_host *host, uint32_t event, uint32_t a,
     uint32_t b)
@@ -1386,6 +1394,7 @@ gta4l_emmc_read_data(struct gta4l_emmc_host *host, uint32_t index,
 				}
 			}
 			gta4l_emmc_clear_interrupts(host);
+			gta4l_emmc_low_clk_settle(host);
 			return GTA4L_EMMC_OK;
 		}
 		gta4l_emmc_delay(host, GTA4L_EMMC_POLL_STEP_US);
@@ -2228,8 +2237,13 @@ gta4l_emmc_switch_byte(struct gta4l_emmc_host *host, uint32_t index,
 		host->card_status = response[0];
 		return GTA4L_EMMC_ERR_CARD_STATUS;
 	}
+	gta4l_emmc_delay(host, GTA4L_EMMC_CMD6_SETTLE_US);
 	(void)gta4l_emmc_wait_busy_release(host);
-	return gta4l_emmc_wait_tran(host);
+	rc = gta4l_emmc_wait_tran(host);
+	if (rc == GTA4L_EMMC_OK) {
+		gta4l_emmc_low_clk_settle(host);
+	}
+	return rc;
 }
 
 /* One CMD6 BUS_WIDTH write and TRAN wait, without touching the host width. */
@@ -3426,6 +3440,9 @@ gta4l_emmc_set_hs_timing(struct gta4l_emmc_host *host, uint32_t timing,
 		}
 		return GTA4L_EMMC_ERR_CARD_STATUS;
 	}
+	/* CMD6 is R1, so CC can precede the card's DAT0 busy indication. Give
+	 * the card time to enter busy before the DAT0 wait. */
+	gta4l_emmc_delay(host, GTA4L_EMMC_CMD6_SETTLE_US);
 	(void)gta4l_emmc_wait_busy_release(host);
 	rc = gta4l_emmc_wait_tran(host);
 	if (rc != GTA4L_EMMC_OK) {
@@ -3434,6 +3451,7 @@ gta4l_emmc_set_hs_timing(struct gta4l_emmc_host *host, uint32_t timing,
 		}
 		return rc;
 	}
+	gta4l_emmc_low_clk_settle(host);
 
 	rc = gta4l_emmc_read_ext_csd(host, ext_csd);
 	if (rc != GTA4L_EMMC_OK) {
@@ -3752,6 +3770,7 @@ gta4l_emmc_init(struct gta4l_emmc_host *host)
 	host->cid[1] = response[1];
 	host->cid[2] = response[2];
 	host->cid[3] = response[3];
+	gta4l_emmc_low_clk_settle(host);
 	host->last_step = GTA4L_EMMC_STEP_CMD2;
 
 	transport = gta4l_emmc_send_command(host, GTA4L_EMMC_CMD3,
@@ -3808,6 +3827,7 @@ gta4l_emmc_init(struct gta4l_emmc_host *host)
 	/* eMMC CMD3 is SET_RELATIVE_ADDR: the host assigns the RCA in the
 	 * argument and the response is R1 status, not a returned RCA. */
 	host->rca = GTA4L_EMMC_DEFAULT_RCA;
+	gta4l_emmc_low_clk_settle(host);
 	host->last_step = GTA4L_EMMC_STEP_CMD3;
 
 	result = gta4l_emmc_send_command(host, GTA4L_EMMC_CMD9,
@@ -3823,6 +3843,7 @@ gta4l_emmc_init(struct gta4l_emmc_host *host)
 	host->csd[1] = response[1];
 	host->csd[2] = response[2];
 	host->csd[3] = response[3];
+	gta4l_emmc_low_clk_settle(host);
 	host->last_step = GTA4L_EMMC_STEP_CMD9;
 
 	result = gta4l_emmc_send_command(host, GTA4L_EMMC_CMD7,

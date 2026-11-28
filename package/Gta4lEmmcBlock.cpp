@@ -1229,6 +1229,13 @@ private:
 	uint32_t speedFailStage =
 	    GTA4L_EMMC_BLOCK_SPEED_STAGE_NONE;
 	int32_t speedFailStatus = 0;
+	/* First host failure tuple captured before speedRecover() clears it. */
+	uint32_t speedFailValid = 0;
+	uint32_t speedFailIndex = 0;
+	uint32_t speedFailError = 0;
+	uint32_t speedFailNormal = 0;
+	uint32_t speedFailPresent = 0;
+	uint32_t speedFailStep = 0;
 	bool speedGateTimedOut = false;
 	uint32_t speedClockHz = GTA4L_EMMC_BLOCK_CLOCK_HZ;
 	bool speedTimingActive = false;
@@ -3042,6 +3049,12 @@ Gta4lEmmcBlock::start(IOService *provider)
 		report.speed_fail_stage =
 		    GTA4L_EMMC_BLOCK_SPEED_STAGE_NONE;
 		report.speed_fail_status = 0;
+		speedFailValid = 0;
+		speedFailIndex = 0;
+		speedFailError = 0;
+		speedFailNormal = 0;
+		speedFailPresent = 0;
+		speedFailStep = 0;
 		IOLockUnlock(reportLock);
 
 		speedWindow = (uint8_t *)IOMallocContiguous(
@@ -9548,6 +9561,14 @@ Gta4lEmmcBlock::speedLatchFailure(uint32_t stage, int32_t status)
 	if (speedFailStage == GTA4L_EMMC_BLOCK_SPEED_STAGE_NONE) {
 		speedFailStage = stage;
 		speedFailStatus = status;
+		/* speedRecover() clears the core failure tuple; keep it for
+		 * the panic line before that happens. */
+		speedFailValid = host.fail_valid;
+		speedFailIndex = host.fail_index;
+		speedFailError = host.fail_error;
+		speedFailNormal = host.fail_normal;
+		speedFailPresent = host.fail_present;
+		speedFailStep = host.fail_step;
 	}
 	report.speed = 1u;
 	report.speed_fail_stage = speedFailStage;
@@ -13967,13 +13988,18 @@ Gta4lEmmcBlock::finishReport(bool wait)
 		/* S5z29: the timer/CPU line rides along with the eMMC report so
 		 * an early storage stop still shows ti=/n=/g=/tv=. */
 		char timer[320] = "-";
-		char speed[64] = "-";
+		char speed[192] = "-";
 		if (gta4l_s5z26_probe_line != NULL) {
 			gta4l_s5z26_probe_line(timer, sizeof(timer));
 		}
 		snprintf(speed, sizeof(speed),
-		    "gta4l s5z29: fst=%u frc=%d",
-		    report.speed_fail_stage, report.speed_fail_status);
+		    "gta4l s5z29: fst=%u frc=%d hss=%x "
+		    "hf=%u/%u/%x/%x/%x/%u",
+		    report.speed_fail_stage, report.speed_fail_status,
+		    (unsigned int)speedHs.switch_status,
+		    speedFailValid, speedFailIndex,
+		    speedFailError, speedFailNormal, speedFailPresent,
+		    speedFailStep);
 		panic("%s\n%s\n%s", reportBuffer, speed, timer);
 	}
 #endif
