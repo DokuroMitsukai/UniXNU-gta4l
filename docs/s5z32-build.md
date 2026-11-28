@@ -1,11 +1,12 @@
 # S5z32: staged 4-core SMP with Bengal SPI-IPI (MAX_CPUS=8 ready)
 
-Status: **host-building; not flashed.** S5z32 enables staged 4-core SMP on the
-boot A53 cluster (`cpus=4`, `sheng-smp=1`) while preparing XNU (`MAX_CPUS=8`,
-16-bit MPIDR match in `start.s`) so `cpus=8` can follow as a payload-only
-rung on the same kernel. S5z31 is consumed (live Lock Screen at 635 s / 10.6
-min on 1 CPU, timer storm eliminated, 405,935 eMMC reads with zero errors;
-see `docs/s5z31-build.md`). Do not reboot or reflash S5z28–S5z31.
+Status: **flashed once (BOOT-only, p69); the single boot is pending and is
+started by the owner.** S5z32 enables staged 4-core SMP on the boot A53
+cluster (`cpus=4`, `sheng-smp=1`) while preparing XNU (`MAX_CPUS=8`, 16-bit
+MPIDR match in `start.s`) so `cpus=8` can follow as a payload-only rung on
+the same kernel. S5z31 is consumed (live Lock Screen at 635 s / 10.6 min on
+1 CPU, timer storm eliminated, 405,935 eMMC reads with zero errors; see
+`docs/s5z31-build.md`). Do not reboot or reflash S5z28–S5z31.
 
 ## Why this rung
 
@@ -68,12 +69,12 @@ and every existing field.
 | --- | --- |
 | S5z32 SMP wiring | PASS: 15 needles + 1 structural control rejected (`cpus=4`, `MAX_CPUS=8`, `0xFFFF` MPIDR, locked/clamped SPI-IPI 536, Group-1 boot SGI probe) |
 | ArmCpu timer wiring | PASS: 22 needles + 2 literals rejected (default 27, 16..31 selection, `armcpu-timer-intid=19` + `armcpu-self-ipi=1`) |
-| Kernel | TBD |
-| Fixed point | TBD |
-| Legacy display gate | TBD |
-| Payload | TBD |
-| BOOT | TBD |
-| Preflight | TBD |
+| Kernel | `f10c794b…`, 51,998,720 bytes; audit `storage-abi-f10c794b9cc0ea`; label `gta4l s5z26:` |
+| Fixed point | PASS; bootstrap audit `storage-abi-d3ca43d5dba824` produced `f10c794b…`; rebuild under the new audit reproduced it; ABI controls pass |
+| Legacy display gate | PASS in the preflight |
+| Payload | `7cadcdc4…`, 83,886,080 bytes; seed `9f652bad…`; S5z31 args plus `sheng-smp=1 cpus=4 armcpu-self-ipi=1 armcpu-spi-ipi=1 armcpu-spi-ipi-base=536` (659 / 1,000 bytes) |
+| BOOT | `e3dbe394…`, 85,688,320 bytes; first 4 KiB `a12165a7…` |
+| Preflight | 41/41 at rung `s5z32-owner-read` (HEAD `0432ebe`), including `s5z32-kernel-label`, `s5z32-armcpu-timer`, `s5z32-smp-wiring` and `s5z32-seed` |
 
 ## How S5z32 decides
 
@@ -95,3 +96,29 @@ first 4 KiB `4b8780fa…`, after-image `ad7facb2…`, last partition block
 userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot
 `e3cbe583…`. One BOOT-only write, then the owner starts the single boot; the
 agent never reboots the tablet.
+
+## Device write (2026-11-28)
+
+Battery 98% (charging, above the 60% floor). TWRP 3.7.1, userdata unmounted.
+
+- The read-only S5z31 close-out passed before the write: full p69
+  `c3969d6d…`, image `dafb74ad…`, first 4 KiB `4b8780fa…`, after-image
+  `ad7facb2…`, last partition block `575bebc5…`, RECOVERY `14e11370…`, EFS
+  `51fa824c…`, sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot
+  `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 41/41 at HEAD `0432ebe`; the report's BOOT hash
+  `e3dbe394…`, payload `7cadcdc4…` and kernel `f10c794b…` matched the local
+  files.
+- Bridge and device staging hashed `e3dbe394…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `e3dbe394…`, first 4 KiB `a12165a7…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `3a5ca438…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed. **The owner starts the single boot; the agent does not
+  reboot the tablet.**
+
+Watch how fast the Lock Screen appears compared to S5z31's 10.6 min, and on
+the deadline panic check `smp=3/1:07770000 f=00000000 ib=536/<g1> gt=<typer>
+c1=<t1>/<t2>/<t3>` and `st=`.
