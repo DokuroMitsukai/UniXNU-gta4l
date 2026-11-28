@@ -1,14 +1,14 @@
 # S5z36: measure the post-write clocks, the read phase and the thermal state
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** S5z36 changes no policy. It makes the
-single S5z35 boot explain itself: every core re-samples its clock after the
-frequency write, the raw `qcom,cpufreq-hw` words replace the guessed vote
-decode, the verified-read path splits its time into lock wait, transport,
-hashing and copy, the code-signing hasher reports its own times, and three
-TSENS sensors give the die temperature. The diagnostic deadline drops from
-600 to 480 s and the early sample from 570 to 450 s. S5z35 is consumed; do not
-boot or reflash it. See `docs/s5z35-build.md`.
+Status: **consumed (one BOOT-only write, one owner boot).** S5z36 is spent:
+it proved the clocks hold and the 4-bit eMMC bus is the wall. Do not boot or
+reflash it. S5z36 changed no policy; it made the single S5z35 boot explain
+itself. Every core re-sampled its clock after the frequency write, the raw
+`qcom,cpufreq-hw` words replaced the guessed vote decode, the verified-read
+path split its time into lock wait, transport, hashing and copy, the
+code-signing hasher reported its own times, and three TSENS sensors gave the
+die temperature. The diagnostic deadline was 480 s and the early sample 450 s.
+S5z35 is consumed; do not boot or reflash it. See `docs/s5z35-build.md`.
 
 ## Why this rung
 
@@ -74,6 +74,47 @@ Battery 100% (full). TWRP 3.7.1, userdata unmounted.
   unchanged.
 - Staging removed. **The owner starts the single boot; the agent does not
   reboot the tablet.**
+
+## Boot result (2026-11-28, 480 s deadline, owner photo)
+
+S5z36 is consumed. The measurement is complete and the answer is the bus:
+
+```
+gta4l s5z26: up=512 ready=153 ...
+  emmc=429236 vrfy=1366134 np=256 bad=0 errors=0
+  abn4=Kaleidoscope/335/11/2/b;mount_hfs/314/256/0/0
+  st=158/348/349 ... tl=489/497/504
+gta4l s5z34: ... mhz=1305/1305/1305/1305/300/299/300/300
+  cf=7/2995,8/2995 now=1766
+gta4l s5z36: mhz2=1804/1804/1804/1804/2015/2015/2015/2016
+  cfw=0/<cut>/4007075e/00000007/0474009c,1/<cut>/40070869/00000008/047…(cut)
+  vr=425648/1040119/206682/11051/4379 cs=108576/11594 t=376/…(cut)
+```
+
+| Field | Value | Meaning |
+| --- | --- | --- |
+| `st=` | 158/348/**349** | First frame unchanged from S5z35, as expected for a measurement rung. |
+| `mhz2=` | **1804 ×4 / 2015–2016 ×4** | Every core runs the row it was given; the A73 cluster really is at 2016 MHz. The clock is no longer a lever. |
+| `cfw=` LUT rows | `4007075e`, `40070869` | Multipliers 0x5e = 94 → 1804.8 MHz and 0x69 = 105 → 2016 MHz: the rows the code selected. |
+| `cfw=` vote | `0474009c` | The low ten bits (0x9c) still decode to the bogus 2995; the register stays undecoded, which no longer matters because `mhz2` measures the real clock. |
+| `vr=` | 425,648 calls / lock **1040 s** / io **207 s** / hash 11 s / copy 4 s | Verification and copying cost 15 s in total. The transfer costs 207 s. |
+| `cs=` | read 108.6 s / hash 11.6 s | The code-signing hasher is also read-bound. |
+| `t=` | 37.6 °C | Cool; no thermal capping. |
+
+- **The bus is saturated.** About 1.37 M verified 4 KiB spans (≈5.6 GB) in
+  207 s is ≈27 MB/s, at the 4-bit SDR 50 MHz ceiling (≈25 MB/s raw; the small
+  excess is measurement slack). Bigger requests and less locking cannot beat
+  it.
+- **The 1040 s lock total is a symptom, not a lever.** It sums the waiters
+  (about two threads always queued) behind serialized I/O. Releasing
+  `verifyLock` would overlap only the 15 s of hash and copy.
+- A few right-edge values are cut off by the photo (domain 0 control word,
+  domain 1 vote, sensors 10 and 14). They do not change the conclusion.
+- Storage and trust stay clean: `errors=0 recov=0 offline=0`, `enospc=0`,
+  and `abn4` is still the Kaleidoscope SIGSEGV and `mount_hfs`.
+
+**Decision:** S5z37 is the last speed boot and tries the 8-bit bus with an
+automatic fallback to 4-bit; touch follows regardless of the outcome.
 
 ## How S5z36 decides
 
