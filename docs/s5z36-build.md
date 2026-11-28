@@ -1,6 +1,7 @@
 # S5z36: measure the post-write clocks, the read phase and the thermal state
 
-Status: **host-qualified; not flashed.** S5z36 changes no policy. It makes the
+Status: **flashed once (BOOT-only, p69); the single boot is pending and is
+started by the owner.** S5z36 changes no policy. It makes the
 single S5z35 boot explain itself: every core re-samples its clock after the
 frequency write, the raw `qcom,cpufreq-hw` words replace the guessed vote
 decode, the verified-read path splits its time into lock wait, transport,
@@ -52,6 +53,27 @@ questions open, and the owner allows two more speed boots before touch:
 4. **Payload:** `gta4l-deadline=480`, `gta4l-sample=450`. Every other
    argument, the seed `9f652bad…`, the trust cache and the display path are
    unchanged.
+
+## Device write (2026-11-28)
+
+Battery 100% (full). TWRP 3.7.1, userdata unmounted.
+
+- The read-only S5z35 close-out passed before the write: full p69
+  `66372833…`, image `a0857ac4…`, first 4 KiB `0085388d…`, after-image
+  block `ad7facb2…`, last partition block `575bebc5…`, RECOVERY `14e11370…`,
+  EFS `51fa824c…`, sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`,
+  OS.vroot `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 44/44; its BOOT `9e17bcfa…`, payload `803c4978…`, kernel
+  `8875308c…` and first 4 KiB `8a206c2d…` matched the local files.
+- Bridge and device staging hashed `9e17bcfa…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `9e17bcfa…`, first 4 KiB `8a206c2d…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `8750aab2…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed. **The owner starts the single boot; the agent does not
+  reboot the tablet.**
 
 ## How S5z36 decides
 
