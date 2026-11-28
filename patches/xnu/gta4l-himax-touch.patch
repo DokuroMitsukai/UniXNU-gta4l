@@ -1,0 +1,36 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -804,6 +804,13 @@
+ 	extern void gta4l_emmc_probe_run(void);
+ 	gta4l_emmc_probe_run();
+ 
++	/* Board-only, boot-argument-gated Himax touch probe; returns when
++	 * disabled. It runs after the display is up and before launchd. */
++	extern void gta4l_himax_preflight(void);
++	gta4l_himax_preflight();
++	extern void gta4l_himax_run(void);
++	gta4l_himax_run();
++
+ 	/*
+ 	 * Initialize the calendar.
+ 	 */
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -10641,6 +10641,15 @@
+ 		    (unsigned long long)bw[2], (unsigned long long)bw[3],
+ 		    (unsigned long long)bw[4], (unsigned long long)bw[5]);
+ 	}
++	if ((written > 0) && ((size_t)written < size)) {
++		extern int gta4l_himax_report(char *out, size_t size);
++		int touch = gta4l_himax_report(out + written,
++		    size - (size_t)written);
++
++		if (touch > 0) {
++			written += touch;
++		}
++	}
+ }
+ 
+ void gta4l_panic_suffix(char *, size_t);

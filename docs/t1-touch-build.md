@@ -1,0 +1,116 @@
+# T1: Himax HX83102E touch bring-up
+
+Status: **host build in progress.** This is the first touch rung. It maps the
+QUP SE0 clocks and pins, identifies the controller, parses the zero-flash
+image, uploads it with the hardware CRC, reads the firmware version back and
+starts the event path. HID publication is compiled in but off. The owner
+starts the single boot; the agent never reboots the tablet.
+
+## What T1 answers
+
+| Stage | Question |
+| --- | --- |
+| 1 | Do the QUP wrap0/SE0 branch votes clear the halt bits? |
+| 2 | Do GPIO 0–3, 31 and 80 take the documented configuration? |
+| 3 | Does the bootloader leave SE0 in a usable SPI state, and does GENI init in FIFO mode? |
+| 4 | Is the chip ID readable without a reset? |
+| 5 | Is it readable after the software reset? |
+| 6 | Is it readable after the GPIO 31 pulse? (opt-in, last) |
+| 7 | Does the descriptor/partition table match the host analysis, and does the main CRC read zero? |
+| 8 | Does the main write return CRC 0 and the config write return `0xEABE6523`? |
+| 9 | Does the firmware read back `0x8403`, CID `0x3307`, panel `0x34`, DJ-JDI? |
+| 10 | Does the TLMM GPIO 80 interrupt fire, or does polling see contacts? |
+
+## Inputs
+
+- Bus: QUP SE0 `0x04A80000`, wrapper `0x04A00000`, GIC SPI 227, TLMM west
+  tile `0x00500000`.
+- Clocks: GCC `0x01400000`; votes `0x07900C` bits 6–10, GPLL0 `0x079000` bit 0,
+  halts `0x1F004/8/C/14/144`, RCG CFG `0x1F14C`.
+- Pins: GPIO 0–3 QUP0 pull-up, GPIO 31 reset output, GPIO 80 IRQ input.
+- Firmware: `Himax_firmware_djn_jdi.bin`, 131,072 bytes, sha256
+  `bb4ae5973d32dfffa26506aac0f415e457a4daa3a21eb49da7f6339e9975d286`,
+  embedded by the build script; outside every repository.
+- Blob: descriptor at 0, table at `0x10400`, main `0x10000` bytes at file
+  `0x400` to SRAM `0x20000000` (CRC 0), config `0x410` bytes at
+  `0x10007000` (CRC `0xEABE6523`).
+- Boot arguments: `gta4l-touch=1`, `gta4l-touch-spimode=1`,
+  `gta4l-touch-hid=0`, `gta4l-touch-reset=1`.
+
+## Host gates
+
+| Gate | Result |
+| --- | --- |
+| `scripts/test-gta4l-himax-touch.py` | PASS: 8 scenarios, 4 mutations (real blob) |
+| `scripts/test-gta4l-himax-t1.py` | PASS: 42 needles, 6 structural controls |
+| `test-gta4l-emmc-block.py` | PASS: 47 scenarios, 35 mutation controls |
+| Kernel build | PASS: `fdba668b…`, 52,170,752 bytes; `gta4l t1:` and the Himax archive linked |
+| Payload | `87480f5b…`, 83,886,080 bytes; args include `gta4l-touch=1`, `gta4l-touch-spimode=1`, `gta4l-touch-hid=0`, `gta4l-touch-reset=1`, `gta4l-emmc-runcache=0`, deadline 480 |
+| BOOT | `8c8c726c…`, 85,688,320 bytes |
+| Preflight | 27/27 at rung `t1-touch`, including `t1-touch`, `t1-protocol`, `storage-abi-test`, `embedded-kernel` bindings and the source manifest |
+
+## Kernel and archive
+
+- Kernel `fdba668b6261d3dd32221a08797123b61053928b92289e77b0a82c0166143152`,
+  52,170,752 bytes. The exact-kernel storage-ABI audit is
+  `out/gta4l/storage-abi-fdba668b6261` (190 slots, 181 bindings, vtable
+  `0xfffffff005cb44c0`); the ABI addresses are identical to the S5z37 audit,
+  so the bootstrap block bindings remain valid.
+- `XNU_EXTRA_LD_ARCHIVES` in `configs/gta4l_defconfig` force-loads
+  `libGta4lHimaxTouch.a`; `board.toml` includes `QcomGeniSpi` and the archive
+  build script.
+
+## Image (2026-11-29)
+
+- BOOT `8c8c726ce5239f2c71e643c8580a65cc1f521a635e76f65d49019b3efb9f5013`,
+  85,688,320 bytes.
+- Payload `87480f5bd41689de593f2d3daaf0b051b3453f8e3c78ed001e7803614c2ed17c`,
+  83,886,080 bytes.
+- Kernel `fdba668b6261d3dd32221a08797123b61053928b92289e77b0a82c0166143152`,
+  52,170,752 bytes.
+- Preflight 27/27; report
+  `out/gta4l/t1-touch-owner-read-evidence/preflash-report.json`.
+
+## Device write
+
+Not yet. One BOOT-only write follows an owner approval. The current p69 is the
+consumed S5z37 image; the read-only close-out runs first.
+
+## Boot result
+
+Pending the owner boot. Read the `gta4l t1:` line from the deadline panic.
+
+## How to read the line
+
+```
+gta4l t1: st=<stage>/<error> id=<4 bytes> r=<reset path>/<panel default>
+  m=<spi mode>/<kHz> se=<proto>/<fw rev> rcg=<cfg>/<cmd> h=<halt mask>
+  blob=<parts> mc=<main crc> cc=<sw>/<hw> tr=<tries> fw=<version>/<cid>/<panel>
+  irq=<attached>/<count> poll=<count> ev=<events> dn=<downs> up=<ups>
+  ck=<checksum fails> raw=<raw events> last=<count>/<x>/<y> max=<max count>
+  hid=<requested>/<reports>
+```
+
+- `st` below 4: clock, pinmux or SPI setup. Fix from the snapshot.
+- `st=4` with an ID other than `00 2e 10 83`: framing or mode; the GPIO path
+  may not have been allowed.
+- `mc` not zero: the blob/layout is wrong; nothing was written.
+- `cc` mismatch: config addressing or chunking.
+- `fw` not `8403/3307/34`: the reload did not take.
+- `irq=1/0` with `poll` rising and `ev` rising: the TLMM route is wrong; use
+  polling.
+- `ev`, `dn`, `up` and `last` with plausible x/y: touch works; T2 follows.
+
+## Build environment
+
+- The toolchain is `$HOME/slopcode/toolchain`; export
+  `UNIXNU_TOOLCHAIN` because the default `/opt/unixnu-linux` is absent.
+- `unixnu` invokes `python3` for component scripts; this host's `python3` is
+  3.9, so a `$HOME/bin/python3` shim to `python3.11` is used for `tomllib`.
+- The eMMC block archive checks the storage-ABI audit against the existing
+  `kernel.macho`. The T1 bootstrap uses the S5z37 audit
+  (`out/gta4l/storage-abi-a8319bb3b3ca96`); the block ABI is unchanged (one
+  bool field and gates). The final kernel gets a fresh audit before the
+  preflight.
+- The Himax archive is built by `scripts/build-gta4l-himax-touch.py`; the
+  firmware array is generated under `build/` only.

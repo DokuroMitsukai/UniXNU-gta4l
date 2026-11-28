@@ -9,7 +9,7 @@ description = "Samsung Galaxy Tab A7 10.4 (2020)"
 kit = "gta4l"
 
 [components]
-include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "AppleKeyStoreState"]
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "AppleKeyStoreState", "QcomGeniSpi"]
 
 [kernel]
 defconfig = "gta4l_defconfig"
@@ -35,6 +35,9 @@ archives = [
   "build-gta4l-sdhci-snapshot.py",
   "build-gta4l-emmc-probe.py",
   "build-gta4l-emmc-block.py",
+  # T1: opt-in Himax HX83102E touch archive (protocol, board glue, GENI SPI
+  # and the hash-checked firmware). Inert unless gta4l-touch=1.
+  "build-gta4l-himax-touch.py",
   # S5s: owned backend on the unchanged original Legacy display lifecycle.
   # The shared build force-loads build/native-legacy-display when
   # CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y and re-verifies this report.
@@ -178,6 +181,13 @@ kernel_args = [
     # device (first frame 349 -> 372 s). The driver defaults to off; this
     # explicit argument keeps it off and a payload-only A/B can flip it to 1.
     "gta4l-emmc-runcache=0",
+    # T1: Himax HX83102E touch. The HID output stays off until T2. The GPIO 31
+    # reset is the last identification path, so the panel is only reset if the
+    # no-reset and software-reset paths fail.
+    "gta4l-touch=1",
+    "gta4l-touch-spimode=1",
+    "gta4l-touch-hid=0",
+    "gta4l-touch-reset=1",
     "debug=0x14e",
     "keepsym=1",
     "-v",

@@ -1,0 +1,996 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+//
+// gta4l board glue for the Himax HX83102E in-cell TDDI. See
+// Gta4lHimaxTouch.h for the stages and the boot arguments, and
+// docs/himax-hx83102e-protocol.md for the controller sequence.
+
+#include <sys/types.h>
+#include <pexpert/pexpert.h>
+#include <kern/debug.h>
+#include <kern/thread.h>
+#include <machine/machine_routines.h>
+#include <string.h>
+
+#include "GeniSpi.h"
+#include "HimaxTddiTouch.h"
+#include "Gta4lHimaxTouch.h"
+
+/* The firmware is generated from the hash-checked vendor blob by
+ * scripts/build-gta4l-himax-touch.py; it is never tracked. */
+extern const unsigned char gta4l_himax_firmware_djn_jdi[131072];
+extern const unsigned int gta4l_himax_firmware_djn_jdi_size;
+
+struct gta4l_himax_state gta4l_himax;
+
+#define GTA4L_GCC_VOTE_PHYS 0x01479000u
+#define GTA4L_GCC_BRANCH_PHYS 0x015F000u
+#define GTA4L_QUP_WRAP_PHYS 0x04A00000u
+#define GTA4L_QUP_SE0_PHYS 0x04A80000u
+#define GTA4L_QUP_SE0_SIZE 0x4000u
+#define GTA4L_TLMM_PHYS 0x00500000u
+#define GTA4L_TLMM_SIZE 0x60000u
+
+#define GTA4L_GCC_VOTE_OFF 0x00Cu
+#define GTA4L_GCC_GPLL0_OFF 0x000u
+#define GTA4L_GCC_HALT_CORE_2X 0x004u
+#define GTA4L_GCC_HALT_CORE 0x008u
+#define GTA4L_GCC_HALT_M_AHB 0x00Cu
+#define GTA4L_GCC_HALT_S_AHB 0x010u
+#define GTA4L_GCC_HALT_SE0 0x144u
+#define GTA4L_GCC_RCG_CMD 0x148u
+#define GTA4L_GCC_RCG_CFG 0x14Cu
+#define GTA4L_GCC_VOTE_M_AHB (1u << 6)
+#define GTA4L_GCC_VOTE_S_AHB (1u << 7)
+#define GTA4L_GCC_VOTE_CORE (1u << 8)
+#define GTA4L_GCC_VOTE_CORE_2X (1u << 9)
+#define GTA4L_GCC_VOTE_SE0 (1u << 10)
+
+#define GTA4L_TLMM_CTL(pin) (0x1000u * (pin))
+#define GTA4L_TLMM_IO(pin) ((0x1000u * (pin)) + 0x4u)
+#define GTA4L_TLMM_INTR_CFG(pin) ((0x1000u * (pin)) + 0x8u)
+#define GTA4L_TLMM_INTR_STATUS(pin) ((0x1000u * (pin)) + 0xCu)
+#define GTA4L_TLMM_CTL_MUX_GPIO 0x000u
+#define GTA4L_TLMM_CTL_MUX_QUP0 0x004u
+#define GTA4L_TLMM_CTL_PULL_UP 0x003u
+#define GTA4L_TLMM_CTL_OE (1u << 9)
+#define GTA4L_TLMM_INTR_ENABLE 0x001u
+#define GTA4L_TLMM_INTR_ACTIVE_LOW 0x002u
+#define GTA4L_TLMM_INTR_TARGET_KPSS (3u << 5)
+
+#define GTA4L_TOUCH_RESET_GPIO 31u
+#define GTA4L_TOUCH_IRQ_GPIO 80u
+#define GTA4L_TOUCH_RESET_LOW_MS 20u
+#define GTA4L_TOUCH_RESET_HIGH_MS 50u
+#define GTA4L_TLMM_SUMMARY_SPI 227u
+#define GTA4L_TOUCH_SPI_HZ 10000000u
+#define GTA4L_TOUCH_SCLK_HZ 19200000u
+#define GTA4L_TOUCH_EVENT_MS 56u
+#define GTA4L_TOUCH_EVENT_DRAIN 72u
+#define GTA4L_TOUCH_POLL_MS 8u
+#define GTA4L_TOUCH_X_MAX 1200u
+#define GTA4L_TOUCH_Y_MAX 2000u
+
+struct gta4l_panel {
+	const char *token;
+	const unsigned char *blob;
+	unsigned int size;
+	unsigned int x_max;
+	unsigned int y_max;
+};
+
+static const struct gta4l_panel gta4l_panels[] = {
+	{ "djn_jdi", gta4l_himax_firmware_djn_jdi,
+	    sizeof(gta4l_himax_firmware_djn_jdi), GTA4L_TOUCH_X_MAX,
+	    GTA4L_TOUCH_Y_MAX },
+};
+
+static vm_offset_t gta4l_gcc_vote;
+static vm_offset_t gta4l_gcc_branch;
+static vm_offset_t gta4l_tlmm;
+static vm_offset_t gta4l_se0;
+static vm_offset_t gta4l_qup_wrap;
+static struct geni_spi gta4l_spi;
+static struct himax_bus gta4l_bus;
+static struct himax_upload_result gta4l_upload;
+static const struct gta4l_panel *gta4l_panel;
+static uint8_t gta4l_cfg[HIMAX_CFG_MAX];
+static uint8_t gta4l_event[HIMAX_TOUCH_INFO_LEN];
+static uint8_t gta4l_event_drain[GTA4L_TOUCH_EVENT_DRAIN];
+static volatile uint32_t gta4l_events_lock;
+static volatile uint32_t gta4l_poll_run;
+static uint32_t gta4l_touch_enabled;
+static uint32_t gta4l_touch_poll;
+static uint32_t gta4l_touch_hid;
+static uint32_t gta4l_touch_reset_gpio;
+static uint32_t gta4l_touch_mode = 1u;
+static uint32_t gta4l_touch_last_count;
+static uint32_t gta4l_touch_next_id;
+static thread_t gta4l_poll_thread;
+
+/* Optional HID consumer. The symbols live in ShengHidInput; a kernel without
+ * it links them as zero and the producer stays off. */
+extern int armcpu_spi_attach(uint32_t intid, int edge,
+    void (*handler)(void *), void *context, uint32_t *readback,
+    uint64_t *router);
+
+/* Weak fallbacks: a kernel without ShengHidInput still links, and a kernel
+ * that force-loads ShengHidInput overrides these definitions. The T1 payload
+ * keeps gta4l-touch-hid=0, so nothing is published. */
+volatile uint32_t native_touch_seq __attribute__((weak));
+volatile uint32_t native_touch_count __attribute__((weak));
+volatile int native_touch_ids[12] __attribute__((weak));
+volatile int native_touch_xs[12] __attribute__((weak));
+volatile int native_touch_ys[12] __attribute__((weak));
+
+static uint32_t
+gta4l_himax_read32(vm_offset_t base, uint32_t offset)
+{
+	return *(volatile uint32_t *)(base + offset);
+}
+
+static void
+gta4l_himax_write32(vm_offset_t base, uint32_t offset, uint32_t value)
+{
+	*(volatile uint32_t *)(base + offset) = value;
+}
+
+extern void IOSleep(unsigned int milliseconds);
+extern void IOLog(const char *format, ...);
+extern int snprintf(char *string, size_t size, const char *format, ...);
+extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+extern thread_t current_thread(void);
+extern void thread_terminate(thread_t thread);
+
+static uint64_t
+gta4l_himax_counter(void)
+{
+	uint64_t value;
+
+	__asm__ volatile("mrs %0, cntvct_el0" : "=r"(value));
+	return value;
+}
+
+static uint64_t
+gta4l_himax_counter_hz(void)
+{
+	uint64_t value;
+
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(value));
+	return value;
+}
+
+/* Busy delay, safe in the interrupt path. */
+static void
+gta4l_himax_delay(void *context, uint32_t microseconds)
+{
+	uint64_t hz = gta4l_himax_counter_hz();
+	uint64_t ticks;
+	uint64_t start;
+
+	(void)context;
+	if (hz == 0u) {
+		hz = 19200000u;
+	}
+	ticks = (((uint64_t)microseconds * hz) + 999999u) / 1000000u;
+	start = gta4l_himax_counter();
+	while ((gta4l_himax_counter() - start) < ticks) {
+		__asm__ volatile("yield");
+	}
+}
+
+static uint32_t
+gta4l_himax_wrap_read(void *context, uint32_t reg)
+{
+	(void)context;
+	return gta4l_himax_read32(gta4l_qup_wrap, reg);
+}
+
+static uint32_t
+gta4l_himax_geni_read(void *context, uint32_t reg)
+{
+	(void)context;
+	return gta4l_himax_read32(gta4l_se0, reg);
+}
+
+static void
+gta4l_himax_geni_write(void *context, uint32_t reg, uint32_t value)
+{
+	(void)context;
+	gta4l_himax_write32(gta4l_se0, reg, value);
+}
+
+static int
+gta4l_himax_spi_transfer(const uint8_t *tx, uint8_t *rx, uint32_t len,
+    int keep_cs)
+{
+	return geni_spi_transfer(&gta4l_spi, tx, rx, len, keep_cs);
+}
+
+static int
+gta4l_himax_write_reg(void *context, uint8_t reg, const uint8_t *data,
+    uint32_t len)
+{
+	uint8_t header[2];
+
+	(void)context;
+	if (len == 0u) {
+		return HIMAX_ERR_PARAM;
+	}
+	header[0] = HIMAX_SPI_WRITE;
+	header[1] = reg;
+	if (gta4l_himax_spi_transfer(header, NULL, sizeof(header), 1) != 0) {
+		return HIMAX_ERR_IO;
+	}
+	if (gta4l_himax_spi_transfer(data, NULL, len, 0) != 0) {
+		return HIMAX_ERR_IO;
+	}
+	return 0;
+}
+
+static int
+gta4l_himax_write_addr(void *context, uint8_t reg, uint32_t addr,
+    const uint8_t *data, uint32_t len)
+{
+	uint8_t header[6];
+
+	(void)context;
+	header[0] = HIMAX_SPI_WRITE;
+	header[1] = reg;
+	header[2] = (uint8_t)addr;
+	header[3] = (uint8_t)(addr >> 8);
+	header[4] = (uint8_t)(addr >> 16);
+	header[5] = (uint8_t)(addr >> 24);
+	if (gta4l_himax_spi_transfer(header, NULL, sizeof(header), 1) != 0) {
+		return HIMAX_ERR_IO;
+	}
+	if (len != 0u) {
+		if (gta4l_himax_spi_transfer(data, NULL, len, 0) != 0) {
+			return HIMAX_ERR_IO;
+		}
+	} else if (gta4l_himax_spi_transfer(header, NULL, sizeof(header),
+	    0) != 0) {
+		return HIMAX_ERR_IO;
+	}
+	return 0;
+}
+
+static int
+gta4l_himax_write_read(void *context, const uint8_t *tx, uint32_t txlen,
+    uint8_t *rx, uint32_t rxlen)
+{
+	(void)context;
+	if (gta4l_himax_spi_transfer(tx, NULL, txlen, 1) != 0) {
+		return HIMAX_ERR_IO;
+	}
+	if (gta4l_himax_spi_transfer(NULL, rx, rxlen, 0) != 0) {
+		return HIMAX_ERR_IO;
+	}
+	return 0;
+}
+
+static void
+gta4l_himax_reset_pin(void *context)
+{
+	(void)context;
+	gta4l_himax_write32(gta4l_tlmm, GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO),
+	    0u);
+	IOSleep(GTA4L_TOUCH_RESET_LOW_MS);
+	gta4l_himax_write32(gta4l_tlmm, GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO),
+	    2u);
+	IOSleep(GTA4L_TOUCH_RESET_HIGH_MS);
+}
+
+static const struct himax_io gta4l_io = {
+	NULL,
+	gta4l_himax_write_reg,
+	gta4l_himax_write_addr,
+	gta4l_himax_write_read,
+	gta4l_himax_delay,
+	gta4l_himax_reset_pin
+};
+
+static int
+gta4l_himax_contains(const char *haystack, const char *needle)
+{
+	const char *left;
+	const char *right;
+
+	if ((haystack == NULL) || (needle == NULL)) {
+		return 0;
+	}
+	for (; *haystack != 0; haystack++) {
+		left = haystack;
+		right = needle;
+		while ((*right != 0) && (*left == *right)) {
+			left++;
+			right++;
+		}
+		if (*right == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static uint32_t
+gta4l_himax_panel_select(uint32_t *is_default)
+{
+	char name[32];
+	const char *arguments;
+	unsigned int index;
+
+	*is_default = 0u;
+	if (PE_parse_boot_argn(GTA4L_HIMAX_PANEL_ARG, name, sizeof(name))) {
+		for (index = 0; index <
+		    (sizeof(gta4l_panels) / sizeof(gta4l_panels[0])); index++) {
+			if (strcmp(name, gta4l_panels[index].token) == 0) {
+				return index;
+			}
+		}
+		return (uint32_t)-1;
+	}
+	arguments = PE_boot_args();
+	if (arguments != NULL) {
+		for (index = 0; index <
+		    (sizeof(gta4l_panels) / sizeof(gta4l_panels[0])); index++) {
+			if (gta4l_himax_contains(arguments,
+			    gta4l_panels[index].token) != 0) {
+				return index;
+			}
+		}
+	}
+	/* The T1 payload may not carry the bootloader panel name yet; the
+	 * fitted panel is the one whose metadata TWRP reported. */
+	*is_default = 1u;
+	return 0;
+}
+
+static int
+gta4l_himax_vote_clocks(void)
+{
+	uint32_t halt = 0u;
+	uint32_t vote;
+	uint32_t retry;
+
+	gta4l_himax.se_proto =
+	    (gta4l_himax_read32(gta4l_se0, GENI_FW_REVISION_RO) >> 8) & 0xFFu;
+	gta4l_himax.se_fw_revision =
+	    gta4l_himax_read32(gta4l_se0, GENI_FW_REVISION_RO) & 0xFFu;
+	gta4l_himax.rcg_cfg = gta4l_himax_read32(gta4l_gcc_branch,
+	    GTA4L_GCC_RCG_CFG);
+	gta4l_himax.rcg_cmd = gta4l_himax_read32(gta4l_gcc_branch,
+	    GTA4L_GCC_RCG_CMD);
+	vote = gta4l_himax_read32(gta4l_gcc_vote, GTA4L_GCC_VOTE_OFF);
+	vote |= GTA4L_GCC_VOTE_M_AHB | GTA4L_GCC_VOTE_S_AHB |
+	    GTA4L_GCC_VOTE_CORE | GTA4L_GCC_VOTE_CORE_2X |
+	    GTA4L_GCC_VOTE_SE0;
+	gta4l_himax_write32(gta4l_gcc_vote, GTA4L_GCC_VOTE_OFF, vote);
+	vote = gta4l_himax_read32(gta4l_gcc_vote, GTA4L_GCC_GPLL0_OFF);
+	gta4l_himax_write32(gta4l_gcc_vote, GTA4L_GCC_GPLL0_OFF, vote | 1u);
+	for (retry = 0; retry < 100u; retry++) {
+		halt = 0u;
+		if ((gta4l_himax_read32(gta4l_gcc_branch,
+		    GTA4L_GCC_HALT_CORE_2X) & 1u) != 0u) {
+			halt |= 1u;
+		}
+		if ((gta4l_himax_read32(gta4l_gcc_branch,
+		    GTA4L_GCC_HALT_CORE) & 1u) != 0u) {
+			halt |= 2u;
+		}
+		if ((gta4l_himax_read32(gta4l_gcc_branch,
+		    GTA4L_GCC_HALT_M_AHB) & 1u) != 0u) {
+			halt |= 4u;
+		}
+		if ((gta4l_himax_read32(gta4l_gcc_branch,
+		    GTA4L_GCC_HALT_S_AHB) & 1u) != 0u) {
+			halt |= 8u;
+		}
+		if ((gta4l_himax_read32(gta4l_gcc_branch,
+		    GTA4L_GCC_HALT_SE0) & 1u) != 0u) {
+			halt |= 16u;
+		}
+		if (halt == 0u) {
+			gta4l_himax.halt_mask = 0u;
+			return 0;
+		}
+		gta4l_himax_delay(NULL, 100u);
+	}
+	gta4l_himax.halt_mask = halt;
+	return -1;
+}
+
+static void
+gta4l_himax_pins_init(void)
+{
+	unsigned int pin;
+
+	/* GPIO 0..3: QUP0 function, pull-up, 2 mA. */
+	for (pin = 0u; pin < 4u; pin++) {
+		gta4l_himax_write32(gta4l_tlmm, GTA4L_TLMM_CTL(pin),
+		    GTA4L_TLMM_CTL_MUX_QUP0 | GTA4L_TLMM_CTL_PULL_UP);
+	}
+	/* Reset line: GPIO output, deasserted (high means running). */
+	gta4l_himax_write32(gta4l_tlmm,
+	    GTA4L_TLMM_CTL(GTA4L_TOUCH_RESET_GPIO),
+	    GTA4L_TLMM_CTL_MUX_GPIO | GTA4L_TLMM_CTL_OE);
+	gta4l_himax_write32(gta4l_tlmm,
+	    GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO), 2u);
+	/* IRQ line: GPIO input pull-up, level-low, routed to the APPS GIC. */
+	gta4l_himax_write32(gta4l_tlmm,
+	    GTA4L_TLMM_CTL(GTA4L_TOUCH_IRQ_GPIO),
+	    GTA4L_TLMM_CTL_MUX_GPIO | GTA4L_TLMM_CTL_PULL_UP);
+	gta4l_himax_write32(gta4l_tlmm,
+	    GTA4L_TLMM_INTR_CFG(GTA4L_TOUCH_IRQ_GPIO),
+	    GTA4L_TLMM_INTR_ENABLE | GTA4L_TLMM_INTR_ACTIVE_LOW |
+	    GTA4L_TLMM_INTR_TARGET_KPSS);
+	gta4l_himax_write32(gta4l_tlmm,
+	    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO), 1u);
+}
+
+static int
+gta4l_himax_spi_init(void)
+{
+	int result;
+
+	gta4l_spi.se.ctx = NULL;
+	gta4l_spi.se.rd = gta4l_himax_geni_read;
+	gta4l_spi.se.wr = gta4l_himax_geni_write;
+	gta4l_spi.se.delay_us = gta4l_himax_delay;
+	gta4l_spi.wrapper.ctx = NULL;
+	gta4l_spi.wrapper.rd = gta4l_himax_wrap_read;
+	gta4l_spi.wrapper.wr = NULL;
+	gta4l_spi.wrapper.delay_us = NULL;
+	result = geni_spi_read_info(&gta4l_spi);
+	if (result != 0) {
+		return result;
+	}
+	result = geni_spi_init(&gta4l_spi);
+	if (result != 0) {
+		/* The Android bootloader may leave the FIFO interface marked
+		 * disabled while the FIFO itself is usable. Try it once and
+		 * record the outcome. */
+		gta4l_spi.allow_fifo_disabled = 1;
+		result = geni_spi_init(&gta4l_spi);
+		if (result != 0) {
+			return result;
+		}
+	}
+	result = geni_spi_setup(&gta4l_spi, gta4l_touch_mode, 0);
+	if (result != 0) {
+		return result;
+	}
+	result = geni_spi_set_clock(&gta4l_spi, GTA4L_TOUCH_SPI_HZ,
+	    GTA4L_TOUCH_SCLK_HZ, 0);
+	if (result != 0) {
+		return result;
+	}
+	gta4l_himax.clock_hz = GTA4L_TOUCH_SPI_HZ / 1000u;
+	return 0;
+}
+
+static int
+gta4l_himax_id_matches(const uint8_t id[4])
+{
+	return (id[3] == 0x83u) && (id[2] == 0x10u) && (id[1] == 0x2Eu);
+}
+
+static void
+gta4l_himax_record_id(const uint8_t id[4])
+{
+	gta4l_himax.id[0] = id[0];
+	gta4l_himax.id[1] = id[1];
+	gta4l_himax.id[2] = id[2];
+	gta4l_himax.id[3] = id[3];
+}
+
+static int
+gta4l_himax_identify(uint32_t *path)
+{
+	static const struct himax_safe_mode detect = {
+		20000u, 0u, 6u, 5000u, 0u, 0u
+	};
+	uint8_t id[4];
+	int result;
+
+	result = himax_interface_on(&gta4l_bus);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	result = himax_safe_mode(&gta4l_bus, &detect, 0);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	result = himax_id_read(&gta4l_bus, id);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	gta4l_himax_record_id(id);
+	if (gta4l_himax_id_matches(id)) {
+		*path = 0u;
+		return HIMAX_OK;
+	}
+	/* Software reset, no GPIO. */
+	*path = 1u;
+	result = himax_system_reset(&gta4l_bus);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	result = himax_safe_mode(&gta4l_bus, &detect, 0);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	result = himax_id_read(&gta4l_bus, id);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	gta4l_himax_record_id(id);
+	if (gta4l_himax_id_matches(id)) {
+		*path = 1u;
+		return HIMAX_OK;
+	}
+	/* GPIO pulse last: a TDDI reset can blank the panel. */
+	if (gta4l_touch_reset_gpio == 0u) {
+		return HIMAX_ERR_ID;
+	}
+	*path = 2u;
+	gta4l_himax_reset_pin(NULL);
+	result = himax_safe_mode(&gta4l_bus, &detect, 0);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	result = himax_id_read(&gta4l_bus, id);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	gta4l_himax_record_id(id);
+	if (gta4l_himax_id_matches(id)) {
+		*path = 2u;
+		return HIMAX_OK;
+	}
+	return HIMAX_ERR_ID;
+}
+
+static void
+gta4l_himax_publish(const struct himax_event *event)
+{
+	uint32_t seq;
+	uint32_t index;
+
+	if ((gta4l_touch_hid == 0u) || (&native_touch_seq == NULL) ||
+	    (&native_touch_count == NULL) || (&native_touch_ids[0] == NULL) ||
+	    (&native_touch_xs[0] == NULL) || (&native_touch_ys[0] == NULL)) {
+		return;
+	}
+	seq = native_touch_seq;
+	native_touch_seq = seq | 1u;
+	__asm__ volatile("dmb ish" ::: "memory");
+	for (index = 0; index < event->count; index++) {
+		/* The HID consumer normalises with the sheng 30480x20320
+		 * axes; pre-scale the gta4l panel coordinates so the report
+		 * lands on the same 0..32767 range. */
+		uint32_t x = event->x[index];
+		uint32_t y = event->y[index];
+
+		if ((x >= GTA4L_TOUCH_X_MAX) || (y >= GTA4L_TOUCH_Y_MAX)) {
+			continue;
+		}
+		native_touch_ids[index] = (int)index;
+		native_touch_xs[index] = (int)((x * 30480u) /
+		    (GTA4L_TOUCH_X_MAX - 1u));
+		native_touch_ys[index] = (int)((y * 20320u) /
+		    (GTA4L_TOUCH_Y_MAX - 1u));
+	}
+	native_touch_count = event->count;
+	__asm__ volatile("dmb ish" ::: "memory");
+	native_touch_seq = (seq + 2u) & ~1u;
+	gta4l_himax.hid_reports++;
+}
+
+static void
+gta4l_himax_handle_packet(void)
+{
+	struct himax_event event;
+	uint32_t elapsed;
+	int result;
+
+	result = himax_event_read(&gta4l_bus, gta4l_event,
+	    GTA4L_TOUCH_EVENT_MS);
+	if (result != HIMAX_OK) {
+		return;
+	}
+	result = himax_event_decode(gta4l_event, GTA4L_TOUCH_EVENT_MS,
+	    &event);
+	if (result == HIMAX_ERR_CRC) {
+		gta4l_himax.checksum_fail++;
+		return;
+	}
+	if (result != HIMAX_OK) {
+		return;
+	}
+	if ((event.raw != 0x0Fu) && (event.raw != 0x00u)) {
+		gta4l_himax.raw_events++;
+		(void)himax_event_read(&gta4l_bus, gta4l_event_drain,
+		    GTA4L_TOUCH_EVENT_DRAIN);
+		return;
+	}
+	gta4l_himax.event_count++;
+	elapsed = 0u;
+	(void)elapsed;
+	if (event.count != 0u) {
+		if (gta4l_himax.last_count == 0u) {
+			gta4l_himax.down_count++;
+		}
+		gta4l_himax.last_count = event.count;
+		gta4l_himax.last_x = event.x[0];
+		gta4l_himax.last_y = event.y[0];
+		if (event.count > gta4l_himax.max_id) {
+			gta4l_himax.max_id = event.count;
+		}
+	} else {
+		if (gta4l_himax.last_count != 0u) {
+			gta4l_himax.up_count++;
+		}
+		gta4l_himax.last_count = 0u;
+	}
+	if ((event.count > 0u) || (gta4l_himax.up_count != 0u)) {
+		gta4l_himax_publish(&event);
+	}
+}
+
+static void
+gta4l_himax_events_service(void)
+{
+	uint32_t first;
+
+	if (__atomic_exchange_n(&gta4l_events_lock, 1u,
+	    __ATOMIC_ACQUIRE) != 0u) {
+		return;
+	}
+	first = gta4l_himax_read32(gta4l_tlmm,
+	    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO));
+	if ((first & 1u) != 0u) {
+		gta4l_himax_write32(gta4l_tlmm,
+		    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO), 1u);
+	}
+	/* The line is level-low while the controller has data. Read a
+	 * bounded number of packets per entry so a stuck line cannot spin
+	 * the interrupt forever. */
+	for (first = 0u; first < 4u; first++) {
+		uint32_t level = gta4l_himax_read32(gta4l_tlmm,
+		    GTA4L_TLMM_IO(GTA4L_TOUCH_IRQ_GPIO));
+
+		if ((level & 1u) != 0u) {
+			break;
+		}
+		gta4l_himax_handle_packet();
+	}
+	__atomic_store_n(&gta4l_events_lock, 0u, __ATOMIC_RELEASE);
+}
+
+static void
+gta4l_himax_irq(void *context)
+{
+	(void)context;
+	gta4l_himax.irq_count++;
+	gta4l_himax_events_service();
+}
+
+static void
+gta4l_himax_poll_thread(void *parameter, wait_result_t result)
+{
+	(void)parameter;
+	(void)result;
+	while (gta4l_poll_run != 0u) {
+		uint32_t level = gta4l_himax_read32(gta4l_tlmm,
+		    GTA4L_TLMM_IO(GTA4L_TOUCH_IRQ_GPIO));
+
+		gta4l_himax.poll_count++;
+		if ((level & 1u) == 0u) {
+			gta4l_himax_events_service();
+		}
+		IOSleep(GTA4L_TOUCH_POLL_MS);
+	}
+	thread_terminate(current_thread());
+}
+
+static void
+gta4l_himax_start_events(void)
+{
+	uint32_t readback = 0u;
+	uint64_t router = 0u;
+	kern_return_t started;
+	int result;
+
+	result = armcpu_spi_attach(GTA4L_TLMM_SUMMARY_SPI, 0, gta4l_himax_irq,
+	    NULL, &readback, &router);
+	if (result == 0) {
+		gta4l_himax.irq_attached = 1u;
+	} else if (gta4l_touch_poll == 0u) {
+		gta4l_touch_poll = 1u;
+	}
+	if (gta4l_touch_poll != 0u) {
+		gta4l_poll_run = 1u;
+		started = kernel_thread_start(gta4l_himax_poll_thread, NULL,
+		    &gta4l_poll_thread);
+		if (started != KERN_SUCCESS) {
+			gta4l_poll_run = 0u;
+		}
+	}
+}
+
+static int
+gta4l_himax_read_info(uint32_t *panel, uint32_t *fw, uint32_t *cid,
+    char customer[13], char project[13])
+{
+	uint8_t data[12];
+	int result;
+
+	result = himax_reg_read(&gta4l_bus, 0x10007004u, data, 4u);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	*panel = data[0];
+	*fw = ((uint32_t)data[1] << 8) | data[2];
+	result = himax_reg_read(&gta4l_bus, 0x10007000u, data, 4u);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	*cid = ((uint32_t)data[2] << 8) | data[3];
+	result = himax_reg_read(&gta4l_bus, 0x10007008u, data, 12u);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	for (result = 0; result < 12; result++) {
+		customer[result] = (char)data[result];
+	}
+	customer[12] = 0;
+	result = himax_reg_read(&gta4l_bus, 0x10007014u, data, 12u);
+	if (result != HIMAX_OK) {
+		return result;
+	}
+	for (result = 0; result < 12; result++) {
+		project[result] = (char)data[result];
+	}
+	project[12] = 0;
+	return HIMAX_OK;
+}
+
+void
+gta4l_himax_preflight(void)
+{
+	int value = 0;
+	int tokens;
+	int parsed;
+
+	tokens = 0;
+	if (PE_parse_boot_argn(GTA4L_HIMAX_ARG, &value, sizeof(value))) {
+		tokens = 1;
+	}
+	if (tokens == 0) {
+		gta4l_touch_enabled = 0u;
+		return;
+	}
+	if (value != 1) {
+		IOLog("GTA4L-HIMAX: %s must be 1, touch stays off\n",
+		    GTA4L_HIMAX_ARG);
+		gta4l_touch_enabled = 0u;
+		return;
+	}
+	gta4l_touch_enabled = 1u;
+	value = (int)gta4l_touch_mode;
+	parsed = PE_parse_boot_argn(GTA4L_HIMAX_SPIMODE_ARG, &value,
+	    sizeof(value));
+	if (parsed && ((value == 1) || (value == 3))) {
+		gta4l_touch_mode = (uint32_t)value;
+	}
+	value = 0;
+	parsed = PE_parse_boot_argn(GTA4L_HIMAX_HID_ARG, &value,
+	    sizeof(value));
+	if (parsed && (value == 1)) {
+		gta4l_touch_hid = 1u;
+	}
+	value = 0;
+	parsed = PE_parse_boot_argn(GTA4L_HIMAX_POLL_ARG, &value,
+	    sizeof(value));
+	if (parsed && (value == 1)) {
+		gta4l_touch_poll = 1u;
+	}
+	value = 0;
+	parsed = PE_parse_boot_argn(GTA4L_HIMAX_RESET_ARG, &value,
+	    sizeof(value));
+	if (parsed && (value == 1)) {
+		gta4l_touch_reset_gpio = 1u;
+	}
+	gta4l_himax.spi_mode = gta4l_touch_mode;
+	gta4l_himax.hid_requested = gta4l_touch_hid;
+}
+
+void
+gta4l_himax_run(void)
+{
+	uint32_t path = 0u;
+	uint32_t is_default = 0u;
+	uint32_t index;
+	uint32_t panel = 0u;
+	uint32_t fw = 0u;
+	uint32_t cid = 0u;
+	char customer[13];
+	char project[13];
+	struct himax_blob blob;
+	int result;
+
+	if (gta4l_touch_enabled == 0u) {
+		return;
+	}
+	gta4l_himax.stage = GTA4L_HIMAX_STAGE_BOOT;
+	gta4l_himax.error = 0;
+	index = gta4l_himax_panel_select(&is_default);
+	gta4l_himax.panel_default = is_default;
+	if (index >= (sizeof(gta4l_panels) / sizeof(gta4l_panels[0]))) {
+		gta4l_himax.error = HIMAX_ERR_PARAM;
+		return;
+	}
+	gta4l_panel = &gta4l_panels[index];
+	if ((gta4l_panel->blob == NULL) || (gta4l_panel->size == 0u)) {
+		gta4l_himax.error = HIMAX_ERR_BLOB;
+		return;
+	}
+	/* Stage 1: clocks before any QUP register. */
+	gta4l_gcc_vote = ml_io_map(GTA4L_GCC_VOTE_PHYS, 0x1000u);
+	gta4l_gcc_branch = ml_io_map(GTA4L_GCC_BRANCH_PHYS, 0x1000u);
+	gta4l_qup_wrap = ml_io_map(GTA4L_QUP_WRAP_PHYS, 0x1000u);
+	gta4l_se0 = ml_io_map(GTA4L_QUP_SE0_PHYS, GTA4L_QUP_SE0_SIZE);
+	gta4l_tlmm = ml_io_map(GTA4L_TLMM_PHYS, GTA4L_TLMM_SIZE);
+	if ((gta4l_gcc_vote == 0u) || (gta4l_gcc_branch == 0u) ||
+	    (gta4l_qup_wrap == 0u) || (gta4l_se0 == 0u) ||
+	    (gta4l_tlmm == 0u)) {
+		gta4l_himax.error = HIMAX_ERR_IO;
+		return;
+	}
+	if (gta4l_himax_vote_clocks() != 0) {
+		gta4l_himax.error = HIMAX_ERR_TIMEOUT;
+		return;
+	}
+	gta4l_himax.stage = GTA4L_HIMAX_STAGE_PINS;
+	gta4l_himax_pins_init();
+	gta4l_himax.stage = GTA4L_HIMAX_STAGE_SPI;
+	result = gta4l_himax_spi_init();
+	if (result != 0) {
+		gta4l_himax.error = result;
+		return;
+	}
+	gta4l_himax.stage = GTA4L_HIMAX_STAGE_ID;
+	result = gta4l_himax_identify(&path);
+	gta4l_himax.reset_path = path;
+	if (result != HIMAX_OK) {
+		gta4l_himax.error = result;
+		return;
+	}
+	gta4l_himax.stage = (path == 0u) ? GTA4L_HIMAX_STAGE_ID :
+	    ((path == 1u) ? GTA4L_HIMAX_STAGE_ID_SOFT :
+	    GTA4L_HIMAX_STAGE_ID_GPIO);
+
+	/* Stage 7: descriptor and partition table before any SRAM write. */
+	gta4l_himax.stage = GTA4L_HIMAX_STAGE_BLOB;
+	result = himax_blob_parse(gta4l_panel->blob, gta4l_panel->size,
+	    &blob);
+	if (result != HIMAX_OK) {
+		gta4l_himax.error = result;
+		return;
+	}
+	gta4l_himax.blob_parts = blob.parts;
+	gta4l_himax.main_crc = himax_crc32c(
+	    blob.data + blob.part[0].offset, blob.part[0].len);
+	if ((gta4l_himax.main_crc != 0u) ||
+	    (blob.fw_version != 0x8403u) || (blob.cid_version != 0x3307u) ||
+	    (blob.panel_version != 0x34u) ||
+	    (strcmp((const char *)blob.customer, "DJ-JDI") != 0)) {
+		gta4l_himax.error = HIMAX_ERR_BLOB;
+		return;
+	}
+
+	/* Stage 8: upload and CRCs. */
+	gta4l_himax.stage = GTA4L_HIMAX_STAGE_UPLOAD;
+	result = himax_upload(&gta4l_bus, &blob, gta4l_cfg,
+	    sizeof(gta4l_cfg), (path == 2u) ? 1 : 0, &gta4l_upload);
+	gta4l_himax.main_crc = gta4l_upload.main_crc;
+	gta4l_himax.cfg_crc_sw = gta4l_upload.cfg_crc_sw;
+	gta4l_himax.cfg_crc_hw = gta4l_upload.cfg_crc_hw;
+	gta4l_himax.main_tries = gta4l_upload.main_tries;
+	gta4l_himax.cfg_tries = gta4l_upload.cfg_tries;
+	if (result != HIMAX_OK) {
+		gta4l_himax.error = result;
+		return;
+	}
+
+	/* Stage 9: firmware metadata readback. */
+	gta4l_himax.stage = GTA4L_HIMAX_STAGE_VERSION;
+	result = gta4l_himax_read_info(&panel, &fw, &cid, customer, project);
+	if (result != HIMAX_OK) {
+		gta4l_himax.error = result;
+		return;
+	}
+	gta4l_himax.fw_version = fw;
+	gta4l_himax.cid_version = cid;
+	gta4l_himax.panel_version = panel;
+	if ((fw != 0x8403u) || (cid != 0x3307u) || (panel != 0x34u) ||
+	    (strcmp(customer, "DJ-JDI") != 0)) {
+		gta4l_himax.error = HIMAX_ERR_STATE;
+		return;
+	}
+
+	/* The readback left the controller in safe mode; start the firmware
+	 * before the event path. */
+	result = himax_sense_on(&gta4l_bus);
+	if (result != HIMAX_OK) {
+		gta4l_himax.error = result;
+		return;
+	}
+
+	/* Stage 10: the event path. */
+	gta4l_himax.stage = GTA4L_HIMAX_STAGE_EVENTS;
+	gta4l_himax_start_events();
+	gta4l_himax.stage = GTA4L_HIMAX_STAGE_DONE;
+	IOLog("GTA4L-HIMAX: ready reset=%u irq=%u poll=%u\n", path,
+	    gta4l_himax.irq_attached, gta4l_touch_poll);
+}
+
+int
+gta4l_himax_report(char *out, size_t size)
+{
+	int written;
+
+	if ((out == NULL) || (size == 0u)) {
+		return 0;
+	}
+	written = snprintf(out, size,
+	    "\ngta4l t1: st=%u/%d id=%02x%02x%02x%02x r=%u/%u m=%u/%u "
+	    "se=%u/%u rcg=%08x/%08x h=%x blob=%u mc=%08x cc=%08x/%08x "
+	    "tr=%u/%u fw=%04x/%04x/%02x irq=%u/%u poll=%u ev=%u dn=%u "
+	    "up=%u ck=%u raw=%u last=%u/%u/%u max=%u hid=%u/%u",
+	    (unsigned int)gta4l_himax.stage,
+	    (int)gta4l_himax.error,
+	    (unsigned int)gta4l_himax.id[0],
+	    (unsigned int)gta4l_himax.id[1],
+	    (unsigned int)gta4l_himax.id[2],
+	    (unsigned int)gta4l_himax.id[3],
+	    (unsigned int)gta4l_himax.reset_path,
+	    (unsigned int)gta4l_himax.panel_default,
+	    (unsigned int)gta4l_himax.spi_mode,
+	    (unsigned int)gta4l_himax.clock_hz,
+	    (unsigned int)gta4l_himax.se_proto,
+	    (unsigned int)gta4l_himax.se_fw_revision,
+	    (unsigned int)gta4l_himax.rcg_cfg,
+	    (unsigned int)gta4l_himax.rcg_cmd,
+	    (unsigned int)gta4l_himax.halt_mask,
+	    (unsigned int)gta4l_himax.blob_parts,
+	    (unsigned int)gta4l_himax.main_crc,
+	    (unsigned int)gta4l_himax.cfg_crc_sw,
+	    (unsigned int)gta4l_himax.cfg_crc_hw,
+	    (unsigned int)gta4l_himax.main_tries,
+	    (unsigned int)gta4l_himax.cfg_tries,
+	    (unsigned int)gta4l_himax.fw_version,
+	    (unsigned int)gta4l_himax.cid_version,
+	    (unsigned int)gta4l_himax.panel_version,
+	    (unsigned int)gta4l_himax.irq_attached,
+	    (unsigned int)gta4l_himax.irq_count,
+	    (unsigned int)gta4l_himax.poll_count,
+	    (unsigned int)gta4l_himax.event_count,
+	    (unsigned int)gta4l_himax.down_count,
+	    (unsigned int)gta4l_himax.up_count,
+	    (unsigned int)gta4l_himax.checksum_fail,
+	    (unsigned int)gta4l_himax.raw_events,
+	    (unsigned int)gta4l_himax.last_count,
+	    (unsigned int)gta4l_himax.last_x,
+	    (unsigned int)gta4l_himax.last_y,
+	    (unsigned int)gta4l_himax.max_id,
+	    (unsigned int)gta4l_himax.hid_requested,
+	    (unsigned int)gta4l_himax.hid_reports);
+	if (written < 0) {
+		return 0;
+	}
+	if ((size_t)written >= size) {
+		return (int)size - 1;
+	}
+	return written;
+}
