@@ -1,12 +1,13 @@
 # S5z37: one sequential run in the verified read; print the bus width
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** S5z37 is the last speed rung before
-touch. S5z36 proved the clocks hold and that the verified window read moves
-about 5.6 GB in 207 s (≈27 MB/s) through 425,648 requests, one CMD18 per
-~13 KiB. S5z37 keeps one nine-span run in the adapter and serves sequential
-requests from RAM, and adds the eMMC width state to the diagnostic line.
-Everything else is unchanged. S5z36 is consumed; do not boot or reflash it.
+Status: **CONSUMED.** Flashed once (BOOT-only, p69) and booted once by the
+owner; do not boot or reflash it. S5z37 was the last speed rung before touch,
+and the run cache made the verified read slower, not faster. S5z36 proved the
+clocks hold and that the verified window read moves about 5.6 GB in 207 s
+(≈27 MB/s) through 425,648 requests, one CMD18 per ~13 KiB. S5z37 kept one
+nine-span run in the adapter and served sequential requests from RAM, and
+added the eMMC width state to the diagnostic line. Everything else was
+unchanged.
 
 ## Why this rung
 
@@ -89,3 +90,39 @@ Battery 100 % (full). TWRP 3.7.1, userdata unmounted.
   tail), and every protected region stayed unchanged.
 - Staging removed. **The owner starts the single boot; the agent does not
   reboot the tablet.**
+
+## Boot result (2026-11-29, 480 s deadline, owner photo)
+
+S5z37 is consumed. The run cache is a regression:
+
+```
+gta4l s5z26: ... st=159/371/372 ...
+gta4l s5z36: ... vr=426236/1596131/249711/11002/4415
+  bw=8/8/0/1/0/20 ... t=376/373/379
+```
+
+| Field | S5z36 | S5z37 | Meaning |
+| --- | --- | --- | --- |
+| `st=` last | 349 s | **372 s** | First retired frame +23 s (+6.6 %). |
+| `vr=` calls | 425,648 | 426,236 | The caller pattern did not change. |
+| `vr=` lock | 1040 s | **1596 s** | More waiters queue behind each run. |
+| `vr=` io | 207 s | **250 s** | +43 s of transport for the same request count. |
+| `vr=` hash / copy | 11 / 4 s | 11 / 4 s | Hashing and copying are unchanged. |
+| `bw=` | n/a | **8/8/0/1/0/20** | Width attempt 8, verified 8-bit, no fallback. |
+| `t=` | 37.6 °C | 37.6 / 37.3 / 37.9 °C | Cool; no thermal capping. |
+| `errors` | 0 | 0 | No verification or storage errors. |
+
+- The run cache cannot pay for itself on this access pattern. A "hot" run is
+  re-read in full (36 KiB) even when the following requests only need a few
+  spans, so the cache adds transport work instead of removing it. Four slots
+  shared by up to eight readers also evict each other.
+- `bw=8/8/0/1/0/20` answers the width question independently: the 8-bit
+  switch holds and never falls back, so the 4-bit/8-bit ambiguity of S5z36 is
+  closed.
+- The cause above is a hypothesis from the counters, not a proven mechanism;
+  no further boot is spent on it.
+
+**Decision:** the speed budget is spent. S5z35/S5z36 at ~349 s remains the
+best result; the verified-read path goes back to the S5z36 behaviour behind
+the `gta4l-emmc-runcache=` toggle (default off) added in the touch kernel.
+Touch is the next rung (`gta4l-touch-hx83102e-plan.md`).
