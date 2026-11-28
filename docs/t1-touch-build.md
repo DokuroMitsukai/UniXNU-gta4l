@@ -285,3 +285,35 @@ cause. The probe thread starts at 60 s and the first frame is around 344 s,
 so a visible Lock Screen means the event path has had several minutes.
 
 The panic is the report; photograph the full `gta4l t1:` line.
+
+## T1c boot result (2026-11-29): clock gate passed, transport not installed
+
+The owner booted T1c once. The Lock Screen appeared (SpringBoard marker
+`st=159/349/350`, first retired frame 350 s), storage `online=1 errors=0`, and
+the 480 s deadline panic fired. T1c is consumed.
+
+```
+gta4l t1: st=4/-1 id=00000000 r=0/1 m=1/10000 se=1/2
+rcg=00100000/80000000 h=0 blob=0 mc=00000000 cc=00000000/00000000 tr=0/0
+fw=0000/0000/00 irq=0/0 poll=0 ev=0 dn=0 up=0 ck=0 raw=0 last=0/0/0 max=0
+hid=0/0 @kern_exec.c:10676
+```
+
+- The T1c fixes worked: `se=1/2` means the SE0 snapshot completed, `h=0`
+  means the halt check passed, `m=1/10000` is written only after a successful
+  GENI setup and clock program, and stage 4 is entered only after that.
+- The failure is `HIMAX_ERR_PARAM` (`-1`): the board glue never called
+  `himax_bus_init()`, so the zeroed `gta4l_bus` had no `write_read` callback.
+  The first `himax_interface_on()` read returned `-1` before any SPI byte.
+  `id=00000000 r=0/1` is therefore not a chip answer, and no reset, sense-on
+  or upload was attempted.
+- `poll=0 ev=0` only reflects that the event path was never reached; the touch
+  routine had no effect on the result.
+
+## T1d: install the transport (2026-11-29)
+
+- `gta4l_himax_run()` now calls `himax_bus_init(&gta4l_bus, &gta4l_io)` after
+  `gta4l_himax_spi_init()` succeeds and before `gta4l_himax_identify()`.
+- The boot gate adds a `bus-init` needle and checks the call order against
+  both neighbours (59 needles + 16 controls), with remove and late-placement
+  mutations rejected. The protocol simulator is unchanged and still passes.

@@ -1003,6 +1003,10 @@ gta4l_himax_run(void)
 		gta4l_himax.error = result;
 		return;
 	}
+	/* Install the transport before the first Himax register access. T1c
+	 * skipped this, so the zeroed bus returned HIMAX_ERR_PARAM (-1) at
+	 * stage 4 without sending a single SPI byte. */
+	himax_bus_init(&gta4l_bus, &gta4l_io);
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_ID;
 	result = gta4l_himax_identify(&path);
 	gta4l_himax.reset_path = path;

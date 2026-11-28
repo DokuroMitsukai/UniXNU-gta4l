@@ -62,6 +62,7 @@ NEEDLES = [
     ('tlmm-irq', 'glue', 'GTA4L_TLMM_INTR_LEVEL'),
     ('geni-init', 'glue', 'geni_spi_init(&gta4l_spi)'),
     ('geni-clock', 'glue', 'geni_spi_set_clock(&gta4l_spi'),
+    ('bus-init', 'glue', 'himax_bus_init(&gta4l_bus, &gta4l_io);'),
     ('id-match', 'glue', 'gta4l_himax_id_matches(id)'),
     ('id-83', 'glue', '(id[3] == 0x83u)'),
     ('id-2e', 'glue', '(id[1] == 0x2Eu)'),
@@ -206,6 +207,17 @@ def structural(texts):
     if 'gta4l_delay_fault' not in transfer:
         bad.append('transfer-ignores-fault')
 
+    # The Himax transport must be installed after SPI setup and before the
+    # first register access. T1c skipped it and failed at stage 4 with -1.
+    bus_init = glue.find('himax_bus_init(&gta4l_bus, &gta4l_io);')
+    spi = glue.find('\tresult = gta4l_himax_spi_init();')
+    identify = glue.find('\tresult = gta4l_himax_identify(&path);')
+    if (bus_init < 0) or (spi < 0) or (identify < 0) or (bus_init < spi) or \
+            (bus_init > identify):
+        bad.append('bus-init-order')
+    if 'himax_bus_init(' not in glue:
+        bad.append('bus-init-missing')
+
     # The event path result must reach the report.
     if '\tresult = gta4l_himax_start_events();\n\tif (result != 0) {' not in glue:
         bad.append('events-result-dropped')
@@ -312,6 +324,15 @@ def main():
          '\tif (microseconds >= 1000u) {\n'
          '\t\tIOSleep((microseconds + 999u) / 1000u);\n'
          '\t\treturn;\n\t}\n', ''),
+        ('bus-init-removed', 'glue',
+         '\thimax_bus_init(&gta4l_bus, &gta4l_io);\n', ''),
+        ('bus-init-late', 'glue',
+         '\thimax_bus_init(&gta4l_bus, &gta4l_io);\n'
+         '\tgta4l_himax.stage = GTA4L_HIMAX_STAGE_ID;\n'
+         '\tresult = gta4l_himax_identify(&path);\n',
+         '\tgta4l_himax.stage = GTA4L_HIMAX_STAGE_ID;\n'
+         '\tresult = gta4l_himax_identify(&path);\n'
+         '\thimax_bus_init(&gta4l_bus, &gta4l_io);\n'),
     ]
     for name, key, old, new in controls:
         mutated = dict(texts)
@@ -320,11 +341,12 @@ def main():
         if not structural(mutated):
             raise SystemExit(f'{name}: control was not detected')
 
-    print('PASS T1c Himax touch wiring: boot args and archive, kernel calls '
+    print('PASS T1d Himax touch wiring: boot args and archive, kernel calls '
           'and line, correct GCC page and CBCR halt bits, wrapper page, '
           'clock gate before any QUP map/read, east-tile reset with a '
-          'latched output, poll-only event path, bounded delays, ID before '
-          'blob/upload, main CRC before any write, HID off, firmware hash '
+          'latched output, poll-only event path, bounded delays, transport '
+          'init after SPI setup and before identify, ID before blob/upload, '
+          'main CRC before any write, HID off, firmware hash '
           f'binding; controls rejected: {len(NEEDLES)} needles + '
           f'{len(controls)} structural')
 
