@@ -1,6 +1,7 @@
 # S5z37: one sequential run in the verified read; print the bus width
 
-Status: **host-qualified; not flashed.** S5z37 is the last speed rung before
+Status: **flashed once (BOOT-only, p69); the single boot is pending and is
+started by the owner.** S5z37 is the last speed rung before
 touch. S5z36 proved the clocks hold and that the verified window read moves
 about 5.6 GB in 207 s (≈27 MB/s) through 425,648 requests, one CMD18 per
 ~13 KiB. S5z37 keeps one nine-span run in the adapter and serves sequential
@@ -71,3 +72,20 @@ setup, not wire time.
 | BOOT | `d909cb53…`, 85,688,320 bytes; first 4 KiB `f7d82a80…` |
 | Preflight | 45/45 at rung `s5z37-owner-read` (HEAD `bcfa660`), including `s5z37-readahead` |
 | Device | see the write record below |
+
+## Device write (2026-11-29)
+
+Battery 100 % (full). TWRP 3.7.1, userdata unmounted.
+
+- The read-only S5z36 close-out passed before the write: full p69
+  `8750aab2…`, image `9e17bcfa…`, first 4 KiB `8a206c2d…`, boundaries,
+  RECOVERY `14e11370…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata
+  manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot `e3cbe583…`.
+- Preflight passed 45/45; its BOOT `d909cb53…`, first 4 KiB `f7d82a80…`,
+  payload `2d4c3940…` and kernel `a8319bb3…` matched the local files.
+- 20,920 blocks (85,688,320 bytes) written to p69 and synced; readback
+  matched image `d909cb53…`, first 4 KiB `f7d82a80…`, last image block
+  `0c78f1b7…`, full p69 `f209253c…` (the predicted image plus the read-only
+  tail), and every protected region stayed unchanged.
+- Staging removed. **The owner starts the single boot; the agent does not
+  reboot the tablet.**
