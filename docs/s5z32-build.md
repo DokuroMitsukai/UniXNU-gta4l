@@ -1,12 +1,14 @@
 # S5z32: staged 4-core SMP with Bengal SPI-IPI (MAX_CPUS=8 ready)
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** S5z32 enables staged 4-core SMP on the boot A53
-cluster (`cpus=4`, `sheng-smp=1`) while preparing XNU (`MAX_CPUS=8`, 16-bit
-MPIDR match in `start.s`) so `cpus=8` can follow as a payload-only rung on
-the same kernel. S5z31 is consumed (live Lock Screen at 635 s / 10.6 min on
-1 CPU, timer storm eliminated, 405,935 eMMC reads with zero errors; see
-`docs/s5z31-build.md`). Do not reboot or reflash S5z28–S5z31.
+Status: **flashed once (BOOT-only, p69, 900 s deadline); the single boot is
+pending and is started by the owner.** S5z32 enables staged 4-core SMP on the
+boot A53 cluster (`cpus=4`, `sheng-smp=1`) while preparing XNU (`MAX_CPUS=8`,
+16-bit MPIDR match in `start.s`) so `cpus=8` can follow as a payload-only rung
+on the same kernel. At the owner's request the deadline was reduced from 2,400
+to **900 s**; the first S5z32 image (2,400 s, BOOT `e3dbe394…`) was written but
+never booted and is superseded. S5z31 is consumed (live Lock Screen at 635 s /
+10.6 min on 1 CPU, timer storm eliminated, 405,935 eMMC reads with zero
+errors; see `docs/s5z31-build.md`). Do not reboot or reflash S5z28–S5z31.
 
 ## Why this rung
 
@@ -72,9 +74,9 @@ and every existing field.
 | Kernel | `f10c794b…`, 51,998,720 bytes; audit `storage-abi-f10c794b9cc0ea`; label `gta4l s5z26:` |
 | Fixed point | PASS; bootstrap audit `storage-abi-d3ca43d5dba824` produced `f10c794b…`; rebuild under the new audit reproduced it; ABI controls pass |
 | Legacy display gate | PASS in the preflight |
-| Payload | `7cadcdc4…`, 83,886,080 bytes; seed `9f652bad…`; S5z31 args plus `sheng-smp=1 cpus=4 armcpu-self-ipi=1 armcpu-spi-ipi=1 armcpu-spi-ipi-base=536` (659 / 1,000 bytes) |
-| BOOT | `e3dbe394…`, 85,688,320 bytes; first 4 KiB `a12165a7…` |
-| Preflight | 41/41 at rung `s5z32-owner-read` (HEAD `0432ebe`), including `s5z32-kernel-label`, `s5z32-armcpu-timer`, `s5z32-smp-wiring` and `s5z32-seed` |
+| Payload | `02faded6…`, 83,886,080 bytes; seed `9f652bad…`; S5z31 args with `gta4l-deadline=900` plus `sheng-smp=1 cpus=4 armcpu-self-ipi=1 armcpu-spi-ipi=1 armcpu-spi-ipi-base=536` (658 / 1,000 bytes) |
+| BOOT | `7af3a12f…`, 85,688,320 bytes; first 4 KiB `4f6921be…` |
+| Preflight | 41/41 at rung `s5z32-owner-read` (HEAD `0bbeadd`), including `s5z32-kernel-label`, `s5z32-armcpu-timer`, `s5z32-smp-wiring` and `s5z32-seed` |
 
 ## How S5z32 decides
 
@@ -106,19 +108,21 @@ Battery 98% (charging, above the 60% floor). TWRP 3.7.1, userdata unmounted.
   `ad7facb2…`, last partition block `575bebc5…`, RECOVERY `14e11370…`, EFS
   `51fa824c…`, sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot
   `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
-- Preflight passed 41/41 at HEAD `0432ebe`; the report's BOOT hash
-  `e3dbe394…`, payload `7cadcdc4…` and kernel `f10c794b…` matched the local
-  files.
-- Bridge and device staging hashed `e3dbe394…`; 20,920 blocks (85,688,320
+- Preflight passed 41/41 at HEAD `0bbeadd`; the report's BOOT hash
+  `7af3a12f…`, payload `02faded6…` and kernel `f10c794b…` matched the local
+  files. The payload command line carries `gta4l-deadline=900`.
+- The unbooted 2,400 s image was verified read-only first (full p69
+  `3a5ca438…`, image `e3dbe394…`, first 4 KiB `a12165a7…`) and then replaced.
+- Bridge and device staging hashed `7af3a12f…`; 20,920 blocks (85,688,320
   bytes) written to p69 and synced.
-- Readback: image `e3dbe394…`, first 4 KiB `a12165a7…`, last image block
+- Readback: image `7af3a12f…`, first 4 KiB `4f6921be…`, last image block
   `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
-  `575bebc5…`, full p69 `3a5ca438…` (the predicted image plus the read-only
+  `575bebc5…`, full p69 `a82341db…` (the predicted image plus the read-only
   device tail), protected partitions, userdata manifest and both vroots
   unchanged.
 - Staging removed. **The owner starts the single boot; the agent does not
   reboot the tablet.**
 
 Watch how fast the Lock Screen appears compared to S5z31's 10.6 min, and on
-the deadline panic check `smp=3/1:07770000 f=00000000 ib=536/<g1> gt=<typer>
-c1=<t1>/<t2>/<t3>` and `st=`.
+the 900 s deadline panic check `smp=3/1:07770000 f=00000000 ib=536/<g1>
+gt=<typer> c1=<t1>/<t2>/<t3>` and `st=`.
