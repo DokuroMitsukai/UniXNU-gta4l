@@ -153,13 +153,14 @@ skip_setup_tool = "scripts/seed-data-skip-setup.py"
 panic_screen = true
 kernel_args = [
     "serial=3",
-    # S5z28-S5z31: SM6115 EL1 virtual timer PPI 3 (INTID 19; INTID 27 was the
-    # ~500 kHz storm). S5z32 adds staged 4-core SMP on the boot A53 cluster
-    # (cpu0..cpu3) with self-IPI (clears SIGPdisabled) and Bengal SPI-IPI
-    # (INTIDs 536..543, above bengal.dtsi max INTID 461, clamped to GICD_TYPER).
+    # S5z28-S5z33: SM6115 EL1 virtual timer PPI 3 (INTID 19; INTID 27 was the
+    # ~500 kHz storm). S5z32 proved 4-core SMP on the boot A53 cluster; S5z33
+    # enables all 8 cores (4x A53 + 4x A73) with self-IPI (clears SIGPdisabled)
+    # and Bengal SPI-IPI (INTIDs 536..543, above bengal.dtsi max INTID 461,
+    # clamped to GICD_TYPER).
     "armcpu-timer-intid=19",
     "sheng-smp=1",
-    "cpus=4",
+    "cpus=8",
     "armcpu-self-ipi=1",
     "armcpu-spi-ipi=1",
     "armcpu-spi-ipi-base=536",
