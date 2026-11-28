@@ -1,10 +1,13 @@
 # S5z30: DAT0 polarity and a tolerant R1b wait
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** S5z30 fixes the S5z29 eMMC stop while keeping the
-timer fix (`armcpu-timer-intid=19`). S5z29 is consumed: the timer storm is
-gone, but the new busy-release wait required DAT0 low and one call was not
-tolerant. See `docs/s5z29-build.md`. Do not reboot or reflash S5z28 or S5z29.
+Status: **consumed (one owner boot).** eMMC identification passed
+(`rc=0 stop=0 blocks=61071360`), so the DAT0 polarity fix and the tolerant R1b
+wait work. The S1 high-speed path then stopped at `fst=3 frc=-11`
+(`GTA4L_EMMC_ERR_DATA_TIMEOUT` inside `gta4l_emmc_set_hs_timing()`, before the
+50 MHz switch). S5z31 adds the low-clock settles and the missing failure
+fields. S5z29 is consumed: the timer storm is gone, but the new busy-release
+wait required DAT0 low and one call was not tolerant. See
+`docs/s5z29-build.md`. Do not reboot or reflash S5z28, S5z29 or S5z30.
 
 ## Why this rung
 
@@ -112,3 +115,53 @@ Battery 80% (charging, above the 60% floor). TWRP 3.7.1, userdata unmounted.
 If it boots, `ti=19 n=` should stay at about 12 interrupts/s and the eMMC
 should pass identification; `fst=`/`frc=` then name any remaining speed-path
 failure.
+
+## Boot result (2026-11-28, owner boot)
+
+S5z30 is consumed. The captured report was:
+
+```
+GTA4L-EMMC P5 REPORT: rc=0 stop=0 mode=3 blocks=61071360 bs=512
+  bytes=31268536320 wid=0 tim=0 clk=400000
+GTA4L-EMMC P5 DRV: online=0 wp=1 reads=0 blocks=0 fails=0 max=0
+GTA4L-EMMC P5 XFER: req=0 c17=0 c18=0 c18b=0 cfail=0 stops=0 sfail=0
+  last_stop=0
+GTA4L-EMMC P5 SPEED: hs=0 hsrb=0 hsa=0 rcg=00000000 hispd=00 wtry=8
+  wfall=0 wroll=0 wid=1 verified=0 hb=00 ha=00 cmd6=0 base=0 bytes=0
+  ticks1=0 hz=0 dig1=000... t1=0 ticks2=0 dig2=000... bytes2=0
+  budget=0 partial=0 pub=0 partdiag=0 req=0 fails=0 cancel=0
+  revert=1 rverified=1 rhb=00 rha=00 rcmd6=2 rstatus=0 hsrevert=1
+  hsverified=1 rhsb=0 rhs=0 rclk=400000 limit=0 seg=0 cap=0
+GTA4L-EMMC P5 SPEEDIO: req=0 blk=0 inh=0 cmd=0 dat=0 stop=0 core=0
+  bus=0 io=0 win=0 hz=0
+GTA4L-EMMC P5 SNAP: locked=1
+GTA4L-EMMC P5 FAIL: valid=0 stage=0 code=0 block=0 error=0
+gta4l s5z29: fst=3 frc=-11
+gta4l s5z26: ti=19 n=359@29s sgi=0/0 spi=0/0 cl=12%/2955 tv=0/0ms
+  g=800ff/8200000/0 st=-1/-1/-1 x=0/0/0 v=0
+```
+
+- **Identification passes.** `rc=0 stop=0 blocks=61071360` proves the DAT0
+  polarity fix and the tolerant CMD7 settle.
+- **The revert verifies:** `revert=1 rverified=1 rcmd6=2 rstatus=0
+  hsrevert=1 hsverified=1 rhsb=0 rhs=0 rclk=400000`, unlike S5z28's
+  `rverified=0 rstatus=-7`.
+- **The timer fix held:** `ti=19 n=359@29s`, `cl=12%`.
+- **The remaining stop is the S1 high-speed entry:** `fst=3` is
+  `GTA4L_EMMC_BLOCK_SPEED_STAGE_HS`, `frc=-11` is
+  `GTA4L_EMMC_ERR_DATA_TIMEOUT`. `hsrb=0 hsa=0 rcg=00000000` places it
+  before the 50 MHz switch, still at 400 kHz, inside
+  `gta4l_emmc_set_hs_timing()`. The timeout can only come from one of its two
+  CMD8 EXT_CSD reads. `hsrb=0` does not identify which one: a real byte 185
+  of 0 is indistinguishable from an unwritten field.
+- `FAIL valid=0` because the speed path does not copy `host.fail_*` or
+  `speedHs.switch_status` into the failure report.
+
+The leading hypothesis is the missing 400 kHz interrupt-clear settle: Samsung's
+SM6115 `sdhci.c` adds `udelay(40)` after the status clear when
+`clock <= 400000` (`SDHCI_QUIRK2_SLOW_INT_CLR`), and the baseline CMD8 is
+followed immediately by the second CMD8 in `set_hs_timing()`. The historical
+TC-only single-block CMD17 timeouts have the same shape; the INTID-27 storm
+stretched every gap and hid the race. A CMD6 R1 race before the busy wait is
+the secondary suspect. `docs/s5z31-build.md` implements the settles and the
+missing failure fields.
