@@ -1,8 +1,8 @@
 # S5z28: the SM6115 timer PPI alone
 
-Status: **in preparation; not flashed.** S5z27 is consumed (live Lock Screen
-and the deadline at `up=2437`; see `docs/s5z27-build.md`). Do not reboot or
-reflash S5z27.
+Status: **flashed once (BOOT-only, p69); the single boot is pending and is
+started by the owner.** S5z27 is consumed (live Lock Screen and the deadline
+at `up=2437`; see `docs/s5z27-build.md`). Do not reboot or reflash S5z27.
 
 ## Why this rung
 
@@ -66,3 +66,31 @@ first 4 KiB `8270e1b0…`, after-image `ad7facb2…`, last partition block
 userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot
 `e3cbe583…`. The owner starts the single boot; the agent only writes and
 verifies.
+
+
+## Device write (2026-11-28)
+
+The 60% battery floor was overridden at the measured 56% (charging). TWRP
+3.7.1, userdata unmounted.
+
+- The read-only S5z27 close-out passed before the write: full p69
+  `6b29ba4733fa56704aeebb6003b98dfad5920e5faf19deb7ee892cc22235c47b`, image
+  `69470b2a…`, first 4 KiB `8270e1b0…`, after-image `ad7facb2…`, last
+  partition block `575bebc5…`, RECOVERY `14e11370…`, EFS `51fa824c…`,
+  sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`
+  and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 40/40 at HEAD `54dff29…`; the report's BOOT hash
+  `46a0dbfb…` and kernel `96457aee…` matched the local files.
+- Bridge and device staging hashed `46a0dbfb…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `46a0dbfb…`, first 4 KiB `01a06794…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `ca9ff865…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed. **The owner starts the single boot; the agent does not
+  reboot the tablet.**
+
+If it boots, check `ti=19 n=` (the 500 kHz INTID-27 storm should be gone) and
+`st=`. If it stops at `stage=12 code=-7`, the timer-INTID change alone is the
+cause.
