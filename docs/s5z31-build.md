@@ -1,11 +1,12 @@
 # S5z31: low-clock settles and CMD6 attribution
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** S5z31 targets the S5z30 S1 high-speed stop at
-`fst=3 frc=-11` while keeping the timer fix (`armcpu-timer-intid=19`). S5z30
-is consumed: identification and the revert passed, but the speed entry timed
-out at 400 kHz. See `docs/s5z30-build.md`. Do not reboot or reflash S5z28,
-S5z29 or S5z30.
+Status: **consumed (one owner boot; live SpringBoard).** The boot reached
+SpringBoard, so the S1 high-speed entry and the later storage path work with
+the 40 us/1 ms settles and `armcpu-timer-intid=19`. The Apple logo does not
+appear on this legacy display path; that is expected. Deadline telemetry is
+pending. S5z30 is consumed: identification and the revert passed, but its
+speed entry timed out. See `docs/s5z30-build.md`. Do not reboot or reflash
+S5z28, S5z29, S5z30 or S5z31.
 
 ## Why this rung
 
@@ -125,3 +126,23 @@ Battery 100% (full, above the 60% floor). TWRP 3.7.1, userdata unmounted.
 If it boots, watch `fst=`: `fst=0` means the settles fixed the S1 entry; a
 repeat `fst=3` now carries `hss=` and `hf=` to separate the pre-CMD6 CMD8
 from the readback CMD8.
+
+## Boot result (2026-11-28, owner observation)
+
+S5z31 is consumed. The owner reports a **live SpringBoard**; the normal Apple
+logo did not appear. The legacy display path publishes the framebuffer
+directly and does not render the boot logo, so its absence is expected.
+
+This boot proves end to end:
+
+- eMMC identification and the S1/S2 speed path passed; the root data is
+  readable, because SpringBoard is running from it.
+- The 40 us PIO/init settles and the 1 ms post-CMD6 settle are compatible
+  with the full boot.
+- `armcpu-timer-intid=19` (no self-IPI) works through the whole boot with no
+  storm.
+- The console-base mask, 60 s display wait, seed and text fixups still work.
+
+Deadline telemetry (`ti=`, `n=`, `cl=`, `sw=`, `st=`, `fst=`, storage fields)
+is not captured yet; it prints only on the deadline panic. The image has
+used its single boot and must not be reflashed.
