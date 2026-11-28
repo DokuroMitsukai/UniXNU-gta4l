@@ -1,8 +1,9 @@
 # S5z29: eMMC settle fix and diagnostics on the timer PPI
 
-Status: **in preparation; not flashed.** S5z28 is consumed (one boot: eMMC
-identification passed, the S1 speed path failed; see
-`docs/s5z28-build.md`). Do not reboot or reflash S5z28.
+Status: **flashed once (BOOT-only, p69); the single boot is pending and is
+started by the owner.** S5z28 is consumed (one boot: eMMC identification
+passed, the S1 speed path failed; see `docs/s5z28-build.md`). Do not
+reboot or reflash S5z28.
 
 ## Why this rung
 
@@ -72,3 +73,30 @@ first 4 KiB `01a06794…`, after-image `ad7facb2…`, last partition block
 userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot
 `e3cbe583…`. The owner starts the single boot; the agent only writes and
 verifies.
+
+
+## Device write (2026-11-28)
+
+Battery 73% (above the floor). TWRP 3.7.1, userdata unmounted.
+
+- The read-only S5z28 close-out passed before the write: full p69
+  `ca9ff86587acab9a48c3f1d5358f1328064e5ad81a6dc9ba1572f744ab613211`, image
+  `46a0dbfb…`, first 4 KiB `01a06794…`, after-image `ad7facb2…`, last
+  partition block `575bebc5…`, RECOVERY `14e11370…`, EFS `51fa824c…`,
+  sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`
+  and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 40/40 at HEAD `7a9cfeb…`; the report's BOOT hash
+  `5acaa267…` and kernel `19549469…` matched the local files.
+- Bridge and device staging hashed `5acaa267…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `5acaa267…`, first 4 KiB `7acf4ced…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `6fb3358f…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed. **The owner starts the single boot; the agent does not
+  reboot the tablet.**
+
+If it boots, `ti=19 n=` should show a sane timer rate and `st=` the new
+timeline. If it stops in eMMC, `fst=`/`frc=` now name the failing speed stage
+and code, and the timer line shows the GIC state.
