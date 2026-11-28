@@ -1,9 +1,10 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1 and T1b are consumed. T1b booted to the Lock Screen and fired
-the 480 s deadline panic, but its touch probe stopped in the clock gate;
-T1c corrects the GCC page, CBCR halt bits, reset tile and QUP wrapper and
-adds a clock progress marker.** T1 hung in the synchronous probe because it
+Status: **T1 and T1b are consumed. T1c is written once to p69 and its single
+boot is pending, started by the owner.** T1b booted to the Lock Screen and
+fired the 480 s deadline panic, but its touch probe stopped in the clock
+gate; T1c corrects the GCC page, CBCR halt bits, reset tile and QUP wrapper
+and adds a clock progress marker. T1 hung in the synchronous probe because it
 ran before the deadline was armed; T1b moved it to a delayed kernel thread.
 The probe maps the QUP SE0 clocks and pins, identifies the controller,
 parses the zero-flash image, uploads it with the hardware CRC, reads the
@@ -236,3 +237,22 @@ python3.11 scripts/audit-gta4l-storage-interface.py --kernel .../kernel.macho \
   --out out/gta4l/storage-abi-c9af273a
 python3.11 -B out/gta4l/t1c-touch-qualification/build-and-gate-t1c.py
 ```
+
+## T1c device write (2026-11-29)
+
+Owner-approved BOOT-only write. Battery 100% (full), TWRP 3.7.1, userdata
+unmounted.
+
+- Read-only T1b close-out matched full p69 `0a43e630…`, image `cca6895b…`,
+  first 4 KiB `7bde8b73…`, boundaries, RECOVERY/EFS/sec_efs, userdata
+  manifest and both vroots.
+- Preflight 27/27; BOOT `b4651c00…`, first 4 KiB `d6810692…`, payload
+  `aaea1a05…`, kernel `c9af273a…`.
+- 20,920 blocks written and read back: image `b4651c00…`, first 4 KiB
+  `d6810692…`, last image block `0c78f1b7…`, full p69 `50600e30…` (the
+  predicted image plus the unchanged tail), protected partitions, manifest
+  and both vroots unchanged.
+- Staging removed. **Not booted. The owner starts the single T1c boot; the
+  agent never reboots the tablet. Do not flash or boot T1 or T1b again.**
+
+Report: `out/gta4l/t1c-touch-owner-read-evidence/flash-record.json`.
