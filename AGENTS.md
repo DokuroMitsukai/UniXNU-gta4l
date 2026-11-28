@@ -43,6 +43,11 @@ The board uses the SM6115 SoC source pinned in `feeds.toml`. The firmware keeps
 TWRP on `RECOVERY`; never flash or wipe without the owner's approval and a
 verified EFS/CPEFS backup.
 
+Never reboot the tablet. The owner starts every boot; the agent may prepare,
+write and verify an image, then hand the device back. Do not issue
+`adb reboot`, `reboot`, `fastboot reboot` or an equivalent unless the owner
+explicitly asks for it in that turn.
+
 Run from UniXNU:
 
 ```sh
