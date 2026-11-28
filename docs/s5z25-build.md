@@ -163,7 +163,7 @@ bounded `tm=`/`cl=`/`st=` line and its boot is expected to run to the
 deadline so those values are captured.
 
 The read-only close-out before the next write is full p69
-`05e92d32daffe30d7d810318f7835f1a4ab69b39106258b85ecc8fbebf80e634`,
+`05e92d324affe30d7d810318f7835f1a4ab69b39106258b85ecc8fbebf80e634`,
 image `c42b94b8d775a26e54609646247e6ca73bca35fd5e66bb4ab7578ebec95ebd02`
 and first 4 KiB `fe70a0ea483db802409712a1737f9378d44c4f60f533d3468cc4d80c03bd5d68`.
 The tablet was at 37% when written; charge it to at least 60% before the

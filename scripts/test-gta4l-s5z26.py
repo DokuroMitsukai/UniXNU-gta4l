@@ -77,8 +77,13 @@ def load(device, tree, armcpu):
     }
 
 
-def missing(texts):
-    return [name for name, key, needle in NEEDLES
+def active(reuse):
+    return [item for item in NEEDLES
+            if not (reuse and item[0].startswith('board-'))]
+
+
+def missing(texts, reuse=False):
+    return [name for name, key, needle in active(reuse)
             if needle not in texts[key]]
 
 
@@ -101,6 +106,9 @@ def main():
     parser.add_argument('--armcpu', type=Path, default=ARMCPU)
     parser.add_argument('--require', action='store_true',
                         help='fail when an input is missing')
+    parser.add_argument('--reuse-kernel', action='store_true',
+                        help='the rung reuses the S5z26 kernel and must NOT '
+                             'pass the two new boot arguments')
     args = parser.parse_args()
     for path in (args.device / 'board.toml',
                  args.tree / 'bsd/kern/kern_exec.c',
@@ -112,12 +120,16 @@ def main():
             print('SKIP: missing input ' + str(path))
             return
     texts = load(args.device, args.tree, args.armcpu)
-    bad = missing(texts) + structural(texts)
+    bad = missing(texts, args.reuse_kernel) + structural(texts)
+    if args.reuse_kernel:
+        for token in ('"armcpu-timer-intid=19",', '"armcpu-self-ipi=1",'):
+            if token in texts['board']:
+                bad.append('unexpected ' + token.strip('",'))
     if bad:
         raise SystemExit('S5z26 wiring missing: ' + ', '.join(bad))
 
     rejected = []
-    for name, key, needle in NEEDLES:
+    for name, key, needle in active(args.reuse_kernel):
         if texts[key].count(needle) != 1:
             raise SystemExit(f'{name}: needle is not unique in {key}')
         mutated = dict(texts)
@@ -138,10 +150,11 @@ def main():
         if not any(item in structural(mutated) for item in (
                 'cpu-literal-dispatch', 'cpu-literal-mask')):
             raise SystemExit(f'{name}: control was not detected')
+    mode = 'reuse-kernel (S5z25 args)' if args.reuse_kernel else 'S5z26 args'
     print('PASS S5z26 timer/measurement wiring: default 27, 16..31 '
           'selection, GICv2/v3 enable and dispatch use it, probe stage '
-          'timestamps, kernel tm=/cl=/st= line with four panic lines, board '
-          f'args; controls rejected: {len(rejected)} needles + 2 literals')
+          'timestamps, kernel tm=/cl=/st= line with four panic lines, '
+          f'{mode}; controls rejected: {len(rejected)} needles + 2 literals')
 
 
 if __name__ == '__main__':

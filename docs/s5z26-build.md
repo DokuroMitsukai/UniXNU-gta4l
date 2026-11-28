@@ -1,9 +1,9 @@
 # S5z26: measure the boot and test the SM6115 timer PPI
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending.**
-S5z25 is consumed (live SpringBoard on 2026-11-28; see
-`docs/s5z25-build.md`). Do not reboot or reflash S5z25. The write is
-recorded under [Device write](#device-write).
+Status: **consumed (three boots, 2026-11-28).** Every boot stopped
+instantly at the same eMMC init timeout; none reached the S5z26 line. See
+[Boot result](#boot-result-2026-11-28). Do not reboot or reflash S5z26.
+S5z25 is consumed (live SpringBoard; see `docs/s5z25-build.md`).
 
 ## Why this rung
 
@@ -134,3 +134,35 @@ overridden at the measured 56% (charging). TWRP 3.7.1, userdata unmounted.
 The boot touchstones are `ti=19` with `n=` rising, `sgi=1/1`, `cl=` and the
 `st=` times, then the 2,400 s deadline panic (~40.5 minutes). Photograph
 SpringBoard when it appears and the deadline screen.
+
+
+## Boot result (2026-11-28)
+
+Three boots of BOOT `8c7c4ca3…`, all stopping instantly at the same place:
+
+```
+GTA4L-EMMC P5 REPORT: rc=4294967289 stop=11 mode=3 ... clk=400000
+GTA4L-EMMC P5 DRV: online=0 wp=1 reads=0 blocks=0 fails=0 max=0
+GTA4L-EMMC P5 FAIL: valid=1 stage=12 code=-7 block=0 error=0
+@Gta4lEmmcBlock.cpp:13958
+```
+
+- `rc`/`code` `4294967289`/`-7` is `GTA4L_EMMC_ERR_CMD_TIMEOUT`, `stop=11`
+  is the early `initializeHardware()` failure, `stage=12` is
+  `GTA4L_EMMC_STEP_CMD7`, and `online=0`/`reads=0` confirm no block device or
+  root mount. The timeout is in `gta4l_emmc_wait_tran()` (CMD13 after CMD7),
+  not CMD7 itself.
+- The panic console renders cleanly after the S5z25 `PE_current_console()`
+  mask, so that regression check is closed.
+- The eMMC packaging and boot arguments (`gta4l-emmc-block=3
+  gta4l-emmc-windows=1 gta4l-emmc-verify=1 gta4l-emmc-dma=1
+  gta4l-emmc-root=1`) are unchanged from S5z25, which passed.
+- **3/3 identical instant results rule out a random flake.** The only new
+  inputs are the `ArmCpu` timer selection and the two boot arguments
+  `armcpu-timer-intid=19` and `armcpu-self-ipi=1`.
+- None of the S5z26 fields (`ti=`, `n=`, `sgi=`, `cl=`, `st=`) printed,
+  because `Gta4lEmmcBlock::finishReport()` panics with its own report only.
+
+S5z26 is consumed; do not boot or reflash it. S5z27 reuses the same kernel
+`96457aee…` with the exact S5z25 boot arguments to separate the timer change
+from everything else.

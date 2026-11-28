@@ -153,10 +153,8 @@ skip_setup_tool = "scripts/seed-data-skip-setup.py"
 panic_screen = true
 kernel_args = [
     "serial=3",
-    # S5z26: the SM6115 DT puts the EL1 virtual timer on PPI 3 (INTID 19);
-    # ArmCpu's shared default is 27. Self-IPI is the boot-CPU SGI check.
-    "armcpu-timer-intid=19",
-    "armcpu-self-ipi=1",
+    # S5z27: back to the exact S5z25 arguments (no armcpu-timer-intid or
+    # armcpu-self-ipi) while the same kernel keeps the selectable timer code.
     "debug=0x14e",
     "keepsym=1",
     "-v",
