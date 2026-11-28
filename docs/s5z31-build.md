@@ -1,10 +1,11 @@
 # S5z31: low-clock settles and CMD6 attribution
 
-Status: **host-qualified; not flashed.** S5z31 targets the S5z30 S1
-high-speed stop at `fst=3 frc=-11` while keeping the timer fix
-(`armcpu-timer-intid=19`). S5z30 is consumed: identification and the revert
-passed, but the speed entry timed out at 400 kHz. See
-`docs/s5z30-build.md`. Do not reboot or reflash S5z28, S5z29 or S5z30.
+Status: **flashed once (BOOT-only, p69); the single boot is pending and is
+started by the owner.** S5z31 targets the S5z30 S1 high-speed stop at
+`fst=3 frc=-11` while keeping the timer fix (`armcpu-timer-intid=19`). S5z30
+is consumed: identification and the revert passed, but the speed entry timed
+out at 400 kHz. See `docs/s5z30-build.md`. Do not reboot or reflash S5z28,
+S5z29 or S5z30.
 
 ## Why this rung
 
@@ -75,10 +76,10 @@ source and boot arguments do not change.
 | eMMC block | PASS: 47 scenarios, 35 mutation controls |
 | Kernel | `d3ca43d5…`, 51,982,336 bytes; audit `storage-abi-d3ca43d5dba824`; label `gta4l s5z26:` |
 | Fixed point | PASS; bootstrap audit `storage-abi-4ac60b24a1680e` produced `d3ca43d5…`; rebuild under the new audit reproduced it; ABI controls pass |
-| Legacy display gate | TBD |
-| Payload | TBD |
-| BOOT | TBD |
-| Preflight | TBD |
+| Legacy display gate | PASS in the preflight |
+| Payload | `bb7311b1…`, 83,886,080 bytes; seed `9f652bad…`; the six S5z25 args plus `armcpu-timer-intid=19` |
+| BOOT | `dafb74ad…`, 85,688,320 bytes; first 4 KiB `4b8780fa…` |
+| Preflight | 40/40 at rung `s5z31-owner-read` (HEAD `9e3d81a`), including `s5z31-kernel-label`, `s5z31-armcpu-timer` and `s5z31-seed` |
 
 ## How S5z31 decides
 
@@ -98,3 +99,29 @@ first 4 KiB `14a87894…`, after-image `ad7facb2…`, last partition block
 userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot
 `e3cbe583…`. One BOOT-only write, then the owner starts the single boot; the
 agent never reboots the tablet.
+
+## Device write (2026-11-28)
+
+Battery 100% (full, above the 60% floor). TWRP 3.7.1, userdata unmounted.
+
+- The read-only S5z30 close-out passed before the write: full p69
+  `500f5d7a…`, image `c886e2b5…`, first 4 KiB `14a87894…`, after-image
+  `ad7facb2…`, last partition block `575bebc5…`, RECOVERY `14e11370…`, EFS
+  `51fa824c…`, sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot
+  `5f14cb46…` and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 40/40 at HEAD `9e3d81a`; the report's BOOT hash
+  `dafb74ad…`, payload `bb7311b1…` and kernel `d3ca43d5…` matched the local
+  files.
+- Bridge and device staging hashed `dafb74ad…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `dafb74ad…`, first 4 KiB `4b8780fa…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `c3969d6d…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed. **The owner starts the single boot; the agent does not
+  reboot the tablet.**
+
+If it boots, watch `fst=`: `fst=0` means the settles fixed the S1 entry; a
+repeat `fst=3` now carries `hss=` and `hf=` to separate the pre-CMD6 CMD8
+from the readback CMD8.
