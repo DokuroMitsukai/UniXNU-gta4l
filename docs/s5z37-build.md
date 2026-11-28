@@ -1,0 +1,72 @@
+# S5z37: one sequential run in the verified read; print the bus width
+
+Status: **host-qualified; not flashed.** S5z37 is the last speed rung before
+touch. S5z36 proved the clocks hold and that the verified window read moves
+about 5.6 GB in 207 s (≈27 MB/s) through 425,648 requests, one CMD18 per
+~13 KiB. S5z37 keeps one nine-span run in the adapter and serves sequential
+requests from RAM, and adds the eMMC width state to the diagnostic line.
+Everything else is unchanged. S5z36 is consumed; do not boot or reflash it.
+
+## Why this rung
+
+S5z36's numbers rule out every other explanation:
+
+- **Two of eight cores idle** — no: `mhz2` is 1804 ×4 and 2015–2016 ×4.
+- **Thermal capping** — no: 37.6 °C.
+- **The card at 4-bit** — no: 5.6 GB in 206.7 s is 27.1 MB/s, faster than the
+  4-bit SDR 50 MHz ceiling (25 MB/s). The bus is at 8-bit-class width.
+- **Hashing** — no: `vr` hash 11 s + copy 4 s.
+
+What is left is **per-request cost**. The window path reads at most nine
+4 KiB spans per call (`GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS`), and the caller
+averages 3.2 spans, so the controller issues 425,648 CMD18 sequences for
+5.6 GB. At the measured 0.49 ms per call, about 100 s is command and DMA
+setup, not wire time.
+
+## Changes
+
+1. **`package/Gta4lEmmcBlock.cpp`:** a four-slot direct-mapped run cache and
+   a 16-entry run-history ring per window:
+   - a run is the nine-span verify buffer (36 KiB);
+   - a request inside a cached run is served from RAM with no I/O;
+   - a miss reads only the request itself, **except** when that run has been
+     seen before (hot), where the whole run is read so the requests that
+     follow it hit;
+   - random access never repeats a run, so it never pays for readahead, and
+     four slots cover the concurrent readers that queue on `verifyLock`;
+   - a run is clamped to the image end and to the core's `MAX_BLOCKS`;
+   - every copied span is still verified against its digest before the copy,
+     so a cache hit can only fail closed.
+2. **Width report:** `speedSummary()` exports the block's speed state under
+   `reportLock`, and the `gta4l s5z36:` line gains
+   `bw=<tried>/<width>/<fallback>/<verified>/<host-before>/<host-after>`.
+   This is the first boot that says whether the 8-bit attempt holds or fell
+   back to 4-bit.
+3. **No policy change:** deadline 480 s, sample 450 s, cpufreq, SPI-IPI,
+   seed, trust cache, display path and every other field stay as in S5z36.
+
+## How S5z37 decides
+
+- **`vr=` io falls (207 s → ~60–120 s):** the per-request cost was the
+  lever; the first frame should follow it down.
+- **`vr=` io flat:** the caller's pattern defeats the hot-run detection; the
+  number to check is `vr=` calls vs spans (a hit costs no io tick at all).
+- **`bw=…/8/0/1/…20`:** the 8-bit switch holds, as the throughput already
+  suggested.
+- **`bw=…/4/1/1/…02`:** the switch falls back; the `wfall` and `verified`
+  fields then point at the next rung's work, not this one's.
+- **A failed boot:** the run cache cannot corrupt data silently, because the
+  digest check still runs on every copied span; a wrong offset would stop
+  the read with a verification error instead.
+
+## Host verification
+
+| Check | Result |
+| --- | --- |
+| S5z37 gate | PASS: 23 needles + 5 structural controls (`test-gta4l-s5z37.py`) |
+| Verified-read harness | PASS: 32 scenarios, including a new interleaved two-stream run-cache scenario |
+| Kernel | `a8319bb3…`, 52,015,104 bytes; audit `out/gta4l/storage-abi-a8319bb3b3ca96`; fixed point PASS; `bw=` string present |
+| Payload | `2d4c3940…`, 83,886,080 bytes; `gta4l-deadline=480`, `gta4l-sample=450`, seed `9f652bad…` |
+| BOOT | `d909cb53…`, 85,688,320 bytes; first 4 KiB `f7d82a80…` |
+| Preflight | 45/45 at rung `s5z37-owner-read` (HEAD `bcfa660`), including `s5z37-readahead` |
+| Device | see the write record below |

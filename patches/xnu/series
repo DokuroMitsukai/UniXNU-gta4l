@@ -194,3 +194,8 @@ gta4l-s5z35-cpufreq.patch
 # the guessed vote decode in a new line, and the line adds the verified-read
 # phase split, the code-signing hasher time and three TSENS sensors.
 gta4l-s5z36-timing.patch
+# S5z37: one sequential run cache in the verified window read (nine-span
+# buffer) and the eMMC width state on the line (bw=). The read extends only
+# when a request starts where the previous one ended; every copied span is
+# still verified against its digest.
+gta4l-s5z37-readahead.patch

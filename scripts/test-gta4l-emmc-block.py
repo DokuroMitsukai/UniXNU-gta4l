@@ -2446,7 +2446,7 @@ VERIFY_MUTATIONS = [
      'write-refused'),
     ('accept-short-read',
      [('\t\t\tif ((result != kIOReturnSuccess) ||\n'
-       '\t\t\t    (actual != groupBytes)) {\n',
+       '\t\t\t    (actual != runBytes)) {\n',
        '\t\t\tif (result != kIOReturnSuccess) {\n')],
      'completion-skipped'),
     ('copy-before-verify',
@@ -3080,7 +3080,7 @@ def check_adapter_source():
     verified = verified_window_read(adapter)
     assert 'IOMemoryDescriptor::withAddress' not in verified and \
         'descriptor->prepare' not in verified and \
-        'ownerReadInto(verifiedSpan' in verified, \
+        'ownerReadInto(runBuffer' in verified, \
         'verified read must use the internal kernel-buffer read'
     assert 'spans[GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS]' not in verified and \
         'verifySpans[' in verified, \
@@ -3749,8 +3749,8 @@ def check_verify_adapter(compiler, cxx, temp):
         'verified-read scenarios failed:\n' + run.stdout + run.stderr)
     assert 'PASS gta4l verified read adapter' in run.stdout, run.stdout
     passes = run.stdout.count('PASS ')
-    assert passes == 32, f'expected 32 verified-read PASS lines, got {passes}'
-    print('PASS verified-read adapter: 31 scenarios against real runVerify '
+    assert passes == 33, f'expected 33 verified-read PASS lines, got {passes}'
+    print('PASS verified-read adapter: 32 scenarios against real runVerify '
           'and verifiedWindowRead')
     for name, replacements, scenario in VERIFY_MUTATIONS:
         mirror = temp / f'verify-{name}'

@@ -45,7 +45,7 @@ NEEDLES = [
     ('cfw-field', 'exec',
      '"cfw=%08x/%08x/%08x/%08x,%08x/%08x/%08x/%08x "'),
     ('vr-field', 'exec', '"vr=%llu/%llu/%llu/%llu/%llu cs=%llu/%llu "'),
-    ('temp-field', 'exec', '"t=%d/%d/%d"'),
+    ('temp-field', 'exec', '"t=%d/%d/%d bw='),
     ('ctl-word', 'exec', 'uint32_t gta4l_cpufreq_ctl[GTA4L_EPSS_DOMAINS];'),
     ('row-word', 'exec', 'uint32_t gta4l_cpufreq_row[GTA4L_EPSS_DOMAINS];'),
     ('state-word', 'exec',

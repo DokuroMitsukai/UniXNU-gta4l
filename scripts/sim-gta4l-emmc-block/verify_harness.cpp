@@ -1365,6 +1365,54 @@ scenario_bench(void)
 }
 
 static int
+scenario_run_cache(void)
+{
+	uint8_t os_buffer[8u * GTA4L_EMMC_BLOCK_BYTES];
+	uint8_t sys_buffer[8u * GTA4L_EMMC_BLOCK_BYTES];
+	IOReturn returned = kIOReturnError;
+	IOReturn completed = kIOReturnError;
+	IOByteCount actual = 0;
+	unsigned int round;
+	unsigned int index;
+	uint32_t calls_before;
+
+	CHECK(prepare_verify("gta4l-emmc-block=3 gta4l-emmc-windows=1 "
+	    "gta4l-emmc-verify=1") == 0);
+	CHECK(run_verify() == 0);
+	CHECK(open_windows() == 0);
+	calls_before = g_owner_calls;
+	/* Two interleaved sequential streams over the same run, three times.
+	 * The hot run must be read once and then served from the slot. */
+	for (round = 0; round < 3u; round++) {
+		for (index = 0; index < 6u; index++) {
+			CHECK(window_read(g_window_os, index * 8u, 8u,
+			    kIODirectionIn, os_buffer, &returned, &completed,
+			    &actual) == 0);
+			CHECK((returned == kIOReturnSuccess) &&
+			    (completed == kIOReturnSuccess) &&
+			    (actual == sizeof(os_buffer)));
+			CHECK(memcmp(os_buffer, g_fixture.image.data() +
+			    g_fixture.os_offset + index * 8u *
+			    GTA4L_EMMC_BLOCK_BYTES,
+			    sizeof(os_buffer)) == 0);
+			CHECK(window_read(g_window_systemos, index * 8u, 8u,
+			    kIODirectionIn, sys_buffer, &returned, &completed,
+			    &actual) == 0);
+			CHECK((returned == kIOReturnSuccess) &&
+			    (completed == kIOReturnSuccess) &&
+			    (actual == sizeof(sys_buffer)));
+			CHECK(memcmp(sys_buffer, g_fixture.image.data() +
+			    g_fixture.systemos_offset + index * 8u *
+			    GTA4L_EMMC_BLOCK_BYTES,
+			    sizeof(sys_buffer)) == 0);
+		}
+	}
+	/* Without hits this is 36 owner reads; the cache must collapse it. */
+	CHECK((g_owner_calls - calls_before) < 20u);
+	return 0;
+}
+
+static int
 scenario_completion_skipped(void)
 {
 	uint8_t buffer[GTA4L_EMMC_BLOCK_BYTES];
@@ -1462,6 +1510,7 @@ static const struct scenario g_scenarios[] = {
 	{ "vread-no-driver", scenario_vread_no_driver },
 	{ "vread-whole-writable", scenario_vread_whole_writable },
 	{ "bench", scenario_bench },
+	{ "run-cache", scenario_run_cache },
 	{ "completion-skipped", scenario_completion_skipped },
 	{ "owner-short", scenario_owner_short },
 	{ "owner-error", scenario_owner_error },
