@@ -1,7 +1,9 @@
 # S5z26: measure the boot and test the SM6115 timer PPI
 
-Status: **in preparation; not flashed.** S5z25 is consumed (live SpringBoard
-on 2026-11-28; see `docs/s5z25-build.md`). Do not reboot or reflash S5z25.
+Status: **flashed once (BOOT-only, p69); the single boot is pending.**
+S5z25 is consumed (live SpringBoard on 2026-11-28; see
+`docs/s5z25-build.md`). Do not reboot or reflash S5z25. The write is
+recorded under [Device write](#device-write).
 
 ## Why this rung
 
@@ -97,10 +99,38 @@ Unchanged: the S5z25 console-base mask, the 1 GiB seed `9f652bad…`, the 60 s
 ## Device gate
 
 Read-only S5z25 close-out first: full p69
-`05e92d32daffe30d7d810318f7835f1a4ab69b39106258b85ecc8fbebf80e634`, image
+`05e92d324affe30d7d810318f7835f1a4ab69b39106258b85ecc8fbebf80e634`, image
 `c42b94b8d775a26e54609646247e6ca73bca35fd5e66bb4ab7578ebec95ebd02`, first
 4 KiB `fe70a0ea483db802409712a1737f9378d44c4f60f533d3468cc4d80c03bd5d68`,
 after-image `ad7facb2…`, last partition block `575bebc5…`, RECOVERY
 `14e11370…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata manifest
 `3ddf4d4f…`, OS.vroot `5f14cb46…`, SystemOS.vroot `e3cbe583…`. Charge the
 tablet to at least 60% before the write.
+
+
+## Device write (2026-11-28)
+
+Authorized by the owner with broad permission; the 60% battery floor was
+overridden at the measured 56% (charging). TWRP 3.7.1, userdata unmounted.
+
+- The read-only S5z25 close-out passed before the write: full p69
+  `05e92d324affe30d7d810318f7835f1a4ab69b39106258b85ecc8fbebf80e634`, image
+  `c42b94b8…`, first 4 KiB `fe70a0ea…`, after-image `ad7facb2…`, last
+  partition block `575bebc5…`, RECOVERY `14e11370…`, EFS `51fa824c…`,
+  sec_efs `3a265d58…`, userdata manifest `3ddf4d4f…`, OS.vroot `5f14cb46…`
+  and SystemOS.vroot `e3cbe583…`.
+- Preflight passed 40/40 at HEAD `0780169…`; the report's BOOT hash
+  `8c7c4ca3…` and kernel `96457aee…` matched the local files.
+- Bridge and device staging hashed `8c7c4ca3…`; 20,920 blocks (85,688,320
+  bytes) written to p69 and synced.
+- Readback: image `8c7c4ca3…`, first 4 KiB `d4a92cb5…`, last image block
+  `0c78f1b7…`, after-image block `ad7facb2…`, last partition block
+  `575bebc5…`, full p69 `226c8808…` (the predicted image plus the read-only
+  device tail), protected partitions, userdata manifest and both vroots
+  unchanged.
+- Staging removed from the device and bridge. The single boot was started;
+  do not reflash S5z26 afterwards.
+
+The boot touchstones are `ti=19` with `n=` rising, `sgi=1/1`, `cl=` and the
+`st=` times, then the 2,400 s deadline panic (~40.5 minutes). Photograph
+SpringBoard when it appears and the deadline screen.
