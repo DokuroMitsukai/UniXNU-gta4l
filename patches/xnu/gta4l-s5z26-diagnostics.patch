@@ -77,7 +77,7 @@
 +		pct = (unsigned)((busy * 100) / total);
 +	}
 +	absolutetime_to_nanoseconds(mach_absolute_time(), &up_ns);
-+	__asm__ volatile("isb; mrs %0, cntv_ctl_el0" : "=r"(ctl));
++	__asm__ volatile("isb\n\tmrs %0, cntv_ctl_el0" : "=r"(ctl));
 +	__asm__ volatile("mrs %0, cntv_cval_el0" : "=r"(cval));
 +	__asm__ volatile("mrs %0, cntvct_el0" : "=r"(cnt));
 +	if (((ctl & 4) != 0) && (cval > cnt)) {

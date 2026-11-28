@@ -176,3 +176,10 @@ gta4l-s5z26-label.patch
 # appends SMP/GIC/IPI counters (smp=, f=, ib=, gt=, c1=) to the S5z26 line.
 gta4l-s5z32-smp-secondary.patch
 gta4l-s5z32-smp-diagnostics.patch
+# S5z34: fixes the dropped instructions behind the semicolon bug and adds the
+# per-core clock line. The Mach-O ARM64 assembler treats `;` inside an asm
+# template as a comment start, so the S5z26 probe's `isb; mrs %0, cntv_ctl_el0`
+# emitted only `isb`; that template now uses real newlines. The probe also
+# prints a second line, `gta4l s5z34: c=<timer1..7> mhz=<cpu0..7>`, from the
+# PMU-derived per-core clocks ArmCpu records at initCPU.
+gta4l-s5z34-clock-probe.patch

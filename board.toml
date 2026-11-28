@@ -164,6 +164,11 @@ kernel_args = [
     "armcpu-self-ipi=1",
     "armcpu-spi-ipi=1",
     "armcpu-spi-ipi-base=536",
+    # S5z34: read the effective per-core clock from PMCCNTR_EL0 against the
+    # 19.2 MHz timebase at initCPU and print `gta4l s5z34: ... mhz=`.
+    # Opt-in so a core that cannot enable the cycle counter is one payload
+    # argument away, not a kernel rebuild.
+    "armcpu-clock-probe=1",
     "debug=0x14e",
     "keepsym=1",
     "-v",
@@ -215,3 +220,21 @@ boot_partition_bytes = 100663296
 
 [package.defconfig]
 "ipados-17.7.11-21H461" = "gta4l_defconfig"
+
+# S5z34: the Tab A7 has no mechanical Home button, so the ADT declares the
+# physical buttons it does have and tells MobileGestalt/SpringBoard that this
+# device uses gesture unlock. Without this node SpringBoard reads the iPad7,1
+# home-button identity and the Lock Screen waits for a Home press that cannot
+# happen ("Press Home to Open"). `hold` is power, `voldown`/`volup` are the
+# volume rocker; no `menu` entry is declared.
+[adt.buttons]
+
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+
+[adt.buttons.u32]
+home-button-type = 2
