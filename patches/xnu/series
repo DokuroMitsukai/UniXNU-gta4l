@@ -159,3 +159,14 @@ gta4l-s5z24-label.patch
 # S5z24 to S5z25. The 1 GiB seed, boot args and every field are unchanged.
 gta4l-s5z25-console-base.patch
 gta4l-s5z25-label.patch
+
+# S5z26: boot-time measurement. The kernel patch records the first
+# SpringBoard image-activation tick and prints one bounded tm=/cl=/st= line
+# from the board display probe on the deadline and guard panics. The probe
+# provides the line (timer PPI delivery, boot-CPU SGI evidence, CPU load,
+# virtual-timer state, live GIC masks, first swap/retire). The label patch
+# moves the diagnostics from S5z25 to S5z26. The 1 GiB seed, console-base
+# mask, boot arguments except armcpu-timer-intid=19/armcpu-self-ipi=1 and
+# every existing field are unchanged.
+gta4l-s5z26-diagnostics.patch
+gta4l-s5z26-label.patch

@@ -1,0 +1,45 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5588,13 +5588,13 @@
+ 		    (gta4l_s5z22_snap_first.uptime ==
+ 		    gta4l_s5z22_snap_last.uptime)) {
+ 			snprintf(out, size,
+-			    "gta4l s5z25: dp=%s;enospc=%llu:%.12s;tf=%u", last,
++			    "gta4l s5z26: dp=%s;enospc=%llu:%.12s;tf=%u", last,
+ 			    (unsigned long long)__atomic_load_n(
+ 			    &gta4l_s5z22_enospc_count, __ATOMIC_RELAXED),
+ 			    gta4l_s5z22_enospc_name, cs_text_fixup_applied);
+ 		} else {
+ 			snprintf(out, size,
+-			    "gta4l s5z25: dp1=%s dp2=%s;enospc=%llu:%.12s;tf=%u",
++			    "gta4l s5z26: dp1=%s dp2=%s;enospc=%llu:%.12s;tf=%u",
+ 			    first, last,
+ 			    (unsigned long long)__atomic_load_n(
+ 			    &gta4l_s5z22_enospc_count, __ATOMIC_RELAXED),
+@@ -5611,7 +5611,7 @@
+ 		memcpy(&live.sv, &gta4l_s5z22_sv_live, sizeof(live.sv));
+ 		gta4l_s5z22_dp_format(last, sizeof(last), &live);
+ 		snprintf(out, size,
+-		    "gta4l s5z25: dp=%s;enospc=%llu:%.12s;tf=%u", last,
++		    "gta4l s5z26: dp=%s;enospc=%llu:%.12s;tf=%u", last,
+ 		    (unsigned long long)__atomic_load_n(
+ 		    &gta4l_s5z22_enospc_count, __ATOMIC_RELAXED),
+ 		    gta4l_s5z22_enospc_name, cs_text_fixup_applied);
+@@ -5632,7 +5632,7 @@
+ 	if (native_legacy_failure_detail != NULL) {
+ 		native_legacy_failure_detail(cf, sizeof(cf));
+ 	}
+-	snprintf(out, size, "gta4l s5z25: fa=%s xe=%s cf=%s", fa, xe, cf);
++	snprintf(out, size, "gta4l s5z26: fa=%s xe=%s cf=%s", fa, xe, cf);
+ }
+ 
+ static char gta4l_sig_last_name[32] = "none";
+@@ -10201,7 +10201,7 @@
+ 		snprintf(sbo, sizeof(sbo), "-/%s", sbo2);
+ 	}
+ 	snprintf(buffer, size,
+-	    "gta4l s5z25: %sup=%llu ready=%llu pid1=%s pb=%d "
++	    "gta4l s5z26: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+ 	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
+ 	    "ex=%llu/%llu xh=%llu "

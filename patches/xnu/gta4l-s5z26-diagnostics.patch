@@ -1,0 +1,134 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2206,6 +2206,7 @@
+ gta4l_note_image_start(struct image_params *imgp)
+ {
+ 	extern volatile uint64_t gta4l_sb_starts;
++	extern volatile uint64_t gta4l_s5z26_sb_ticks;
+ 	proc_t new_proc;
+ 
+ 	if (imgp->ip_new_thread == NULL) {
+@@ -2215,6 +2216,13 @@
+ 	if (new_proc != PROC_NULL &&
+ 	    strcmp(new_proc->p_name, "SpringBoard") == 0) {
+ 		__atomic_fetch_add(&gta4l_sb_starts, 1, __ATOMIC_RELAXED);
++		if (__atomic_load_n(&gta4l_s5z26_sb_ticks,
++		    __ATOMIC_RELAXED) == 0) {
++			uint64_t zero = 0, now = mach_absolute_time();
++			(void)__atomic_compare_exchange_n(
++			    &gta4l_s5z26_sb_ticks, &zero, now, 0,
++			    __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++		}
+ 	}
+ }
+ 
+@@ -5188,6 +5196,7 @@
+ volatile uint64_t gta4l_exit_code = 0;
+ char gta4l_exit_name[32] = "none";
+ volatile uint64_t gta4l_sb_starts = 0;
++volatile uint64_t gta4l_s5z26_sb_ticks = 0;
+ volatile uint64_t gta4l_sb_exits = 0;
+ volatile uint64_t gta4l_tramp_aborts = 0;
+ volatile int gta4l_sb_last_status = 0;
+@@ -10255,6 +10264,85 @@
+ 	    (unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts),
+ 	    ln, ls, bs, tl, sbo, brk);
+ }
++/* S5z26: boot-time measurement line. Timer PPI delivery, boot-CPU SGI
++ * evidence, cumulative CPU load, virtual-timer state, live GIC masks and the
++ * first SpringBoard/swap/retire uptimes. Printing only; it changes no
++ * verdict. The probe exports the stage timestamps. */
++void
++gta4l_s5z26_probe_line(char *out, size_t size)
++{
++	extern volatile uint32_t armcpu_timer_intid;
++	extern volatile uint32_t armcpu_gic_sample_enable;
++	extern volatile uint32_t armcpu_gic_sample_pending;
++	extern volatile uint32_t armcpu_gic_sample_active;
++	extern volatile uint64_t armcpu_timer_interrupts;
++	extern volatile uint64_t armcpu_ipi_sent;
++	extern volatile uint64_t armcpu_ipi_interrupts;
++	extern volatile uint64_t armcpu_spi_unhandled;
++	extern volatile uint32_t armcpu_spi_unhandled_id;
++	extern void armcpu_gic_sample(void);
++	extern volatile uint64_t native_legacy_first_swap_us;
++	extern volatile uint64_t native_legacy_first_retire_us;
++	extern volatile uint32_t native_legacy_swap_accepted_count;
++	extern volatile uint32_t native_legacy_transfer_calls;
++	extern volatile uint32_t native_legacy_retirement_calls;
++	extern volatile uint64_t native_legacy_vsync_sent;
++	struct processor;
++	extern struct processor *current_processor(void);
++	extern void processor_cpu_load_info(struct processor *,
++	    unsigned int *);
++
++	unsigned int ticks[4] = { 0, 0, 0, 0 };
++	uint64_t busy, idle, total, up_ns = 0, sb_ns = 0;
++	uint64_t ctl = 0, cval = 0, cnt = 0;
++	long long overdue = 0, sb = -1, sw = -1, rt = -1;
++	unsigned pct = 0;
++
++	/* ticks: user, system, idle, nice */
++	processor_cpu_load_info(current_processor(), ticks);
++	busy = (uint64_t)ticks[0] + (uint64_t)ticks[1] + (uint64_t)ticks[3];
++	idle = (uint64_t)ticks[2];
++	total = busy + idle;
++	if (total != 0) {
++		pct = (unsigned)((busy * 100) / total);
++	}
++	absolutetime_to_nanoseconds(mach_absolute_time(), &up_ns);
++	__asm__ volatile("isb; mrs %0, cntv_ctl_el0" : "=r"(ctl));
++	__asm__ volatile("mrs %0, cntv_cval_el0" : "=r"(cval));
++	__asm__ volatile("mrs %0, cntvct_el0" : "=r"(cnt));
++	if (((ctl & 4) != 0) && (cval > cnt)) {
++		overdue = (long long)((cval - cnt) * 1000 / 19200000ULL);
++	}
++	if (gta4l_s5z26_sb_ticks != 0) {
++		absolutetime_to_nanoseconds(gta4l_s5z26_sb_ticks, &sb_ns);
++		sb = (long long)(sb_ns / 1000000000ULL);
++	}
++	if (native_legacy_first_swap_us != 0) {
++		sw = (long long)(native_legacy_first_swap_us / 1000000ULL);
++	}
++	if (native_legacy_first_retire_us != 0) {
++		rt = (long long)(native_legacy_first_retire_us / 1000000ULL);
++	}
++	armcpu_gic_sample();
++	(void)snprintf(out, size,
++	    "gta4l s5z26: ti=%u n=%llu@%llus sgi=%llu/%llu spi=%llu/%u "
++	    "cl=%u%%/%llu tv=%llx/%lldms g=%x/%x/%x st=%lld/%lld/%lld "
++	    "x=%u/%u/%u v=%llu",
++	    armcpu_timer_intid,
++	    (unsigned long long)armcpu_timer_interrupts,
++	    (unsigned long long)(up_ns / 1000000000ULL),
++	    (unsigned long long)armcpu_ipi_sent,
++	    (unsigned long long)armcpu_ipi_interrupts,
++	    (unsigned long long)armcpu_spi_unhandled,
++	    armcpu_spi_unhandled_id, pct, (unsigned long long)total,
++	    (unsigned long long)ctl, overdue,
++	    armcpu_gic_sample_enable, armcpu_gic_sample_pending,
++	    armcpu_gic_sample_active, sb, sw, rt,
++	    native_legacy_swap_accepted_count, native_legacy_transfer_calls,
++	    native_legacy_retirement_calls,
++	    (unsigned long long)native_legacy_vsync_sent);
++}
++
+ void gta4l_panic_suffix(char *, size_t);
+ void
+ gta4l_panic_suffix(char *buffer, size_t size)
+@@ -10269,12 +10357,14 @@
+ 	char line[1280];
+ 	char faults[704];
+ 	char probe[1280];
++	char timer[320];
+ 
+ 	gta4l_deadline_context = 1;
+ 	gta4l_build_summary(line, sizeof(line));
+ 	gta4l_fault_line(faults, sizeof(faults));
+ 	gta4l_s5z22_probe_line(probe, sizeof(probe));
+-	panic("%s\n%s\n%s", probe, line, faults);
++	gta4l_s5z26_probe_line(timer, sizeof(timer));
++	panic("%s\n%s\n%s\n%s", probe, line, faults, timer);
+ }
+ #endif
+ 

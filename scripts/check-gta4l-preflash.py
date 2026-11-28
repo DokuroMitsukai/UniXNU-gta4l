@@ -112,7 +112,7 @@ if any(seed_args) and not all(seed_args):
                      '--seed-build-report together')
 rung = args.rung.lower()
 seed_rung = rung.startswith(('s5z5', 's5z6', 's5z7', 's5z8', 's5z9', 's5z10', 's5z11',
-                             's5z12', 's5z13', 's5z14', 's5z15', 's5z16', 's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25'))
+                             's5z12', 's5z13', 's5z14', 's5z15', 's5z16', 's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25', 's5z26'))
 if rung.startswith('s5z4') and not all(seed_args):
     raise SystemExit('S5z4 requires the seed metadata gate')
 skip_args = (args.skip_setup_additions, args.skip_setup_base_seed,
@@ -131,11 +131,11 @@ gates.append(run('census-bounded-walk-runtime', [
 gates.append(run('census-owner-runtime', [
     sys.executable, '-B', 'scripts/test-gta4l-census-owner.py', '--require']))
 if rung.startswith(('s5z11', 's5z12', 's5z13', 's5z14', 's5z15', 's5z16',
-                     's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25')):
+                     's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25', 's5z26')):
     if not (args.source_manifest and args.payload_report):
         raise SystemExit('S5z11-S5z20 requires --source-manifest and '
                          '--payload-report')
-    prefix = next((name for name in ('s5z25', 's5z24', 's5z23', 's5z22', 's5z21', 's5z20', 's5z19', 's5z18', 's5z17', 's5z16', 's5z15', 's5z14',
+    prefix = next((name for name in ('s5z26', 's5z25', 's5z24', 's5z23', 's5z22', 's5z21', 's5z20', 's5z19', 's5z18', 's5z17', 's5z16', 's5z15', 's5z14',
                                       's5z13', 's5z12', 's5z11')
                    if rung.startswith(name)), 's5z11')
     label_name = ('s5z22' if prefix == 's5z23' else
@@ -147,23 +147,27 @@ if rung.startswith(('s5z11', 's5z12', 's5z13', 's5z14', 's5z15', 's5z16',
     if prefix == 's5z23':
         print('NOTE s5z23 reuses the s5z22 kernel and label')
     gates.append({'name': f'{prefix}-kernel-label', 'pass': label_ok, 'tail': []})
-    if prefix in ('s5z25',):
+    if prefix in ('s5z26',):
+        gates.append(run('s5z26-armcpu-timer', [
+            sys.executable, '-B', 'scripts/test-gta4l-s5z26.py',
+            '--tree', str(TREE / '.cache/xnu-work'), '--require']))
+    if prefix in ('s5z25', 's5z26'):
         gates.append(run('s5z25-console-base', [
             sys.executable, '-B', 'scripts/test-gta4l-console-base.py',
             '--source', str(TREE / '.cache/xnu-work'), '--require']))
-    if prefix in ('s5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25'):
+    if prefix in ('s5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25', 's5z26'):
         gates.append(run('transfer-reason-runtime', [
             sys.executable, '-B', 'scripts/test-gta4l-transfer-reason.py',
             '--require']))
-    if prefix in ('s5z21', 's5z22', 's5z23', 's5z24', 's5z25'):
+    if prefix in ('s5z21', 's5z22', 's5z23', 's5z24', 's5z25', 's5z26'):
         hook_args = [sys.executable, '-B', 'scripts/check-gta4l-exit-hook.py',
             '--kernel', str(args.kernel),
             '--json', str(args.out.with_suffix('.exit-hook.json'))]
-        if prefix in ('s5z22', 's5z23', 's5z24', 's5z25'):
+        if prefix in ('s5z22', 's5z23', 's5z24', 's5z25', 's5z26'):
             for site in ('exit', 'dp', 'mutation', 'probe'):
                 hook_args += ['--require', site]
         gates.append(run('exit-hook-call', hook_args))
-        if prefix in ('s5z22', 's5z23', 's5z24', 's5z25'):
+        if prefix in ('s5z22', 's5z23', 's5z24', 's5z25', 's5z26'):
             fixup_args = [sys.executable, '-B', 'scripts/check-gta4l-text-fixups.py',
                 '--board', 'board.toml', '--payload', str(args.payload),
                 '--json', str(args.out.with_suffix('.text-fixups.json'))]
@@ -186,21 +190,21 @@ if rung.startswith(('s5z11', 's5z12', 's5z13', 's5z14', 's5z15', 's5z16',
     gates.append(run('census-hints-runtime', [
         sys.executable, '-B', 'scripts/test-gta4l-census-hints.py',
         '--source', str(tree_source), '--require']))
-    if prefix in ('s5z12', 's5z13', 's5z14', 's5z15', 's5z16', 's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25'):
+    if prefix in ('s5z12', 's5z13', 's5z14', 's5z15', 's5z16', 's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25', 's5z26'):
         gates.append(run('census-owner-writes-runtime', [
             sys.executable, '-B', 'scripts/test-gta4l-owner-writes.py',
             '--source', str(tree_source), '--require']))
         gates.append(run('seed-growth-self-test', [
             sys.executable, '-B', 'scripts/test-gta4l-seed-growth.py']))
-    if prefix in ('s5z14', 's5z15', 's5z16', 's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25'):
+    if prefix in ('s5z14', 's5z15', 's5z16', 's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25', 's5z26'):
         gates.append(run('owner-n1-runtime', [
             sys.executable, '-B', 'scripts/test-gta4l-owner-n1.py',
             '--source', str(tree_source), '--require']))
-    if prefix in ('s5z16', 's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25'):
+    if prefix in ('s5z16', 's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25', 's5z26'):
         gates.append(run('bsd-counts-runtime', [
             sys.executable, '-B', 'scripts/test-gta4l-bsd-counts.py',
             '--source', str(tree_source)]))
-    if prefix in ('s5z13', 's5z14', 's5z15', 's5z16', 's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25'):
+    if prefix in ('s5z13', 's5z14', 's5z15', 's5z16', 's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25', 's5z26'):
         gates.append(run('stack-frames', [
             sys.executable, '-B', 'scripts/check-gta4l-stack-frames.py',
             '--kernel', str(args.kernel),
@@ -237,7 +241,7 @@ if rung.startswith('s5z8'):
         '--source', str(TREE / '.cache/xnu-work'), '--require']))
 if seed_rung:
     skip_json = args.out.with_suffix('.skip-setup.json')
-    if rung.startswith(('s5z23', 's5z24', 's5z25')):
+    if rung.startswith(('s5z23', 's5z24', 's5z25', 's5z26')):
         if args.seed_variant_manifest is None:
             raise SystemExit('S5z23 requires --seed-variant-manifest')
         gates.append(run(f'{prefix}-seed', [
@@ -263,7 +267,7 @@ if seed_rung:
         '--require']))
 seed_json = None
 skip_json = None
-if seed_rung and not rung.startswith(('s5z23', 's5z24', 's5z25')):
+if seed_rung and not rung.startswith(('s5z23', 's5z24', 's5z25', 's5z26')):
     skip_json = args.out.with_suffix('.skip-setup.json')
 if rung.startswith('s5z4'):
     seed_json = args.out.with_suffix('.seed.json')
