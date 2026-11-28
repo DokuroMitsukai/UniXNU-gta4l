@@ -1,13 +1,25 @@
 # S5z33: all eight cores on the same kernel
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** S5z33 keeps the S5z32 kernel `f10c794b…` and changes
-only the payload argument `cpus=4` → `cpus=8`, so the four A73 cores
-(`0x100..0x103`) join the four A53 cores. S5z32 is consumed: all four A53
-cores ran (`smp=3/1:07770000 f=00000000`), native SGIs are dropped
-(`ib=536/0`), and the first retired frame moved from 635 s to 429 s
+Status: **consumed (one owner boot, 900 s deadline).** All eight cores ran
+(`smp=7/1:07777777 f=00000000`) but the Lock Screen was **not** faster: the
+first retired frame came at 450 s (7.5 min) against S5z32's 429 s (7.15 min)
+on four cores, and `ready=171` moved only from 167. The extra four A73 cores
+added nothing measurable, so the boot is not core-starved. S5z33 keeps the
+S5z32 kernel `f10c794b…` and changes only the payload argument `cpus=4` →
+`cpus=8`, so the four A73 cores (`0x100..0x103`) join the four A53 cores.
+S5z32 is consumed: all four A53 cores ran (`smp=3/1:07770000 f=00000000`)
+with `ib=536/0`, and the first retired frame moved from 635 s to 429 s
 (7.15 min). See `docs/s5z32-build.md`. Do not reboot or reflash
-S5z28–S5z32.
+S5z28–S5z33.
+
+**Post-boot audit correction (2026-11-28):** `ib=536/0` is not evidence that
+SM6115 drops native SGIs. The probe's `__asm__ volatile ("dsb ishst; msr
+icc_sgi1r_el1, %0; isb")` emitted only `dsb ishst`, because the Mach-O ARM64
+assembler treats `;` as a comment. The disassembly of `kernel.macho` confirms
+it, and the same bug dropped `mrs cntv_ctl_el0` (`tv=3b9aca00`), `mrs
+cntvct_el0` (`waitClear` timing), the `msr daifset/daif` in the probe, and
+several `isb`/`dsb sy` barriers. `ArmCpu.cpp` also had `isb; mrs
+cntvct_el0` in `counter()`. S5z34 fixes every site and re-measures.
 
 ## Why this rung
 
@@ -93,3 +105,71 @@ Battery 96% (charging, above the 60% floor). TWRP 3.7.1, userdata unmounted.
   reboot the tablet.**
 
 At the 900 s deadline check `smp=7/1:07777777 f=00000000`, `c1=` and `st=`.
+
+## Boot result (2026-11-28, 900 s deadline, owner photo)
+
+S5z33 is consumed. The single boot reached the Lock Screen and fired the
+900 s deadline at `up=935 ready=171`:
+
+```
+gta4l s5z26: dp=95/2590935s:28/0;1@10398s:e0:fa02/4/0/660/fd3;sv=2:
+  475:17@211s,475:17@211s;enospc=0;-;tf=5
+gta4l s5z26: up=935 ready=171 pid1=launchd pb=1 ram=2714/25279/0
+  emmc=422370 vrfy=1358562 np=256 bad=0 sr=1/3/0/0/54 union=1/14809021
+  ex=3/624 xh=413 ns=1/2/8/9/o=0/13/0/0/198 s2=Kaleidoscope/359/11
+  j=0/0/0/-1/none mem=2689/198673/0 ml=32 pg=82298/84604/2198
+  m0=602/2518/78838/0 a=11111 m1=2/1/S w=2/1/S,2/1/S l=none
+  dsp=10/0/1/1/1/1/0 1200x2000 s0/1 sw=2476/0/1 p26/0 w13/13/0 f13
+  v0/60/0/0/0/1/0 x0/9600000/13 c=12/0 n=8 ...
+  oo=4 aks=3/0/0/192/2089/81 f31=172:profiled/18/e00002c7
+  w=30/0/9/0 u=188/2088/31 pres=cd1/la1/cs1/loc0/ids0/kbd1
+  data=262144/156940/156940 owner-root: trust=1 apple=80 decision=1
+  accepted=1 ro=1 drv=online=1 win=2 errors=0 recov=0 offline=0 mount=1
+  abn4=ProactiveSha/383/9/15/0;Kaleidoscope/359/11/2/b
+  lc=-/- lw=-/- lo=- tramp=0 ln=g/-/- ls=g/g/1709
+  bs=c368:3/0,c375:2/0,c75:1/0;r=0;o=0;e=-
+  tl=687:-/770:-/852:- sbo=-/- brk=SB:none;LA:none;X:none
+gta4l s5z26: fa=- xe=- cf=-
+gta4l s5z26: ti=19 n=308649@935s sgi=810860/808515 spi=0/0
+  cl=38%/93303 tv=3b9aca00/0ms g=800ff/8200000/0 st=177/449/450
+  x=13/13/13 v=0 smp=7/1:07777777 f=00000000 ib=536/0 gt=7904f4
+  c1=55680/43995/38400 @kern_exec.c:10392
+```
+
+| Metric | S5z31 (1 CPU) | S5z32 (4 CPU) | S5z33 (8 CPU) |
+| --- | ---: | ---: | ---: |
+| `ready=` | 166 | 167 | 171 |
+| First frame (`st[2]`) | 635 s | 429 s | **450 s** |
+| SpringBoard → frame | 459 s | 255 s | 279 s |
+| `n=` at deadline | 443,723 | 251,551 | 308,649 |
+| `sgi=` | 0/0 | 618,509/617,041 | 810,860/808,515 |
+| `emmc=` / `vrfy=` | 405,935 / 1,336,437 | 403,896 / 1,318,057 | 422,370 / 1,358,562 |
+| Data free | ~646 MiB | ~629 MiB | ~613 MiB |
+
+- **All eight cores ran:** `smp=7/1:07777777`, no `f=` failures. The four
+  A73 cores entered `initCPU` and their GIC redistributors initialized.
+- **No speedup:** 8 cores is 21 s slower than 4 cores on one sample. The
+  kernel phase (`ready`) and the SpringBoard-to-frame phase both stalled,
+  so more cores are not the lever. The remaining time is I/O and
+  single-threaded work, not parallelism.
+- **The `ib=536/0` reading is invalid.** The SGI self-probe never executed
+  `msr icc_sgi1r_el1`; see the audit correction above. Native-SGI support
+  on SM6115 is therefore still unmeasured, and all `sgi=` traffic went
+  through the distributor-MMIO SPI path.
+- **Storage, trust and space stay clean:** `emmc=422370`,
+  `vrfy=1358562`, `bad=0 errors=0 recov=0 offline=0 enospc=0`, `fa=-`,
+  `xe=-`, `brk=none`, `j=0`. Cumulative verified traffic by `up=935 s` was
+  1,358,562 × 4 KiB ≈ 5.56 GB.
+- **New abnormal exit:** `abn4`/`s2` name `Kaleidoscope/359/11`
+  (SIGSEGV, wallpaper/poster process). S5z32 named `com.apple.mo…/277/9`.
+  The Lock Screen was unaffected; watch it in later rungs.
+- `tv=3b9aca00` is the uninitialized `ctl` value from the dropped
+  `mrs cntv_ctl_el0`, now explained and scheduled for the S5z34 fix.
+- The Clock shows November 25 8:26; the RTC is not synced. Cosmetic.
+
+## Conclusion
+
+SMP is functionally complete at 8/8 cores and no further core count is
+worth an image. S5z34 therefore fixes the dropped-instruction bug, measures
+the real per-core clock and the real native-SGI result, and switches the
+Lock Screen to swipe-up so the port stops needing a Home button.
