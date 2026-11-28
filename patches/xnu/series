@@ -189,3 +189,8 @@ gta4l-s5z34-clock-probe.patch
 # gta4l-cpufreq=1. The S5z34 line gains cf=<index>/<vote-MHz> per cluster and
 # now=<current core MHz>, and the second line starts on its own row.
 gta4l-s5z35-cpufreq.patch
+# S5z36: measurement rung. Each core re-samples its PMU clock at the first
+# timer interrupt after the frequency write (mhz2=), the raw EPSS words replace
+# the guessed vote decode in a new line, and the line adds the verified-read
+# phase split, the code-signing hasher time and three TSENS sensors.
+gta4l-s5z36-timing.patch

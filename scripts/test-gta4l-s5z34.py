@@ -36,7 +36,7 @@ NEEDLES = [
     ('cpu-eoi-barrier', 'cpu', 'msr icc_eoir1_el1, %0\\n\\tisb'),
     ('cpu-igrpen-barrier', 'cpu', 'msr icc_igrpen1_el1, %0\\n\\tdsb sy\\n\\tisb'),
     ('cpu-clock-probe', 'cpu', 'static void measureCoreClock (uint32_t core)'),
-    ('cpu-clock-call', 'cpu', 'if (clockProbe != 0) { measureCoreClock (logicalId); }'),
+    ('cpu-clock-call', 'cpu', 'if (clockProbe != 0) { gClockProbe = true; measureCoreClock (logicalId); }'),
     ('cpu-clock-arg', 'cpu', 'PE_parse_boot_argn ("armcpu-clock-probe"'),
     ('cpu-pmccntr', 'cpu', 'mrs %0, pmccntr_el0'),
     ('cpu-pmcnten', 'cpu', 'msr pmcntenset_el0, %0\\n\\tisb'),

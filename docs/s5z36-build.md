@@ -1,0 +1,93 @@
+# S5z36: measure the post-write clocks, the read phase and the thermal state
+
+Status: **host-qualified; not flashed.** S5z36 changes no policy. It makes the
+single S5z35 boot explain itself: every core re-samples its clock after the
+frequency write, the raw `qcom,cpufreq-hw` words replace the guessed vote
+decode, the verified-read path splits its time into lock wait, transport,
+hashing and copy, the code-signing hasher reports its own times, and three
+TSENS sensors give the die temperature. The diagnostic deadline drops from
+600 to 480 s and the early sample from 570 to 450 s. S5z35 is consumed; do not
+boot or reflash it. See `docs/s5z35-build.md`.
+
+## Why this rung
+
+S5z35 proved the clock lever (first frame 453 → 348 s) but left three
+questions open, and the owner allows two more speed boots before touch:
+
+1. **The A73 cluster's post-write clock is unmeasured.** `mhz=1305…/300…` is
+   sampled in `initCPU`, before `gta4l_cpufreq_init()` runs. `now=1764` only
+   covers the boot CPU (an A53).
+2. **`cf=7/2995,8/2995` is a wrong decode.** Both domains report the same
+   impossible 2995 MHz, so the low ten bits of `0x704` are not a 19.2 MHz
+   multiplier here. The s5z36 line prints the control word, the chosen LUT
+   row, the perf-state readback and the current vote as raw hex.
+3. **`ready` fell only 12 % for a 35 % clock rise**, so the kernel phase is
+   eMMC transfer plus verified-read hashing, not CPU. The new counters say
+   which part dominates before S5z37 picks a lever.
+
+## Changes
+
+1. **ArmCpu (component, local):** `armcpu_clock_rearm`, a per-core mask and
+   `armcpu_core_mhz2[8]`. `measureCoreClockInto()` takes the destination, so
+   the initCPU baseline in `armcpu_core_mhz` stays intact. The timer branch of
+   the interrupt handler takes one ~1 ms PMU sample per core the first time it
+   runs after the rearm, gated by `armcpu-clock-probe=1`.
+2. **`patches/xnu/gta4l-s5z36-timing.patch`:**
+   - `gta4l_cpufreq_init()` records `ctl` (`0x0`), the chosen LUT row, the
+     perf-state readback (`0x920`) and the raw vote (`0x704`) per domain, and
+     sets the rearm as its last act, after both writes.
+   - `gta4l_tsens_decic()` reads the TSENS v2 monitor TM block at
+     `0x04411000`; `Sn_STATUS` at `0xA0 + 4*n` carries a 12-bit deci-Celsius
+     value and the VALID bit (21). The line prints the A53 cluster (sensor
+     12), the A73 pair (10) and the display (14); an invalid sensor prints
+     `-1`.
+   - New line after the S5z34 line:
+     `gta4l s5z36: mhz2=<8 clocks> cfw=<4 words> per domain vr=<calls>/<lock>/<io>/<hash>/<copy> ms cs=<read>/<hash> ms t=<s12>/<s10>/<s14>`.
+     The S5z34 line now advances the offset so both lines survive.
+   - The timer buffer grows from 640 to 1024 bytes.
+3. **`package/Gta4lEmmcBlock.cpp`:** four CNTVCT tick counters around the
+   verify lock, the transport read, `vr_verify_block()` and the copy into the
+   caller's buffer, plus a call counter, exported through
+   `native_gta4l_emmc_verify_times()`. Host builds return 0 ticks.
+4. **Payload:** `gta4l-deadline=480`, `gta4l-sample=450`. Every other
+   argument, the seed `9f652bad…`, the trust cache and the display path are
+   unchanged.
+
+## How S5z36 decides
+
+- **`mhz2≈1804/…/2016`:** both clusters really run their top rows and the
+  remaining time is I/O; S5z37 goes to the verified-read path.
+- **`mhz2` still low on the A73s:** the write is accepted but not applied
+  (power/clock controller), and S5z37 fixes the cluster-1 path.
+- **`vr=` hash time dominates:** the per-span SHA-384 check is the lever.
+- **`vr=` lock wait dominates:** cores queue on the single `verifyLock`;
+  S5z37 releases it across reads/hashes.
+- **`vr=` io time dominates:** the transport is the lever (bigger requests,
+  not HS200).
+- **`cs=` large:** code-signature hashing of the shared cache is a separate
+  path S5z37 can treat on its own.
+- **`t=` near 1000 (100 °C) or an invalid sensor:** the top rows may be
+  thermally capped; S5z37 then drops a row instead of chasing the clock.
+
+## Host verification
+
+| Check | Result |
+| --- | --- |
+| S5z36 gate | PASS: 36 needles + 3 structural controls (`test-gta4l-s5z36.py`) |
+| S5z35 / S5z34 gates | PASS; the S5z34 clock-call needle now includes the `gClockProbe` flag |
+| Block host test | PASS: 47 scenarios, 35 mutation controls (`test-gta4l-emmc-block.py`) |
+| Kernel | `8875308c…`, 51,998,720 bytes; audit `out/gta4l/storage-abi-8875308c60f935`; fixed point PASS against the block-final sources; `gta4l s5z36:` string present |
+| Payload | `803c4978…`, 83,886,080 bytes; line carries `gta4l-deadline=480` and `gta4l-sample=450`; seed `9f652bad…`, trust `7416ca4f…` |
+| BOOT | `9e17bcfa…`, 85,688,320 bytes; first 4 KiB `8a206c2d…` |
+| Preflight | 44/44 at rung `s5z36-owner-read` (HEAD `f87ab7b`), including `s5z34-instructions`, `s5z35-cpufreq`, `s5z36-timing`, `s5z36-kernel-label`, `s5z36-armcpu-timer`, `s5z36-smp-wiring` and `s5z36-seed` |
+
+An earlier build (`cb8f380e…`) carried the first shape of the block
+instrumentation; the hash/copy timers were reshaped to keep the existing
+source-mutation controls intact and the final kernel is `8875308c…`.
+
+## Device gate
+
+Read-only S5z35 close-out first (full p69 `66372833…`, image `a0857ac4…`,
+first 4 KiB `0085388d…`, boundaries, RECOVERY/EFS/sec_efs, manifest and both
+vroots). One BOOT-only write, then the owner starts the single boot; the agent
+never reboots the tablet.

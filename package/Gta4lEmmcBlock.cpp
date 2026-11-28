@@ -79,6 +79,31 @@ extern "C" const struct vr_crypto vr_xnu_crypto;
 volatile uint64_t gta4l_emmc_verify_spans = 0;
 volatile uint64_t gta4l_emmc_verify_bytes = 0;
 
+/* S5z36: where the verified-read phase spends its time. One counter per
+ * phase, in 19.2 MHz CNTVCT ticks: the verifyLock wait, the transport read,
+ * the per-span SHA-384 verification and the copy into the caller's buffer.
+ * The three phases dominate verifiedWindowRead, so their sum is the phase
+ * total; calls counts the parent requests that entered it. */
+volatile uint64_t gta4l_emmc_verify_calls = 0;
+volatile uint64_t gta4l_emmc_verify_lock_ticks = 0;
+volatile uint64_t gta4l_emmc_verify_io_ticks = 0;
+volatile uint64_t gta4l_emmc_verify_hash_ticks = 0;
+volatile uint64_t gta4l_emmc_verify_copy_ticks = 0;
+
+/* Host tests run on a machine without CNTVCT; there the counters stay 0 and
+ * the adapters still compile unchanged. */
+static inline uint64_t
+gta4l_verify_ticks(void)
+{
+#ifdef GTA4L_EMMC_BLOCK_HOST_TEST
+	return 0;
+#else
+	uint64_t value;
+	__asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(value));
+	return value;
+#endif
+}
+
 /* S5j: parent (caller) read requests per window. Counts are cumulative and
  * approximate under concurrency; they store no content. */
 struct gta4l_window_activity {
@@ -188,6 +213,20 @@ native_gta4l_emmc_activity(uint64_t *requests, uint64_t *blocks)
 
 /* S5i: verify spans versus all core reads, plus the repeated-LBA sketch.
  * Lock-free reads; the sketch is approximate under concurrency. */
+/* S5z36: verified-read phase times in CNTVCT ticks. */
+extern "C" void
+native_gta4l_emmc_verify_times(uint64_t out[5])
+{
+	if (out == nullptr) {
+		return;
+	}
+	out[0] = gta4l_emmc_verify_calls;
+	out[1] = gta4l_emmc_verify_lock_ticks;
+	out[2] = gta4l_emmc_verify_io_ticks;
+	out[3] = gta4l_emmc_verify_hash_ticks;
+	out[4] = gta4l_emmc_verify_copy_ticks;
+}
+
 extern "C" void
 native_gta4l_emmc_activity2(uint64_t *verify_spans, uint64_t *verify_bytes,
     uint64_t *repeat, uint64_t *last_lba, uint64_t *hot_lba,
@@ -12273,7 +12312,14 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 		*status = kIOReturnBadArgument;
 		return true;
 	}
-	IOLockLock(verifyLock);
+	{
+		uint64_t wait_start = gta4l_verify_ticks();
+
+		IOLockLock(verifyLock);
+		__atomic_fetch_add(&gta4l_emmc_verify_lock_ticks,
+		    gta4l_verify_ticks() - wait_start, __ATOMIC_RELAXED);
+	}
+	__atomic_fetch_add(&gta4l_emmc_verify_calls, 1, __ATOMIC_RELAXED);
 	if (state->ready == 0u) {
 		IOLockUnlock(verifyLock);
 		*status = kIOReturnNoMedia;
@@ -12319,14 +12365,23 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 			IOReturn result;
 			UInt64 actual = 0;
 
-			if (!windowOwner->ownerReadInto(verifiedSpan, groupBytes,
-			    windowBaseBlock + groupStart /
-			    GTA4L_EMMC_BLOCK_BYTES,
-			    groupBytes / GTA4L_EMMC_BLOCK_BYTES,
-			    &result, &actual)) {
-				IOLockUnlock(verifyLock);
-				*status = kIOReturnNoMemory;
-				return true;
+			{
+				uint64_t io_start = gta4l_verify_ticks();
+				bool io_done = windowOwner->ownerReadInto(verifiedSpan,
+				    groupBytes, windowBaseBlock + groupStart /
+				    GTA4L_EMMC_BLOCK_BYTES,
+				    groupBytes / GTA4L_EMMC_BLOCK_BYTES,
+				    &result, &actual);
+
+				__atomic_fetch_add(
+				    &gta4l_emmc_verify_io_ticks,
+				    gta4l_verify_ticks() - io_start,
+				    __ATOMIC_RELAXED);
+				if (!io_done) {
+					IOLockUnlock(verifyLock);
+					*status = kIOReturnNoMemory;
+					return true;
+				}
 			}
 			if ((result != kIOReturnSuccess) ||
 			    (actual != groupBytes)) {
@@ -12344,7 +12399,17 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 				    *status)) {
 					uint32_t retryCount;
 
-					IOLockLock(verifyLock);
+					{
+						uint64_t retry_start =
+						    gta4l_verify_ticks();
+
+						IOLockLock(verifyLock);
+						__atomic_fetch_add(
+						    &gta4l_emmc_verify_lock_ticks,
+						    gta4l_verify_ticks() -
+						    retry_start,
+						    __ATOMIC_RELAXED);
+					}
 					if (state->ready == 0u) {
 						IOLockUnlock(verifyLock);
 						*status = kIOReturnNoMedia;
@@ -12370,6 +12435,7 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 			uint64_t spanOffset;
 			uint64_t copyStart;
 			uint64_t copyEnd;
+			uint64_t phase_start;
 			uint8_t *spanData;
 
 			spanOffset = verifySpans[index].start - groupStart;
@@ -12381,6 +12447,7 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 				return true;
 			}
 			spanData = verifiedSpan + spanOffset;
+			phase_start = gta4l_verify_ticks();
 			if (vr_verify_block(&state->view,
 			    verifySpans[index].start /
 			    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES,
@@ -12394,6 +12461,9 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 				    *status);
 				return true;
 			}
+			__atomic_fetch_add(&gta4l_emmc_verify_hash_ticks,
+			    gta4l_verify_ticks() - phase_start,
+			    __ATOMIC_RELAXED);
 			__atomic_fetch_add(&gta4l_emmc_verify_spans, 1,
 			    __ATOMIC_RELAXED);
 			__atomic_fetch_add(&gta4l_emmc_verify_bytes,
@@ -12421,6 +12491,7 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 				*status = kIOReturnBadArgument;
 				return true;
 			}
+			phase_start = gta4l_verify_ticks();
 			if (buffer->writeBytes((IOByteCount)(copyStart - start),
 			    spanData + (copyStart - verifySpans[index].start),
 			    (IOByteCount)(copyEnd - copyStart)) !=
@@ -12429,6 +12500,9 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 				*status = kIOReturnNoMemory;
 				return true;
 			}
+			__atomic_fetch_add(&gta4l_emmc_verify_copy_ticks,
+			    gta4l_verify_ticks() - phase_start,
+			    __ATOMIC_RELAXED);
 		}
 		groupFirst = groupLast + 1u;
 	}
