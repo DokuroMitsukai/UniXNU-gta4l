@@ -1511,6 +1511,7 @@ def main() -> int:
              '\t\t}\n'
              '\t\treturn GTA4L_EMMC_ERR_CARD_STATUS;\n'
              '\t}\n'
+             '\t(void)gta4l_emmc_wait_busy_release(host);\n'
              '\trc = gta4l_emmc_wait_tran(host);\n',
              '\tif (0) {\n'
              '\t\thost->card_status = response[0];\n'
@@ -1571,10 +1572,16 @@ def main() -> int:
              '\t\t\treturn GTA4L_EMMC_ERR_DEADLINE;\n'
              '\t\t}\n'
              '\t\tstate = gta4l_emmc_read32(host, '
-             'GTA4L_EMMC_SPACE_SDHCI,\n',
+             'GTA4L_EMMC_SPACE_SDHCI,\n'
+             '\t\t    GTA4L_EMMC_REG_PRESENT_STATE);\n'
+             '\t\tif ((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |\n'
+             '\t\t    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) {\n',
              '\tfor (index = 0; index < iterations; index++) {\n'
              '\t\tstate = gta4l_emmc_read32(host, '
-             'GTA4L_EMMC_SPACE_SDHCI,\n',
+             'GTA4L_EMMC_SPACE_SDHCI,\n'
+             '\t\t    GTA4L_EMMC_REG_PRESENT_STATE);\n'
+             '\t\tif ((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |\n'
+             '\t\t    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) {\n',
              'Gta4lEmmc.c', (), 'recover-deadline-inhibit'),
             ('deadline-tran-wrong-code',
              '\tfor (index = 0; index < iterations; index++) {\n'

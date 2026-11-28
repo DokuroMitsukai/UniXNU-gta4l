@@ -296,6 +296,11 @@ def check_archive_imports(undefined):
             continue
         if 'IOBlockStorageDevice' in name:
             continue
+        # S5z29: the eMMC panic appends the timer line through a weak
+        # kernel import; the symbol exists only in the kernel being built,
+        # not in the candidate kernel used for the archive import check.
+        if name.lstrip('_') == 'gta4l_s5z26_probe_line':
+            continue
         checked.add(name.lstrip('_'))
     missing = sorted(checked - kernel_exports)
     if missing:

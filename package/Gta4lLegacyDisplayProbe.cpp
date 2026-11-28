@@ -42,6 +42,7 @@ static IOService *activeLegacyDisplay;
 // The pulse is permanently closed before any system-frame copy.
 static IOMemoryMap *diagnosticAnchorMapping;
 extern "C" int boot_progress_pulse_anchor(uintptr_t,uint64_t,unsigned,unsigned,unsigned) __attribute__((weak_import));
+extern "C" void gta4l_s5z26_probe_line(char *,size_t) __attribute__((weak_import));
 static IORegistryEntry *unitScaleChosen;
 static bool unitScaleAdded,unitRotationAdded;
 static void finishUnitScalePolicy(bool keep) {
@@ -730,8 +731,7 @@ __attribute__((noreturn,noinline)) void native_legacy_backend_guard(unsigned slo
     // still carries the lsd save diagnostics.
     { extern void gta4l_s5z22_probe_line(char *,size_t) __attribute__((weak_import));
       if(gta4l_s5z22_probe_line!=0)gta4l_s5z22_probe_line(probe,sizeof probe); }
-    { extern void gta4l_s5z26_probe_line(char *,size_t) __attribute__((weak_import));
-      if(gta4l_s5z26_probe_line!=0)gta4l_s5z26_probe_line(s26,sizeof s26); }
+    { if(gta4l_s5z26_probe_line!=0)gta4l_s5z26_probe_line(s26,sizeof s26); }
     panic("NativeLegacyDisplay: leaf=%u caller=%llx stage=%u PM=%u swap=%u/%u copy=%08x bytes=%llu retire=%u handoff=%u/%u\n%s\n%s\n%s",
       slot,(uint64_t)(uintptr_t)caller,native_legacy_stage,native_legacy_pm_stage,
       native_legacy_swap_validation_result,native_legacy_swap_validation_reason,

@@ -91,6 +91,7 @@ extern "C" {
 #define GTA4L_EMMC_TIMEOUT_MAX             0x0Eu
 #define GTA4L_EMMC_PRESENT_CMD_INHIBIT     0x00000001u
 #define GTA4L_EMMC_PRESENT_DAT_INHIBIT     0x00000002u
+#define GTA4L_EMMC_PRESENT_DAT0            0x00100000u
 /* Live FIFO readiness, not the latched interrupt bit (Linux
  * SDHCI_DATA_AVAILABLE, sdhci.h:89). A read must check this bit before
  * draining the buffer port; BRR can stay latched after the FIFO is empty. */

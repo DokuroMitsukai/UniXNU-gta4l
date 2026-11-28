@@ -13926,6 +13926,11 @@ Gta4lEmmcBlock::runPartitionComparison()
 	panicWithReport();
 }
 
+#if !defined(GTA4L_EMMC_BLOCK_HOST_TEST)
+extern "C" void gta4l_s5z26_probe_line(char *, size_t)
+    __attribute__((weak_import));
+#endif
+
 void
 Gta4lEmmcBlock::finishReport(bool wait)
 {
@@ -13955,7 +13960,23 @@ Gta4lEmmcBlock::finishReport(bool wait)
 		panic("GTA4L-EMMC P5 REPORT: format failed");
 		return;
 	}
+#if defined(GTA4L_EMMC_BLOCK_HOST_TEST)
 	panic("%s", reportBuffer);
+#else
+	{
+		/* S5z29: the timer/CPU line rides along with the eMMC report so
+		 * an early storage stop still shows ti=/n=/g=/tv=. */
+		char timer[320] = "-";
+		char speed[64] = "-";
+		if (gta4l_s5z26_probe_line != NULL) {
+			gta4l_s5z26_probe_line(timer, sizeof(timer));
+		}
+		snprintf(speed, sizeof(speed),
+		    "gta4l s5z29: fst=%u frc=%d",
+		    report.speed_fail_stage, report.speed_fail_status);
+		panic("%s\n%s\n%s", reportBuffer, speed, timer);
+	}
+#endif
 }
 
 void
