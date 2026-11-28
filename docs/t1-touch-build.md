@@ -209,3 +209,30 @@ Host gates: `test-gta4l-himax-t1.py` now pins the GCC page, the four halt
 offsets, bit 31, the wrapper page, the east reset with the latch order, the
 poll-only path and the bounded delays (58 needles + 14 structural controls),
 and the protocol simulator still passes 8 scenarios and 4 mutations.
+
+## T1c host build (2026-11-29)
+
+| Item | Value |
+| --- | --- |
+| Kernel | `c9af273a6e6c4b82831624bab03da21f344f92842512c743b44fb84e56c2c57c` |
+| Storage-ABI audit | `out/gta4l/storage-abi-c9af273a` PASS (190 slots, 181 bindings, same ABI addresses) |
+| Payload | `aaea1a0542d5bfcc95a0890e4f9190186a382d17bafdb7ab0f564f92d6293699` |
+| BOOT | `b4651c00733addc396a6e4e31b230bf11790728678a31f377edf922286c194bf`, 85,688,320 bytes |
+| First 4 KiB | `d68106920e414bbfbbf2d2ed9abc905868078019679d544451e70a6a7bfd4479` |
+| Preflight | 27/27 at rung `t1-touch`; `t1-touch` gate PASS with 58 needles and 14 controls |
+| Payload arguments | T1b list plus `gta4l-touch-poll=1`; HID off, deadline 480, reset opt-in |
+| Device state | not written; the owner has not approved a T1c write yet |
+
+Host-only: the storage-ABI audit is a QEMU check of the kernel's IOKit
+interface, not a touch or hardware result. The one-boot budget begins only
+when the image is written.
+
+Command chain (from `UniXNU-gta4l`):
+
+```sh
+PATH="$HOME/bin:$PATH" UNIXNU_TOOLCHAIN=... GTA4L_STORAGE_ABI_DIR=out/gta4l/storage-abi-de074e78 \
+  python3.11 ./unixnu build kernel          # in ../UniXNU
+python3.11 scripts/audit-gta4l-storage-interface.py --kernel .../kernel.macho \
+  --out out/gta4l/storage-abi-c9af273a
+python3.11 -B out/gta4l/t1c-touch-qualification/build-and-gate-t1c.py
+```
