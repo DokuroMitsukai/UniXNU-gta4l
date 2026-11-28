@@ -754,7 +754,8 @@ gta4l_emmc_wait_inhibit(struct gta4l_emmc_host *host)
 /* R1b busy release: the card holds DAT0 low while it programs. Wait for
  * DAT0 high and both inhibits clear before the next command. Linux
  * mmc_poll_for_busy() waits for the same condition. Bounded by the command
- * timeout. */
+ * timeout. PRESENT_STATE bit 20 is the DAT0 line level: 1 is high (idle),
+ * 0 is low (busy); the hardware reports DAT[3:0] high on an idle card. */
 static int
 gta4l_emmc_wait_busy_release(struct gta4l_emmc_host *host)
 {
@@ -769,15 +770,25 @@ gta4l_emmc_wait_busy_release(struct gta4l_emmc_host *host)
 		}
 		state = gta4l_emmc_read32(host, GTA4L_EMMC_SPACE_SDHCI,
 		    GTA4L_EMMC_REG_PRESENT_STATE);
-		if ((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |
-		    GTA4L_EMMC_PRESENT_DAT_INHIBIT |
-		    GTA4L_EMMC_PRESENT_DAT0)) == 0) {
+		if (((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |
+		    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) &&
+		    ((state & GTA4L_EMMC_PRESENT_DAT0) != 0)) {
 			return GTA4L_EMMC_OK;
 		}
 		gta4l_emmc_delay(host, GTA4L_EMMC_POLL_STEP_US);
 	}
 	return GTA4L_EMMC_ERR_CARD_NOT_READY;
 }
+
+#ifdef GTA4L_EMMC_HOST_TEST
+/* Test-only seam: exercise the real bounded DAT0 wait without widening the
+ * production API. Absent from probe and shipped archives. */
+int
+gta4l_emmc_wait_busy_release_test(struct gta4l_emmc_host *host)
+{
+	return gta4l_emmc_wait_busy_release(host);
+}
+#endif
 
 static int
 gta4l_emmc_map_error(uint16_t error, int data)
@@ -1213,11 +1224,13 @@ gta4l_emmc_send_command(struct gta4l_emmc_host *host, uint32_t index,
 		    timeline_response0, timeline_ticks);
 	}
 	if (busy != 0) {
-		result = gta4l_emmc_wait_busy_release(host);
-		if (result != GTA4L_EMMC_OK) {
-			gta4l_emmc_clear_interrupts(host);
-			return result;
-		}
+		/* The completion poll above already observed CC+TC. This
+		 * settle is advisory: a timeout falls through to the caller,
+		 * which repeats the wait and then runs its CMD13 TRAN poll, so
+		 * the busy helper can never be the sole cause of an init
+		 * failure. The call after CMD7 is deliberately tolerant like
+		 * the three after CMD6. */
+		(void)gta4l_emmc_wait_busy_release(host);
 	}
 	gta4l_emmc_clear_interrupts(host);
 	return GTA4L_EMMC_OK;

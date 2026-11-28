@@ -119,6 +119,10 @@ SCENARIOS = [
     'cmd7-terminal-change',
     'cmd7-last-poll',
     'cmd7-delayed-release',
+    'cmd7-dat0-late-release',
+    'busy-release-idle',
+    'busy-release-polls',
+    'busy-release-stuck',
     'cmd7-late-tc',
     'cmd7-cc-only',
     'cmd7-neither',
@@ -442,6 +446,7 @@ def check_source() -> None:
                   'cmd2_normalized_layout', 'cmd3_no_cc', 'cmd3_late_cc',
                   'cmd3_stale_cc', 'cmd3_identify_status',
                   'cmd7_cc_immediate', 'cmd7_tc_immediate',
+                  'dat0_busy_reads', 'dat0_cmd7_busy_valid',
                   'cmd7_keep_response', 'cmd7_fresh_response',
                   'cmd7_toggle_status', 'cmd7_trace_overflow',
                   'enable_readback_wrong', 'cmd_issue_clear',
@@ -1802,6 +1807,31 @@ def main() -> int:
              '{\n'
              '\t/* active flag no longer cleared by mutation */\n',
              'Gta4lEmmc.c', (), 'deadline-api-expiry'),
+            ('busy-release-inverted',
+             '\t\tif (((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |\n'
+             '\t\t    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) &&\n'
+             '\t\t    ((state & GTA4L_EMMC_PRESENT_DAT0) != 0)) {\n',
+             '\t\tif (((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |\n'
+             '\t\t    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) &&\n'
+             '\t\t    ((state & GTA4L_EMMC_PRESENT_DAT0) == 0)) {\n',
+             'Gta4lEmmc.c', (), 'busy-release-idle'),
+            ('busy-release-non-tolerant',
+             '\t\t/* The completion poll above already observed CC+TC. This\n'
+             '\t\t * settle is advisory: a timeout falls through to the '
+             'caller,\n'
+             '\t\t * which repeats the wait and then runs its CMD13 TRAN '
+             'poll, so\n'
+             '\t\t * the busy helper can never be the sole cause of an init\n'
+             '\t\t * failure. The call after CMD7 is deliberately tolerant '
+             'like\n'
+             '\t\t * the three after CMD6. */\n'
+             '\t\t(void)gta4l_emmc_wait_busy_release(host);\n',
+             '\t\tresult = gta4l_emmc_wait_busy_release(host);\n'
+             '\t\tif (result != GTA4L_EMMC_OK) {\n'
+             '\t\t\tgta4l_emmc_clear_interrupts(host);\n'
+             '\t\t\treturn result;\n'
+             '\t\t}\n',
+             'Gta4lEmmc.c', (), 'cmd7-dat0-late-release'),
         ]
         mutation_reasons = {
             'cmd1-response-snapshot-missing':
@@ -1978,6 +2008,10 @@ def main() -> int:
                 'exported deadline check did not expire at equality',
             'deadline-api-clear-active':
                 'exported deadline clear left the deadline armed',
+            'busy-release-inverted':
+                'idle card was not released',
+            'busy-release-non-tolerant':
+                'init result -14',
         }
         for name, old, new, filename, extra, scenario in mutations:
             core = mutate(directory, name, old, new, filename)

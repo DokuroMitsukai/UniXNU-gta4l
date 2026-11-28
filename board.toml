@@ -153,8 +153,9 @@ skip_setup_tool = "scripts/seed-data-skip-setup.py"
 panic_screen = true
 kernel_args = [
     "serial=3",
-    # S5z28: test the SM6115 timer PPI 3 (INTID 19) alone on the S5z27
-    # kernel. No armcpu-self-ipi: S5z26 showed that pair broke eMMC init.
+    # S5z28-S5z30: test the SM6115 timer PPI 3 (INTID 19) alone; INTID 27
+    # was the ~500 kHz storm. No armcpu-self-ipi (S5z26 showed the pair
+    # broke eMMC init).
     "armcpu-timer-intid=19",
     "debug=0x14e",
     "keepsym=1",

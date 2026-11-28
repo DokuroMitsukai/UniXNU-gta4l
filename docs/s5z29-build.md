@@ -117,6 +117,8 @@ gta4l s5z26: ti=19 n=347@29s sgi=0/0 spi=0/0 cl=12%/2982 tv=0/0ms
    `gta4l s5z26:` timer line, `armcpu-timer-intid=19` (no self-IPI), the
    S5z25 arguments, seed `9f652bad…` and every other field.
 
+The implementation and host results are in `docs/s5z30-build.md`.
+
 
 ## Device gate
 
