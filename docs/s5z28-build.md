@@ -1,8 +1,9 @@
 # S5z28: the SM6115 timer PPI alone
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** S5z27 is consumed (live Lock Screen and the deadline
-at `up=2437`; see `docs/s5z27-build.md`). Do not reboot or reflash S5z27.
+Status: **consumed (one owner boot, 2026-11-28).** eMMC identification
+passed but the S1 speed path failed. See
+[Boot result](#boot-result-2026-11-28). Do not reboot or reflash S5z28.
+S5z27 is consumed (live Lock Screen; see `docs/s5z27-build.md`).
 
 ## Why this rung
 
@@ -94,3 +95,32 @@ The 60% battery floor was overridden at the measured 56% (charging). TWRP
 If it boots, check `ti=19 n=` (the 500 kHz INTID-27 storm should be gone) and
 `st=`. If it stops at `stage=12 code=-7`, the timer-INTID change alone is the
 cause.
+
+
+## Boot result (2026-11-28)
+
+One boot; S5z28 is consumed. The eMMC report stopped early:
+
+```
+GTA4L-EMMC P5 REPORT: rc=0 stop=0 mode=3 blocks=61071360 bs=512
+bytes=31268536320 ... clk=400000
+GTA4L-EMMC P5 SPEED: hs=0 ... rcg=00000000 ... cmd6=0 ... revert=1
+rverified=0 rcmd6=2 rstatus=-7 ...
+GTA4L-EMMC P5 FAIL: valid=0 stage=0 code=0 ...
+```
+
+- `rc=0 stop=0 blocks=61071360 bytes=31268536320` and `FAIL valid=0` mean
+  identification and selection succeeded with the timer on INTID 19 and no
+  self-IPI. The S5z26 `stage=12 code=-7` did not recur.
+- The S1 speed start path then failed (`hs=0`, `rcg=00000000`), and its
+  revert also timed out (`revert=1 rverified=0 rcmd6=2 rstatus=-7`): the card
+  stopped answering CMD6.
+- No stage/code was recorded for the speed failure and the `gta4l s5z26:`
+  line did not print, because the eMMC panic carries only its own report.
+- Leading explanation: every eMMC qualification ran under the INTID-27
+  storm, where ~98% of the CPU time was interrupts and code between explicit
+  delays ran ~50× slower. That likely hid missing settle time after R1b busy
+  commands (CMD7, CMD6) and clock changes. S5z29 adds the release wait, the
+  1 ms clock settle, and the missing diagnostic lines.
+
+S5z29 carries the fix; do not boot or reflash S5z28 again.
