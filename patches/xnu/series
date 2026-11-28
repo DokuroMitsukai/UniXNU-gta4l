@@ -170,3 +170,9 @@ gta4l-s5z25-label.patch
 # every existing field are unchanged.
 gta4l-s5z26-diagnostics.patch
 gta4l-s5z26-label.patch
+
+# S5z32: staged 4-core SMP bring-up (MAX_CPUS=8 ready). Raises MAX_CPUS to 8
+# and masks MPIDR_EL1 with 0xFFFF in start.s for both SM6115 clusters, and
+# appends SMP/GIC/IPI counters (smp=, f=, ib=, gt=, c1=) to the S5z26 line.
+gta4l-s5z32-smp-secondary.patch
+gta4l-s5z32-smp-diagnostics.patch

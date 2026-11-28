@@ -1,0 +1,52 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -10280,6 +10280,14 @@
+ 	extern volatile uint64_t armcpu_ipi_interrupts;
+ 	extern volatile uint64_t armcpu_spi_unhandled;
+ 	extern volatile uint32_t armcpu_spi_unhandled_id;
++	extern volatile uint32_t armcpu_smp_running;
++	extern volatile uint32_t armcpu_smp_conduit;
++	extern volatile uint32_t armcpu_smp_step[8];
++	extern volatile uint32_t armcpu_smp_fail[8];
++	extern volatile uint32_t armcpu_core_timer[8];
++	extern volatile uint32_t armcpu_spi_ipi_base;
++	extern volatile uint32_t armcpu_sgi_probe_g1;
++	extern volatile uint32_t armcpu_gic_boot[8];
+ 	extern void armcpu_gic_sample(void);
+ 	extern volatile uint64_t native_legacy_first_swap_us;
+ 	extern volatile uint64_t native_legacy_first_retire_us;
+@@ -10327,7 +10335,8 @@
+ 	(void)snprintf(out, size,
+ 	    "gta4l s5z26: ti=%u n=%llu@%llus sgi=%llu/%llu spi=%llu/%u "
+ 	    "cl=%u%%/%llu tv=%llx/%lldms g=%x/%x/%x st=%lld/%lld/%lld "
+-	    "x=%u/%u/%u v=%llu",
++	    "x=%u/%u/%u v=%llu smp=%u/%u:%u%u%u%u%u%u%u%u "
++	    "f=%u%u%u%u%u%u%u%u ib=%u/%u gt=%x c1=%u/%u/%u",
+ 	    armcpu_timer_intid,
+ 	    (unsigned long long)armcpu_timer_interrupts,
+ 	    (unsigned long long)(up_ns / 1000000000ULL),
+@@ -10340,7 +10349,23 @@
+ 	    armcpu_gic_sample_active, sb, sw, rt,
+ 	    native_legacy_swap_accepted_count, native_legacy_transfer_calls,
+ 	    native_legacy_retirement_calls,
+-	    (unsigned long long)native_legacy_vsync_sent);
++	    (unsigned long long)native_legacy_vsync_sent,
++	    (unsigned int)armcpu_smp_running,
++	    (unsigned int)armcpu_smp_conduit,
++	    (unsigned int)armcpu_smp_step[0], (unsigned int)armcpu_smp_step[1],
++	    (unsigned int)armcpu_smp_step[2], (unsigned int)armcpu_smp_step[3],
++	    (unsigned int)armcpu_smp_step[4], (unsigned int)armcpu_smp_step[5],
++	    (unsigned int)armcpu_smp_step[6], (unsigned int)armcpu_smp_step[7],
++	    (unsigned int)armcpu_smp_fail[0], (unsigned int)armcpu_smp_fail[1],
++	    (unsigned int)armcpu_smp_fail[2], (unsigned int)armcpu_smp_fail[3],
++	    (unsigned int)armcpu_smp_fail[4], (unsigned int)armcpu_smp_fail[5],
++	    (unsigned int)armcpu_smp_fail[6], (unsigned int)armcpu_smp_fail[7],
++	    (unsigned int)armcpu_spi_ipi_base,
++	    (unsigned int)armcpu_sgi_probe_g1,
++	    (unsigned int)armcpu_gic_boot[3],
++	    (unsigned int)armcpu_core_timer[1],
++	    (unsigned int)armcpu_core_timer[2],
++	    (unsigned int)armcpu_core_timer[3]);
+ }
+ 
+ void gta4l_panic_suffix(char *, size_t);
