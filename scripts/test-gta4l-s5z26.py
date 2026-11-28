@@ -77,13 +77,17 @@ def load(device, tree, armcpu):
     }
 
 
-def active(reuse):
-    return [item for item in NEEDLES
-            if not (reuse and item[0].startswith('board-'))]
+def active(mode):
+    if mode == 'reuse':
+        return [item for item in NEEDLES
+                if not item[0].startswith('board-')]
+    if mode == 'timer':
+        return [item for item in NEEDLES if item[0] != 'board-self-ipi']
+    return list(NEEDLES)
 
 
-def missing(texts, reuse=False):
-    return [name for name, key, needle in active(reuse)
+def missing(texts, mode='both'):
+    return [name for name, key, needle in active(mode)
             if needle not in texts[key]]
 
 
@@ -109,7 +113,12 @@ def main():
     parser.add_argument('--reuse-kernel', action='store_true',
                         help='the rung reuses the S5z26 kernel and must NOT '
                              'pass the two new boot arguments')
+    parser.add_argument('--timer-only', action='store_true',
+                        help='pass armcpu-timer-intid=19 but not '
+                             'armcpu-self-ipi=1')
     args = parser.parse_args()
+    mode = ('reuse' if args.reuse_kernel else
+            'timer' if args.timer_only else 'both')
     for path in (args.device / 'board.toml',
                  args.tree / 'bsd/kern/kern_exec.c',
                  args.device / 'package/Gta4lLegacyDisplayProbe.cpp',
@@ -120,16 +129,18 @@ def main():
             print('SKIP: missing input ' + str(path))
             return
     texts = load(args.device, args.tree, args.armcpu)
-    bad = missing(texts, args.reuse_kernel) + structural(texts)
-    if args.reuse_kernel:
+    bad = missing(texts, mode) + structural(texts)
+    if mode == 'reuse':
         for token in ('"armcpu-timer-intid=19",', '"armcpu-self-ipi=1",'):
             if token in texts['board']:
                 bad.append('unexpected ' + token.strip('",'))
+    if mode == 'timer' and '"armcpu-self-ipi=1",' in texts['board']:
+        bad.append('unexpected armcpu-self-ipi')
     if bad:
         raise SystemExit('S5z26 wiring missing: ' + ', '.join(bad))
 
     rejected = []
-    for name, key, needle in active(args.reuse_kernel):
+    for name, key, needle in active(mode):
         if texts[key].count(needle) != 1:
             raise SystemExit(f'{name}: needle is not unique in {key}')
         mutated = dict(texts)
@@ -150,11 +161,12 @@ def main():
         if not any(item in structural(mutated) for item in (
                 'cpu-literal-dispatch', 'cpu-literal-mask')):
             raise SystemExit(f'{name}: control was not detected')
-    mode = 'reuse-kernel (S5z25 args)' if args.reuse_kernel else 'S5z26 args'
+    label = ('reuse-kernel (S5z25 args)' if mode == 'reuse' else
+             'timer-only (INTID 19)' if mode == 'timer' else 'S5z26 args')
     print('PASS S5z26 timer/measurement wiring: default 27, 16..31 '
           'selection, GICv2/v3 enable and dispatch use it, probe stage '
           'timestamps, kernel tm=/cl=/st= line with four panic lines, '
-          f'{mode}; controls rejected: {len(rejected)} needles + 2 literals')
+          f'{label}; controls rejected: {len(rejected)} needles + 2 literals')
 
 
 if __name__ == '__main__':
