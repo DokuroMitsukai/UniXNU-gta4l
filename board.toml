@@ -174,6 +174,10 @@ kernel_args = [
     # at its lowest step, so the port raises both before userland starts.
     # One payload argument away if a boot ever needs the old behaviour.
     "gta4l-cpufreq=1",
+    # S5z37 follow-up: the verified-read run cache measured slower on the
+    # device (first frame 349 -> 372 s). The driver defaults to off; this
+    # explicit argument keeps it off and a payload-only A/B can flip it to 1.
+    "gta4l-emmc-runcache=0",
     "debug=0x14e",
     "keepsym=1",
     "-v",

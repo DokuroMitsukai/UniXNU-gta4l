@@ -2366,6 +2366,13 @@ POLICY_MUTATIONS = [
 ]
 
 VERIFY_MUTATIONS = [
+    ('cache-always-on',
+     [('\t\tcacheHit = windowOwner->runCacheMode &&\n',
+       '\t\tcacheHit = true &&\n'),
+      ('\t\t} else if (windowOwner->runCacheMode) {', '\t\t} else {'),
+      ('\t\tif (!cacheHit && windowOwner->runCacheMode) {',
+       '\t\tif (!cacheHit) {')],
+     'run-cache-off'),
     ('retry-clobber-not-recomputed',
      [('\t\t\t\t\tuint32_t retryCount;\n\n', ''),
       ('\t\t\t\t\tretryCount =\n'
@@ -3749,8 +3756,8 @@ def check_verify_adapter(compiler, cxx, temp):
         'verified-read scenarios failed:\n' + run.stdout + run.stderr)
     assert 'PASS gta4l verified read adapter' in run.stdout, run.stdout
     passes = run.stdout.count('PASS ')
-    assert passes == 33, f'expected 33 verified-read PASS lines, got {passes}'
-    print('PASS verified-read adapter: 32 scenarios against real runVerify '
+    assert passes == 34, f'expected 34 verified-read PASS lines, got {passes}'
+    print('PASS verified-read adapter: 33 scenarios against real runVerify '
           'and verifiedWindowRead')
     for name, replacements, scenario in VERIFY_MUTATIONS:
         mirror = temp / f'verify-{name}'

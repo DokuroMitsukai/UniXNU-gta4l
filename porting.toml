@@ -215,17 +215,40 @@ evidence = [
 
 [[area]]
 id = "input"
-status = "planned"
-components = []
-paths = ["drivers/ShengHidInput", "drivers/ShengNovatekTouch", "package/*Touch*", "package/*Button*", "scripts/*touch*", "scripts/*hid*"]
-inputs = ["Identify the input hardware, resources and existing component interfaces for this board."]
-configuration = ["Record the board.toml fields, DTS properties and defconfig values used for input."]
-procedure = ["Follow the input stage in the porting guide and record the actual commands."]
-findings = ["Collect the first input observation, its cause when established, and the resulting implementation decision."]
+status = "in-progress"
+components = ["ShengHidInput"]
+paths = ["drivers/ShengHidInput", "package/*Touch*", "package/*Himax*", "scripts/*touch*", "scripts/*hid*"]
+inputs = [
+  "TWRP live DT/procfs (read-only, 2026-11-29): Himax HX83102-E on spi0.0 at 4a80000 (QUP SE0), 10 MHz, spi-cpha only (mode 1), IRQ TLMM GPIO 80 active-low level, reset TLMM GPIO 31, 1200x2000, customer DJ-JDI, CID 0x3307, panel 0x34, FW 0x8403.",
+  "Zero-flash firmware /vendor/firmware/Himax_firmware_djn_jdi.bin: 131,072 bytes, sha256 bb4ae5973d32dfffa26506aac0f415e457a4daa3a21eb49da7f6339e9975d286, kept outside every repository.",
+  "Arch Linux port reference: limonabisi/linux-gta4l gta4l-7.2-clean commit 1c3f618e, drivers/input/touchscreen/himax-hx83102e-spi.c, GPL-2.0-only, behavioural reference only.",
+  "ShengHidInput pinned 71a40e76: seqlock globals native_touch_seq/count/ids/xs/ys[12], normalised to 0..32767 by the producer, but the consumer hardcodes the sheng 30480x20320 axes.",
+]
+configuration = [
+  "board.toml: fb-width=1200, fb-height=2000, fb-stride=4800, panel-rot=270, offline-legacy-unit-scale=1.",
+  "QUP SE0: GCC_QUPV3_WRAP0_S0_CLK (RCG 0x1f148, branch 0x1f144, vote 0x7900c bit 10), pins gpio0-3 function qup0 pull-up, GIC SPI 327.",
+]
+procedure = [
+  "Read-only TWRP probe over adb: device tree, /proc/android_touch/vendor, /vendor/firmware listing and hashes, dmesg.",
+  "Host: pin the GPL reference by commit and hash, write docs/himax-hx83102e-protocol.md, pull the firmware into gitignored out/ and compare hashes.",
+  "T1: parse the firmware descriptor table and metadata read-only, then bring up clocks, pinmux, GENI SPI, ID read, upload, CRC, IRQ/poll and event decode.",
+]
+findings = [
+  "The controller is zero-flash: TWRP uploads the 128 KiB djn_jdi image into SRAM on every boot; the port never did, so touch could not work.",
+  "The Arch driver assumes a partition table at 0x1000C and SPI mode 3 with no reset GPIO; this unit uses mode 1 and GPIO 31, and the actual blob has a checksummed 16-byte descriptor table instead (partition count byte 0). The blob metadata at 0x11404 matches TWRP (CID 0x3307, panel 0x34, FW 0x8403, DJ-JDI, N19).",
+  "ShengHidInput hardcodes 30480x20320, so T2 must pre-scale 1200x2000 or the component needs per-board axis maxima. The orientation map for panel-rot=270 is not yet frozen.",
+]
 completion = ["Touches map to the display, simultaneous contacts keep stable IDs, release events arrive, and buttons produce expected HID reports."]
-limits = ["Hardware inputs and implementation are pending for this board."]
-next_action = ["Inventory the required input inputs before implementation."]
-evidence = []
+limits = [
+  "Host-only and read-only device evidence exists; no touch driver has been built or booted. The Arch Himax path is untested on hardware and is GPL-2.0-only, so it is cited, not imported.",
+  "The blob's descriptor/fixed-layout split is inferred from host analysis and must be confirmed on the chip in T1.",
+]
+next_action = ["Build the T1 kernel rung: staged SE0 clock vote, SE0 snapshot, pinmux, GENI SPI at 10 MHz mode 1, GPIO 31 reset, ID 83 10 2E, descriptor/metadata check, zero-flash upload with CRC, firmware version readback, GPIO 80 IRQ with polling fallback and event decode; HID output off. Gate on host simulations and a t1-touch preflight."]
+evidence = [
+  { kind = "host", reference = "docs/himax-hx83102e-protocol.md", command = "read-only TWRP probe; pinned GPL reference review; firmware hash/format analysis", revision = "1c3f618e810ad893e6e5527e0cb8f1349d9be09c", result = "HOST-ONLY: recorded the bus, ID, safe mode, upload, CRC, event and panel-table protocol; found that the Arch partition parser does not match this blob (0x1000C count byte zero) while its fixed-layout blocks do, and that the blob metadata matches TWRP. No code copied from the GPL reference." },
+  { kind = "host", reference = "out/gta4l/firmware-hx83102e/Himax_firmware_djn_jdi.bin", command = "adb exec-out cat /vendor/firmware/Himax_firmware_djn_jdi.bin; sha256sum on both sides", revision = "bb4ae5973d32dfffa26506aac0f415e457a4daa3a21eb49da7f6339e9975d286", result = "PASS: 131,072 bytes, device and host sha256 match; the file stays outside every repository and is bound by hash/size only." },
+  { kind = "host", reference = "drivers/ShengHidInput NativeHidInput.cpp", command = "read the pinned component 71a40e76 and the producer seqlock documentation", revision = "71a40e76daeae1bb4127546f96ffa7339c7a06ff", result = "The seqlock contact interface (ids/xs/ys[12], count, seq) can carry Himax contacts, but the consumer hardcodes the sheng 30480x20320 axes. T2 pre-scales 1200x2000; per-board maxima is a follow-up. No device change." },
+]
 
 [[area]]
 id = "gpu"

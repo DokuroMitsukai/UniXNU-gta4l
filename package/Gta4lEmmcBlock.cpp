@@ -1257,6 +1257,9 @@ private:
 	bool verifyMode = false;
 	bool rootMode = false;
 	bool vreadMode = false;
+	/* S5z37 follow-up: opt-in verified-read run cache; off is the S5z36
+	 * per-group read, which measured faster on the device. */
+	bool runCacheMode = false;
 	bool rootErrorLatched = false;
 	bool rootOfflineNotified = false;
 	uint32_t rootErrors = 0;
@@ -1811,6 +1814,7 @@ Gta4lEmmcBlock::start(IOService *provider)
 	uint32_t verifyTokens;
 	uint32_t rootTokens;
 	uint32_t vreadTokens;
+	uint32_t runcacheTokens;
 	int value = 0;
 	int partValue = 0;
 	int partcmpValue = 0;
@@ -1853,6 +1857,9 @@ Gta4lEmmcBlock::start(IOService *provider)
 	int vreadValue = 0;
 	int vreadParsed;
 	int vread;
+	int runcacheValue = 0;
+	int runcacheParsed;
+	int runcache;
 	int mode;
 	int partobs;
 	int partcmp;
@@ -1918,6 +1925,8 @@ Gta4lEmmcBlock::start(IOService *provider)
 	    GTA4L_EMMC_BLOCK_ROOT_ARG);
 	vreadTokens = gta4l_emmc_block_token_count(arguments,
 	    GTA4L_EMMC_BLOCK_VREAD_ARG);
+	runcacheTokens = gta4l_emmc_block_token_count(arguments,
+	    GTA4L_EMMC_BLOCK_RUNCACHE_ARG);
 	conflictTokens = gta4l_emmc_block_token_count(arguments,
 	    "gta4l-sdhci-audit") +
 	    gta4l_emmc_block_token_count(arguments, "gta4l-sdhci-snapshot") +
@@ -2022,6 +2031,11 @@ Gta4lEmmcBlock::start(IOService *provider)
 	    &vreadValue, sizeof(vreadValue));
 	if ((vreadParsed == 0) && (vreadTokens != 0)) {
 		vreadValue = -1;
+	}
+	runcacheParsed = PE_parse_boot_argn(GTA4L_EMMC_BLOCK_RUNCACHE_ARG,
+	    &runcacheValue, sizeof(runcacheValue));
+	if ((runcacheParsed == 0) && (runcacheTokens != 0)) {
+		runcacheValue = -1;
 	}
 	mode = gta4l_emmc_block_mode_select(blockTokens != 0, value,
 	    probeTokens != 0, conflictTokens != 0, blockTokens > 1u);
@@ -2915,6 +2929,26 @@ Gta4lEmmcBlock::start(IOService *provider)
 		return false;
 	}
 	vreadMode = (vread == GTA4L_EMMC_BLOCK_VREAD_ON);
+	/* The run cache is a behaviour modifier, not a rung: it is accepted on
+	 * any rung and only changes verifiedWindowRead(). The default stays
+	 * off (the S5z36 read path), which measured faster on the device. */
+	runcache = GTA4L_EMMC_BLOCK_RUNCACHE_OFF;
+	if (runcacheTokens != 0) {
+		if (runcacheTokens > 1u) {
+			IOLog("GTA4L-EMMC P5 REFUSED: duplicate "
+			    "gta4l-emmc-runcache token\n");
+			return false;
+		}
+		if ((runcacheParsed == 0) ||
+		    ((runcacheValue != GTA4L_EMMC_BLOCK_RUNCACHE_OFF) &&
+		    (runcacheValue != GTA4L_EMMC_BLOCK_RUNCACHE_ON))) {
+			IOLog("GTA4L-EMMC P5 REFUSED: gta4l-emmc-runcache "
+			    "value must be 0 or 1\n");
+			return false;
+		}
+		runcache = runcacheValue;
+	}
+	runCacheMode = (runcache == GTA4L_EMMC_BLOCK_RUNCACHE_ON);
 	if (widthMode) {
 		/* The reference and observed copies never alias: the reference
 		 * is filled only by the pre-switch 1-bit read, the observed
@@ -12440,16 +12474,20 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 			*status = kIOReturnBadArgument;
 			return true;
 		}
-		/* S5z37: direct-mapped run cache. A hit needs the group inside
-		 * the slot's range. A miss reads the request itself; once the
-		 * run has been seen before (hot), a miss reads the whole run so
-		 * the requests that follow it are served from RAM. Random
-		 * access never repeats a run, so it never pays for readahead.
-		 * Every copied span is still verified against its digest, so a
-		 * cached run can only fail closed. */
+		/* S5z37 follow-up: direct-mapped run cache, opt-in through
+		 * gta4l-emmc-runcache=1. A hit needs the group inside the
+		 * slot's range. A miss reads the request itself; once the
+		 * run has been seen before (hot), a miss reads the whole run
+		 * so the requests that follow it are served from RAM.
+		 * Random access never repeats a run, so it never pays for
+		 * readahead. Every copied span is still verified against its
+		 * digest, so a cached run can only fail closed. With the
+		 * toggle off this is the S5z36 per-group read, which
+		 * measured faster on the device. */
 		slot = (uint32_t)((groupStart / GTA4L_EMMC_BLOCK_RUN_BYTES) &
 		    (GTA4L_EMMC_BLOCK_RUN_SLOTS - 1u));
-		cacheHit = (runCacheBytes[slot] != 0u) &&
+		cacheHit = windowOwner->runCacheMode &&
+		    (runCacheBytes[slot] != 0u) &&
 		    (groupStart >= runCacheStart[slot]) &&
 		    ((groupStart + groupBytes) <=
 		    (runCacheStart[slot] + (uint64_t)runCacheBytes[slot]));
@@ -12458,7 +12496,7 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 		if (cacheHit) {
 			readStart = runCacheStart[slot];
 			runBytes = runCacheBytes[slot];
-		} else {
+		} else if (windowOwner->runCacheMode) {
 			uint64_t runIndex =
 			    groupStart / GTA4L_EMMC_BLOCK_RUN_BYTES;
 			uint64_t runStart =
@@ -12572,7 +12610,7 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 			}
 			break;
 		}
-		if (!cacheHit) {
+		if (!cacheHit && windowOwner->runCacheMode) {
 			runCacheStart[slot] = readStart;
 			runCacheBytes[slot] = runBytes;
 		}
