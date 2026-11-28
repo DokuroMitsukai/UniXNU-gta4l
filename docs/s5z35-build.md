@@ -1,10 +1,11 @@
 # S5z35: raise both clusters, lower the deadline to 600 s
 
-Status: **flashed once (BOOT-only, p69); the single boot is pending and is
-started by the owner.** S5z35 writes the highest non-turbo
-performance state of both SM6115 clusters through `qcom,cpufreq-hw` before
-userland starts, prints the chosen index, the hardware vote and the current
-core clock, and lowers the diagnostic deadline from 900 to 600 s. S5z34 is
+Status: **consumed (one BOOT-only write, one owner boot).** S5z35 is spent:
+the first retired frame fell from 453 s to 348 s. Do not boot or reflash it.
+S5z35 wrote the highest non-turbo performance state of both SM6115 clusters
+through `qcom,cpufreq-hw` before userland starts, printed the chosen index,
+the hardware vote and the current core clock, and lowered the diagnostic
+deadline from 900 to 600 s. S5z34 is
 consumed: the repaired instructions proved the timer (`tv=1/0ms`), proved
 native SGIs (`ib=536/1`) and showed the A73 cluster at its lowest step
 (`mhz=…/300/300/300/300`). See `docs/s5z34-build.md`. Do not reboot or
@@ -111,6 +112,43 @@ Battery 100% (full). TWRP 3.7.1, userdata unmounted.
   unchanged.
 - Staging removed. **The owner starts the single boot; the agent does not
   reboot the tablet.**
+
+## Boot result (2026-11-28, 600 s deadline, owner photo)
+
+S5z35 is consumed. Both clusters accepted the write and the boot got
+substantially faster:
+
+```
+gta4l s5z26: up=632 ready=153 ...
+  emmc=427960 vrfy=1362216 np=256 bad=0 errors=0 ...
+  abn4=Kaleidoscope/337/11/2/b;mount_hfs/309/256/2/1
+  st=159/347/348
+gta4l s5z34: ... cf=7/2995,8/2995 now=1764
+  tl=609/617/624
+```
+
+| Field | S5z34 | S5z35 | Meaning |
+| --- | --- | --- | --- |
+| `ready` | 173 s | **153 s** | Userland start 20 s earlier (−12 %). |
+| `st` | 180/452/453 | **159/347/348** | First retired frame **348 s, −105 s (−23 %)**. |
+| `cf=` | — | **`7/2995,8/2995`** | Both domains took the write; 7 and 8 are the top non-turbo rows (A53 table 8 rows, A73 table 9 rows). |
+| `now=` | — | **1764** | The boot CPU (A53) is near its 1804.8 MHz maximum. |
+| `emmc=`/`vrfy=` | 431797/1374178 | 427960/1362216 | Storage and verification clean, `errors=0`. |
+
+- **`2995` is a wrong decode.** Both domains report the same impossible
+  value, so the `0x704` low-10-bit × 19.2 MHz rule does not hold on this
+  block. S5z36 prints the raw words instead.
+- **The A73 post-write clock is unmeasured.** `mhz=1305…/300…` is sampled in
+  `initCPU`, before `gta4l_cpufreq_init()` runs, so the A73 row is stale.
+  `now=` only covers the boot CPU.
+- **`ready` fell 12 % for a 35 % clock rise**, so the kernel phase is mostly
+  eMMC transfer plus verified-read hashing, not CPU. SpringBoard start to
+  first frame fell about 30 %.
+- **The Lock Screen shows the gesture bar with no "Press Home" text**, so the
+  S5z34 `/buttons` node (`home-button-type = 2`) makes SpringBoard treat the
+  tablet as a device without a Home button. Swipe-up unlock waits on touch.
+- `abn4` still lists the Kaleidoscope SIGSEGV and adds `mount_hfs/309/256`;
+  neither stopped the Lock Screen.
 
 ## How S5z35 decides
 
