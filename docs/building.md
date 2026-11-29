@@ -118,6 +118,16 @@ no user or host component) produces an FD with no personal path. A build in
 no home, `/run/media` or user name anywhere in the file. Only debug data
 differs from a build at another path.
 
+## 5b. The board probe patcher
+
+`[payload] entry_probe_script` names the board's own
+`scripts/patch-gta4l-entry-probe.py`, which applies the stage bars and the
+panic screen. It is board-owned because its stage-2 paint must stay small
+enough for the panic screen in the same cave; upstream's larger paint
+produced a kernel that crashed at handoff. `scripts/test-gta4l-probe-output.py`
+fails if the patcher is not deterministic, edits outside a cave-sized window,
+or changes the pinned output of a kernel that booted.
+
 ## 6. Diagnostic image
 
 ### Per-installation inputs

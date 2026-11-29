@@ -157,6 +157,9 @@ text_fixups = [
 ]
 skip_setup_tool = "scripts/seed-data-skip-setup.py"
 panic_screen = true
+# Board-owned probe/panic-screen patcher: it keeps the stage-2 cave small enough
+# for the panic screen and stays independent of upstream probe changes.
+entry_probe_script = "scripts/patch-gta4l-entry-probe.py"
 kernel_args = [
     "serial=3",
     # S5z28-S5z33: SM6115 EL1 virtual timer PPI 3 (INTID 19; INTID 27 was the
