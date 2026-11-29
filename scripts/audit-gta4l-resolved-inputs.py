@@ -307,7 +307,7 @@ def inventory(device, unixnu=None, uefi=None, out_root=None):
                            'path': str(report_path)})
 
     evidence = None
-    for candidate in (device / 'out', device.parent.parent / 'out', out_root):
+    for candidate in (device / 'out', out_root):
         path = candidate / 'gta4l/ram-root-sdhci-audit-evidence/boot-dtb-v5.bin'
         if path.is_file():
             evidence = path

@@ -17,14 +17,16 @@ import argparse
 import struct
 import sys
 import tempfile
+import os
 import tomllib
 import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = ROOT / 'board.toml'
-CAPTURE = (ROOT.parents[1] / 'device-dump' / 'private' / 'gta4l-dump' /
-           'gta4l-gpt.bin')
+# Private capture of the tablet's GPT; never committed. Pass --gpt or set
+# GTA4L_GPT_CAPTURE.
+CAPTURE = Path(os.environ.get('GTA4L_GPT_CAPTURE', '/nonexistent/gta4l-gpt.bin'))
 SECTOR = 512
 ENTRY_NAME = 'userdata'
 

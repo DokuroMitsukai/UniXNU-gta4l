@@ -9,15 +9,17 @@ an existing output are refused.
 """
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]
+# Optional retained fixtures from the bring-up; the test skips without them.
+LEGACY = Path(os.environ.get('GTA4L_LEGACY_EVIDENCE', '/nonexistent'))
 PACKAGER = Path(__file__).resolve().with_name('package-gta4l-diagnostic.py')
-BASELINE = REPO / 'out/gta4l/boot/boot-ram-root-sdhci-v5.img'
-PAYLOAD = REPO / 'out/gta4l/ram-root-sdhci-audit-evidence/payload.img'
+BASELINE = LEGACY / 'boot/boot-ram-root-sdhci-v5.img'
+PAYLOAD = LEGACY / 'ram-root-sdhci-audit-evidence/payload.img'
 EXPECTED_IMAGE_SHA256 = (
     'a34519c66820eb5f1f4c4790be5e10233ffd4c8a4ece2df4768e7dca151c8546'
 )
@@ -48,7 +50,8 @@ def base_args(output, manifest):
 
 def main():
     if not BASELINE.is_file() or not PAYLOAD.is_file():
-        print('SKIP: retained v5 baseline or audit payload is not present')
+        print('SKIP: retained v5 baseline or audit payload is not present '
+          '(set GTA4L_LEGACY_EVIDENCE)')
         return 0
 
     tmp = Path(tempfile.mkdtemp(prefix='gta4l-package-test-'))
@@ -224,7 +227,7 @@ def main():
         print('PASS root-data personality accepted and forwarded to the '
               'contract')
 
-        failed_payload = (REPO / 'out/gta4l/ram-root-sdhci-host-init-evidence/'
+        failed_payload = (LEGACY / 'ram-root-sdhci-host-init-evidence/'
                           'payload.img')
         if failed_payload.is_file():
             bad = tmp / 'failed-payload.img'

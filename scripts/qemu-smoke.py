@@ -26,12 +26,13 @@ import time
 import zlib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-UNIXNU = ROOT / "src" / "UniXNU"
+# Side-by-side checkouts: UniXNU/, UniXNU-gta4l/ and Mu-Silicium/.
 BOARD = Path(__file__).resolve().parents[1]
-DEFAULT_KERNEL = ROOT / "out" / "gta4l" / "kernel" / "kernel.macho"
-DEFAULT_UNIXNU = ROOT / "out" / "gta4l" / "package" / "Build" / "Out" / "AARCH64-DEBUG" / "UniXNU.efi"
-DEFAULT_DARWINBOOT = ROOT / "src" / "Mu-Silicium" / "Build" / "gta4lPkg" / "DEBUG_CLANGPDB" / "AARCH64" / "DarwinBoot.efi"
+UNIXNU = BOARD.parent / "UniXNU"
+OUTPUT = UNIXNU / "out" / "gta4l" / "ipados-17.7.11-21H461" / "gta4l"
+DEFAULT_KERNEL = OUTPUT / "kernel" / "kernel.macho"
+DEFAULT_UNIXNU = OUTPUT / "package" / "Build" / "Out" / "AARCH64-DEBUG" / "UniXNU.efi"
+DEFAULT_DARWINBOOT = BOARD.parent / "Mu-Silicium" / "Build" / "gta4lPkg" / "DEBUG_CLANGPDB" / "AARCH64" / "DarwinBoot.efi"
 DEFAULT_BASE_ESP = UNIXNU / "package" / "UniXNUPkg" / "Test" / "Qemu" / "esp"
 MAKE_DT = UNIXNU / "scripts" / "qemu-entry" / "make-dt.py"
 GDB_STOP = UNIXNU / "scripts" / "qemu-entry" / "gdb-stop.py"
@@ -531,14 +532,14 @@ def main() -> int:
     parser.add_argument("--base-esp", default=str(DEFAULT_BASE_ESP), help="QEMU ESP skeleton")
     parser.add_argument("--esp", help="existing/staged ESP directory")
     parser.add_argument("--adt", help="existing Apple-format ADT; generated when omitted")
-    parser.add_argument("--out", default=str(ROOT / "out" / "qemu" / "gta4l-smoke"))
+    parser.add_argument("--out", default=str(BOARD / "out" / "qemu" / "gta4l-smoke"))
     parser.add_argument("--make-dt", default=str(MAKE_DT))
     parser.add_argument("--gdb-stop", default=str(GDB_STOP))
     parser.add_argument("--panic-screen", action="store_true",
                         help="patch a staged copy with the framebuffer panic screen")
     parser.add_argument("--patch-script", default=str(UNIXNU / "scripts" / "patch-xnu-entry-probe.py"),
                         help="entry-probe/panic-screen patch script")
-    parser.add_argument("--uefi", default=str(ROOT / "src" / "Mu-Silicium"),
+    parser.add_argument("--uefi", default=str(BOARD.parent / "Mu-Silicium"),
                         help="Mu-Silicium tree with the panic-screen font")
     parser.add_argument("--firmware", help="AArch64 UEFI code image")
     parser.add_argument("--firmware-vars", help="AArch64 UEFI variables image")
