@@ -9,7 +9,7 @@ name: package
 # verify failure is not a successful release. Do not dispatch it without owner
 # approval, and do not treat its output as a flashable release.
 #
-# Pins: UniXNU 7b18fe67cb9dd0ddb5a99aa8d065a45691fa8f9e is gta4lunix/UniXNU
+# Pins: UniXNU 708e37b4aae4904956295c6a5cbdb279a778e661 is gta4lunix/UniXNU
 # main, which pins the gta4l component revisions. The device checkout is the
 # ref that carries this file; workflow_dispatch also requires this file on the
 # default branch. Mu-Silicium 4a6084d995c1f60f371ba621d592d864eb737b8a is
@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: gta4lunix/UniXNU
-          ref: 7b18fe67cb9dd0ddb5a99aa8d065a45691fa8f9e
+          ref: 708e37b4aae4904956295c6a5cbdb279a778e661
           path: UniXNU
           submodules: recursive
           persist-credentials: false
