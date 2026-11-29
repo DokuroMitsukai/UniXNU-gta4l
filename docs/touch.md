@@ -112,6 +112,26 @@ Novatek NT36523 is a different chip from the NT36532 the sheng port drives.
 Neither is implemented here, and none of the other Himax panels has been
 tested on hardware.
 
+## Novatek NT36523 (first stage only)
+
+Four panels use a Novatek NT36523. It is a different chip from the NT36532
+the sheng port drives, and its firmware format is different too, so the
+sheng tracker is not enough. `package/Gta4lNovatekTouch.c` brings up the same
+SE0 SPI block, resets the controller, reads its chip ID and prints one line:
+
+```text
+gta4l nt: st=<stage>/<error> id=<6 bytes> match=<0|1>
+```
+
+It runs only with `gta4l-touch-nt=1` and panics with that line, so a
+diagnostic image can report it without a serial console. It does **not**
+download firmware, read frames or publish contacts. A firmware blob can be
+validated on the host before any image:
+
+```sh
+python3 scripts/check-gta4l-novatek-firmware.py --firmware DIR
+```
+
 ## Next
 
 - Collect the remaining Himax blobs read-only in TWRP and rebuild; the table

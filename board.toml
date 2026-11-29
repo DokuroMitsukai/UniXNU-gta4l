@@ -38,6 +38,7 @@ archives = [
   # T1: opt-in Himax HX83102E touch archive (protocol, board glue, GENI SPI
   # and the hash-checked firmware). Inert unless gta4l-touch=1.
   "build-gta4l-himax-touch.py",
+  "build-gta4l-novatek.py",
   # T2: the vendored ShengHidInput consumer and its board probe, force-loaded
   # by gta4l_defconfig. Inert unless gta4l-touch-hid=1.
   "build-gta4l-hid-input.py",

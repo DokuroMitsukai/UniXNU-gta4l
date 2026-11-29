@@ -85,6 +85,7 @@ gates, and each image is booted once.
 | [docs/storage.md](docs/storage.md) | Read-only eMMC driver and verified root |
 | [docs/touch.md](docs/touch.md) | Himax touch driver, diagnostic line, HID publication |
 | [docs/himax-hx83102e-protocol.md](docs/himax-hx83102e-protocol.md) | Himax SPI protocol transcription |
+| [docs/touch-firmware-dump.md](docs/touch-firmware-dump.md) | Read-only procedure to collect the other touch firmwares |
 | [docs/memory-map.md](docs/memory-map.md) | DRAM banks, reservations and the DarwinBoot window |
 | [docs/boot-dtb-provenance.md](docs/boot-dtb-provenance.md) | Boot DTB source and checks |
 | [docs/history.md](docs/history.md) | Bring-up timeline and image rules |

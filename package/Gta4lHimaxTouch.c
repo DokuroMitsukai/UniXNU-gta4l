@@ -19,6 +19,8 @@
  * scripts/build-gta4l-himax-touch.py; it is never tracked. */
 #include "Gta4lHimaxPanels.h"
 
+int gta4l_novatek_probe_line(char *out, unsigned int size);
+
 struct gta4l_himax_state gta4l_himax;
 
 #define GTA4L_GCC_VOTE_PHYS 0x01479000u
@@ -1166,6 +1168,16 @@ gta4l_himax_run(void)
 	int result;
 
 	if (gta4l_touch_enabled == 0u) {
+		char nt_line[160];
+		uint32_t nt_enabled = 0u;
+
+		/* Diagnostic-only Novatek first stage; it reports and panics. */
+		if ((PE_parse_boot_argn("gta4l-touch-nt", &nt_enabled,
+		    sizeof(nt_enabled)) != 0) && (nt_enabled != 0u) &&
+		    (gta4l_novatek_probe_line(nt_line,
+		    sizeof(nt_line)) != 0)) {
+			panic("%s", nt_line);
+		}
 		return;
 	}
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_BOOT;
