@@ -156,6 +156,44 @@ volatile uint32_t native_touch_count __attribute__((weak));
 volatile int native_touch_ids[12] __attribute__((weak));
 volatile int native_touch_xs[12] __attribute__((weak));
 volatile int native_touch_ys[12] __attribute__((weak));
+volatile uint32_t native_touch_hid_reports __attribute__((weak));
+
+/* ShengHidInput's NativeHidInput registers here when it starts. The board
+ * only queues a notification; the event service fires it after releasing the
+ * hardware lock so the consumer's work-loop action cannot recurse into the
+ * poll path. */
+static void (*gta4l_touch_sink)(void *);
+static void *gta4l_touch_sink_ctx;
+static volatile uint32_t gta4l_touch_pending;
+
+void
+native_touch_set_sink(void (*sink)(void *), void *context)
+{
+	gta4l_touch_sink = sink;
+	gta4l_touch_sink_ctx = context;
+}
+
+static void
+gta4l_himax_notify(void)
+{
+	void (*sink)(void *);
+
+	if (__atomic_exchange_n(&gta4l_touch_pending, 0u,
+	    __ATOMIC_ACQ_REL) == 0u) {
+		return;
+	}
+	sink = gta4l_touch_sink;
+	if (sink != NULL) {
+		sink(gta4l_touch_sink_ctx);
+	}
+}
+
+/* Board HID probe state (Gta4lHidProbe.cpp). */
+extern void gta4l_hid_start(void);
+extern volatile int gta4l_hid_state[8];
+extern volatile uint32_t gta4l_hid_driver;
+extern volatile uint32_t native_hid_input_events[8];
+extern volatile int native_hid_input_results[8];
 
 static uint32_t
 gta4l_himax_read32(vm_offset_t base, uint32_t offset)
@@ -753,25 +791,27 @@ gta4l_himax_publish(const struct himax_event *event)
 	native_touch_seq = seq | 1u;
 	__asm__ volatile("dmb ish" ::: "memory");
 	for (index = 0; index < event->count; index++) {
-		/* The HID consumer normalises with the sheng 30480x20320
-		 * axes; pre-scale the gta4l panel coordinates so the report
-		 * lands on the same 0..32767 range. */
+		/* The HID consumer normalises with the sheng 3048x2032 axes.
+		 * Publish the same 0..32767 values it would compute for the
+		 * correct panel maxima; the physical slot stays the contact
+		 * identifier so a surviving finger keeps its identity. */
 		uint32_t x = event->x[index];
 		uint32_t y = event->y[index];
 
 		if ((x >= GTA4L_TOUCH_X_MAX) || (y >= GTA4L_TOUCH_Y_MAX)) {
 			continue;
 		}
-		native_touch_ids[index] = (int)index;
-		native_touch_xs[index] = (int)((x * 30480u) /
+		native_touch_ids[index] = (int)event->slot[index];
+		native_touch_xs[index] = (int)((x * 30479u) /
 		    (GTA4L_TOUCH_X_MAX - 1u));
-		native_touch_ys[index] = (int)((y * 20320u) /
+		native_touch_ys[index] = (int)((y * 20319u) /
 		    (GTA4L_TOUCH_Y_MAX - 1u));
 	}
 	native_touch_count = event->count;
 	__asm__ volatile("dmb ish" ::: "memory");
 	native_touch_seq = (seq + 2u) & ~1u;
 	gta4l_himax.hid_reports++;
+	gta4l_touch_pending = 1u;
 }
 
 static int
@@ -822,8 +862,8 @@ gta4l_himax_handle_packet(uint32_t fallback)
 		gta4l_himax.exception_count++;
 		return;
 	}
-	result = himax_event_decode(gta4l_event, GTA4L_TOUCH_EVENT_MS,
-	    &event);
+	result = himax_event_scan(gta4l_event, GTA4L_TOUCH_EVENT_MS,
+	    GTA4L_TOUCH_X_MAX, GTA4L_TOUCH_Y_MAX, &event);
 	if (result == HIMAX_ERR_CRC) {
 		gta4l_himax.checksum_fail++;
 		return;
@@ -895,6 +935,7 @@ gta4l_himax_events_service(void)
 	}
 	if (((status & 1u) == 0u) && ((level & 1u) != 0u)) {
 		__atomic_store_n(&gta4l_events_lock, 0u, __ATOMIC_RELEASE);
+		gta4l_himax_notify();
 		return 0;
 	}
 	/* Bounded so a stuck line cannot spin the poller. */
@@ -918,6 +959,7 @@ gta4l_himax_events_service(void)
 		gta4l_himax.low_samples++;
 	}
 	__atomic_store_n(&gta4l_events_lock, 0u, __ATOMIC_RELEASE);
+	gta4l_himax_notify();
 	return serviced;
 }
 
@@ -944,6 +986,7 @@ gta4l_himax_poll_thread(void *parameter, wait_result_t result)
 			 * separate a missed INT from a silent controller. */
 			idle = 0u;
 			gta4l_himax_handle_packet(1u);
+			gta4l_himax_notify();
 		}
 		gta4l_himax.poll_count++;
 		IOSleep(GTA4L_TOUCH_POLL_MS);
@@ -1253,6 +1296,9 @@ gta4l_himax_run(void)
 		gta4l_himax.error = result;
 		return;
 	}
+	if (gta4l_touch_hid != 0u) {
+		gta4l_hid_start();
+	}
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_DONE;
 	IOLog("GTA4L-HIMAX: ready reset=%u irq=%u poll=%u\n", path,
 	    gta4l_himax.irq_attached, gta4l_touch_poll);
@@ -1275,7 +1321,7 @@ gta4l_himax_report(char *out, size_t size)
 		    "fw=%04x/%04x/%02x cc=%08x/%08x "
 		    "poll=%u ev=%u dn=%u up=%u max=%u last=%u/%u/%u "
 		    "ck=%u raw=%u hid=%u/%u eg=%u lo=%u rd=%u re=%u de=%u "
-		    "z=%u x=%u hd=%04x fb=%u",
+		    "z=%u x=%u hd=%04x fb=%u hs=%d/%d/%u/%u/%x",
 		    (unsigned int)gta4l_himax.stage,
 		    (int)gta4l_himax.error,
 		    (unsigned int)gta4l_himax.id[0],
@@ -1307,7 +1353,12 @@ gta4l_himax_report(char *out, size_t size)
 		    (unsigned int)gta4l_himax.zero_reports,
 		    (unsigned int)gta4l_himax.exception_count,
 		    (unsigned int)gta4l_himax.last_hdr,
-		    (unsigned int)gta4l_himax.fallback_reports);
+		    (unsigned int)gta4l_himax.fallback_reports,
+		    gta4l_hid_state[0],
+		    gta4l_hid_state[7],
+		    (unsigned int)gta4l_hid_driver,
+		    (unsigned int)native_hid_input_events[6],
+		    (unsigned int)native_hid_input_results[6]);
 	} else {
 		written = snprintf(out, size,
 		    "\ngta4l t1: st=%u/%d id=%02x%02x%02x%02x r=%u/%u m=%u/%u "

@@ -182,6 +182,7 @@ struct himax_upload_result {
 struct himax_event {
 	uint8_t count;
 	uint8_t raw;
+	uint8_t slot[HIMAX_MAX_FINGERS];
 	uint16_t x[HIMAX_MAX_FINGERS];
 	uint16_t y[HIMAX_MAX_FINGERS];
 	uint8_t area[HIMAX_MAX_FINGERS];
@@ -218,6 +219,10 @@ int himax_upload(struct himax_bus *bus, const struct himax_blob *blob,
 int himax_event_read(struct himax_bus *bus, uint8_t *raw, uint32_t len);
 int himax_event_decode(const uint8_t *raw, uint32_t len,
     struct himax_event *event);
+/* Scan all ten physical slots, keep only coordinates inside the panel, and
+ * return a dense list with the original slot numbers. */
+int himax_event_scan(const uint8_t *raw, uint32_t len, uint16_t x_max,
+    uint16_t y_max, struct himax_event *event);
 
 #ifdef __cplusplus
 }

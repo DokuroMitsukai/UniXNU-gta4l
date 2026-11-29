@@ -196,7 +196,14 @@ def main():
             ('event-checksum-dropped',
              [('\tif ((sum & 0xFFu) != 0u) {\n'
                '\t\treturn HIMAX_ERR_CRC;\n'
-               '\t}\n', '')],
+               '\t}\n'
+               '\tevent->raw = (uint8_t)(raw[HIMAX_POINT_CNT_POS] >> 4);\n'
+               '\tif (raw[HIMAX_POINT_CNT_POS] == 0xFFu) {',
+               '\tif (0) {\n'
+               '\t\treturn HIMAX_ERR_CRC;\n'
+               '\t}\n'
+               '\tevent->raw = (uint8_t)(raw[HIMAX_POINT_CNT_POS] >> 4);\n'
+               '\tif (raw[HIMAX_POINT_CNT_POS] == 0xFFu) {')],
              'event decode'),
             ('config-crc-gate-dropped',
              [('\tif (crc != local.cfg_crc_sw) {\n'

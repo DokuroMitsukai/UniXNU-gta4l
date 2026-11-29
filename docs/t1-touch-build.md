@@ -1,7 +1,7 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b, T1c, T1d, T1e, T1f and T1g are consumed. T1h is written
-once to p69 and its single boot is pending, started by the owner.** T1c passed the clock gate and GENI setup but stopped at
+Status: **T1, T1b, T1c, T1d, T1e, T1f, T1g and T1h are consumed. T2 is built
+and preflighted 29/29; no device write has been made.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -716,3 +716,56 @@ no backup files.
   T1g again, and do not boot T1h twice.**
 
 Report: `out/gta4l/t1h-touch-owner-read-evidence/flash-record.json`.
+
+## T1h boot result (2026-11-29): the event path is clean
+
+The owner booted T1h once and ran the routine. The compact line reported
+`dn=10 up=10 max=2`, `eg=252`, `ev=252`, `ck=0`, `rd=4138`, `z=3886`,
+`re=de=x=fb=0`. All ten contact sequences and both two-finger taps were
+captured, with no stuck transition and no errors. HID was off, so this is a
+driver-level result. T1h is consumed; do not boot it again.
+
+## T2: touch to HID (2026-11-29)
+
+The T2 image links the pinned ShengHidInput consumer and starts it only when
+`gta4l-touch-hid=1`:
+
+- `package/NativeHidInput.cpp` is an unchanged copy of ShengHidInput
+  `71a40e76` (BSD-2-Clause-Patent), vendored because the catalog component
+  depends on ShengNovatekTouch and the shared builder expects a sheng
+  reference candidate.
+- `package/Gta4lHidProbe.cpp` is adapted from OddlyLabs/unixnu-fuxi
+  `FuxiHidProbe.cpp` (BSD-2-Clause-Patent). It loads IOHIDFamily and
+  IOHIDEventDriver, waits for IOHIDResource, registers NativeHidInput's
+  metaclass, starts the device and publishes Built-In, DisplayIntegrated and
+  Digitizer/Touch Screen on the matched event service.
+- `scripts/build-gta4l-hid-input.py` binds the original IOHIDDevice methods
+  with `scripts/gta4l_hid_abi.py` (IOHIDFamily-2031.120.4, 207 slots, 56
+  original methods, three pinned instruction sequences). The final-kernel
+  check is `scripts/check-gta4l-hid-abi.py`.
+- The board producer publishes a dense list of valid physical slots, keeps
+  the slot as the contact ID, scales X to 0..30479 and Y to 0..20319, and
+  notifies the consumer after the hardware lock is released.
+- T2 payload arguments: `gta4l-touch-hid=1`, `sheng-touch-hid=1` (the
+  consumer's digitizer gate), `dk=0` (disable DriverKit HID matching), and
+  no `gta4l-deadline`. Mode 3, poll-only, reset opt-in and the run-cache
+  default are unchanged.
+- `gta4l-touch-hid=0` remains the board default and the T1 gate expectation.
+
+## T2 host build and preflight (2026-11-29)
+
+| Item | Value |
+| --- | --- |
+| Kernel | `336d6ae717f82b5022b78b78b635b7d1baec95a61f0ab607c0fe8b8fad4e5160` |
+| Storage-ABI audit | `out/gta4l/storage-abi-336d6ae7` PASS (190 slots, 181 bindings, same ABI addresses) |
+| HID ABI | `scripts/check-gta4l-hid-abi.py` PASS (207 slots, 56 original methods, 3 code points) |
+| Payload | `1d77acf2a702e8558471b904846afe0b77d9135a015694fe67e316a43e0f4c90` |
+| BOOT | `67a7d6d50c1eacdee03f7cf13f8e4393baf186462eacfbe41e0c0090c0c08626`, 85,688,320 bytes |
+| First 4 KiB | `a867dce351a0a419e0d1bd8e50ccdbc1a871ced167dd7155760b31c9ff5bfff7` |
+| Last image block | `0c78f1b7f84cba6d89c4c490a2eaa3bcb49a9b1a697e5019309d65f5732b3730` |
+| Preflight | 29/29: the 27 shared gates plus `t2-touch` and `t2-hid-abi` |
+| Arguments | `gta4l-touch=1`, `gta4l-touch-spimode=3`, `gta4l-touch-hid=1`, `gta4l-touch-poll=1`, `gta4l-touch-reset=1`, `sheng-touch-hid=1`, `dk=0`, no `gta4l-deadline` |
+
+No device write has been made. The HID archive builds with 10 own
+NativeHidInput slots and 52 original imports bound; the board probe and the
+dense-slot producer are linked.

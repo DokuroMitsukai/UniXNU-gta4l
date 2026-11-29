@@ -142,12 +142,18 @@ gates.append(run('s5z36-timing', [
 gates.append(run('s5z37-readahead', [
     sys.executable, '-B', 'scripts/test-gta4l-s5z37.py',
     '--tree', str(TREE / '.cache/xnu-work'), '--require']))
-if rung.startswith('t1'):
+if rung.startswith(('t1', 't2')):
     gates.append(run('t1-touch', [
         sys.executable, '-B', 'scripts/test-gta4l-himax-t1.py', '--require']))
     gates.append(run('t1-protocol', [
         sys.executable, '-B', 'scripts/test-gta4l-himax-touch.py',
         '--require']))
+if rung.startswith('t2'):
+    gates.append(run('t2-touch', [
+        sys.executable, '-B', 'scripts/test-gta4l-himax-t2.py', '--require']))
+    gates.append(run('t2-hid-abi', [
+        sys.executable, '-B', 'scripts/check-gta4l-hid-abi.py',
+        '--kernel', str(args.kernel)]))
 if rung.startswith(('s5z11', 's5z12', 's5z13', 's5z14', 's5z15', 's5z16',
                      's5z17', 's5z18', 's5z19', 's5z20', 's5z21', 's5z22', 's5z23', 's5z24', 's5z25', 's5z26', 's5z27', 's5z28', 's5z29', 's5z30', 's5z31', 's5z32', 's5z33', 's5z34', 's5z35', 's5z36', 's5z37')):
     if not (args.source_manifest and args.payload_report):

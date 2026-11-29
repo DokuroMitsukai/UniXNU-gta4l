@@ -810,6 +810,52 @@ himax_event_read(struct himax_bus *bus, uint8_t *raw, uint32_t len)
 }
 
 int
+himax_event_scan(const uint8_t *raw, uint32_t len, uint16_t x_max,
+    uint16_t y_max, struct himax_event *event)
+{
+	uint32_t index;
+	uint32_t sum = 0;
+	uint32_t nonzero = 0;
+	uint8_t count = 0;
+
+	if ((raw == NULL) || (event == NULL) ||
+	    (len < HIMAX_TOUCH_INFO_LEN)) {
+		return HIMAX_ERR_PARAM;
+	}
+	memset(event, 0, sizeof(*event));
+	for (index = 0; index < HIMAX_TOUCH_INFO_LEN; index++) {
+		sum += raw[index];
+		if (raw[index] != 0u) {
+			nonzero = 1u;
+		}
+	}
+	if (nonzero == 0u) {
+		return HIMAX_OK;
+	}
+	if ((sum & 0xFFu) != 0u) {
+		return HIMAX_ERR_CRC;
+	}
+	event->raw = (uint8_t)(raw[HIMAX_POINT_CNT_POS] >> 4);
+	for (index = 0; index < HIMAX_MAX_FINGERS; index++) {
+		uint16_t x = (uint16_t)(((uint16_t)raw[index * 4u] << 8) |
+		    raw[index * 4u + 1u]);
+		uint16_t y = (uint16_t)(((uint16_t)raw[index * 4u + 2u] << 8) |
+		    raw[index * 4u + 3u]);
+
+		if ((x >= x_max) || (y >= y_max)) {
+			continue;
+		}
+		event->slot[count] = (uint8_t)index;
+		event->x[count] = x;
+		event->y[count] = y;
+		event->area[count] = raw[HIMAX_COORD_LEN + index];
+		count++;
+	}
+	event->count = count;
+	return HIMAX_OK;
+}
+
+int
 himax_event_decode(const uint8_t *raw, uint32_t len,
     struct himax_event *event)
 {

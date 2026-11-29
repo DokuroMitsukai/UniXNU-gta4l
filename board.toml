@@ -38,6 +38,9 @@ archives = [
   # T1: opt-in Himax HX83102E touch archive (protocol, board glue, GENI SPI
   # and the hash-checked firmware). Inert unless gta4l-touch=1.
   "build-gta4l-himax-touch.py",
+  # T2: the vendored ShengHidInput consumer and its board probe, force-loaded
+  # by gta4l_defconfig. Inert unless gta4l-touch-hid=1.
+  "build-gta4l-hid-input.py",
   # S5s: owned backend on the unchanged original Legacy display lifecycle.
   # The shared build force-loads build/native-legacy-display when
   # CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y and re-verifies this report.
