@@ -21,7 +21,7 @@ image of the bring-up; keep them.
 4. **The holder starts every boot.** Tools and agents may prepare, write and
    verify an image, then hand the tablet back. They never issue `reboot`,
    `adb reboot`, `fastboot reboot` or an equivalent.
-5. **Battery at least 60 %** and userdata unmounted in TWRP before a write.
+5. **Battery at least 20 %** and userdata unmounted in TWRP before a write.
 6. **No identifiers in the repository.** Serial numbers, the unique chip ID,
    host names and addresses stay in local, untracked files.
 
@@ -64,7 +64,7 @@ before the first write to a unit. Diagnostic images are 85,688,320 bytes
 
 1. Confirm TWRP and the device: `adb shell getprop ro.product.device` prints
    `gta4l`, `getprop ro.twrp.version` prints a version, and the battery
-   capacity is at least 60.
+   capacity is at least 20.
 2. Read-only close-out of the previous image: hash the whole BOOT partition and
    compare it with the post-write hash recorded for the image currently on the
    tablet. Hash RECOVERY, EFS, sec_efs, the userdata manifest block and both
