@@ -2214,16 +2214,30 @@ gta4l_emmc_wait_tran(struct gta4l_emmc_host *host)
 	uint32_t iterations = GTA4L_EMMC_CMD_TIMEOUT_US /
 	    GTA4L_EMMC_CMD13_ATTEMPT_US;
 	uint32_t index;
+	uint32_t consecutive = 0;
 	int result;
 
+	host->cmd13_attempts = 0;
+	host->cmd13_timeouts = 0;
 	for (index = 0; index < iterations; index++) {
 		if (gta4l_emmc_deadline_check(host) != GTA4L_EMMC_OK) {
 			return GTA4L_EMMC_ERR_DEADLINE;
 		}
+		host->cmd13_attempts++;
 		result = gta4l_emmc_send_command(host, GTA4L_EMMC_CMD13,
 		    host->rca << 16, GTA4L_EMMC_CMD_RESP_SHORT |
 		    GTA4L_EMMC_CMD_CRC | GTA4L_EMMC_CMD_INDEX,
 		    GTA4L_EMMC_CMD13_ATTEMPT_US, response);
+		if (result == GTA4L_EMMC_ERR_CMD_TIMEOUT) {
+			host->cmd13_timeouts++;
+			consecutive++;
+			if (consecutive >= GTA4L_EMMC_CMD13_MAX_TIMEOUTS) {
+				return result;
+			}
+			gta4l_emmc_delay(host, 1000);
+			continue;
+		}
+		consecutive = 0;
 		if (result != GTA4L_EMMC_OK) {
 			return result;
 		}

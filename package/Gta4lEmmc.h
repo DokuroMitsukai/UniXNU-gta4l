@@ -263,6 +263,10 @@ extern "C" {
 #define GTA4L_EMMC_CMD_TIMEOUT_US          1000000u
 #define GTA4L_EMMC_CMD1_ATTEMPT_US         100000u
 #define GTA4L_EMMC_CMD13_ATTEMPT_US        100000u
+/* A status read may miss its command completion without the card or the
+ * media being in doubt. Retry only consecutive command timeouts, and only
+ * within the existing status-poll budget; other errors stay terminal. */
+#define GTA4L_EMMC_CMD13_MAX_TIMEOUTS      3u
 #define GTA4L_EMMC_DATA_TIMEOUT_US         1000000u
 /* One bounded secondary window after an error-free data-bound expiry: ready
  * blocks are drained and TC is re-checked. It is reported separately so an
@@ -575,6 +579,9 @@ struct gta4l_emmc_host {
 	 * the last sector. */
 	uint32_t write_phase;
 	uint32_t write_fed;
+	/* Last CMD13 readiness poll: submitted commands and command timeouts. */
+	uint32_t cmd13_attempts;
+	uint32_t cmd13_timeouts;
 	uint32_t cmd1_attempts;  /* CMD1 attempts in the last card_ready call */
 	uint32_t cmd1_timeouts;  /* CMD1 attempts that returned a timeout */
 	uint32_t cmd1_response[4]; /* raw RESPONSE0..3 after a ready CMD1 */

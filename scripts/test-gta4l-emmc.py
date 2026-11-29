@@ -37,6 +37,8 @@ SCENARIOS = [
     'write-sector-r1-error',
     'write-sector-fifo-stall',
     'write-sector-fifo-partial',
+    'write-sector-cmd13-retry',
+    'write-sector-cmd13-stuck',
     'write-sector-never-ready',
     'write-sector-out-of-range',
     'read-without-init',
@@ -1629,6 +1631,7 @@ def main() -> int:
              'GTA4L_EMMC_OK) {\n'
              '\t\t\treturn GTA4L_EMMC_ERR_DEADLINE;\n'
              '\t\t}\n'
+             '\t\thost->cmd13_attempts++;\n'
              '\t\tresult = gta4l_emmc_send_command(host, '
              'GTA4L_EMMC_CMD13,\n',
              '\tfor (index = 0; index < iterations; index++) {\n'
@@ -1636,6 +1639,7 @@ def main() -> int:
              'GTA4L_EMMC_OK) {\n'
              '\t\t\treturn GTA4L_EMMC_ERR_CARD_NOT_READY;\n'
              '\t\t}\n'
+             '\t\thost->cmd13_attempts++;\n'
              '\t\tresult = gta4l_emmc_send_command(host, '
              'GTA4L_EMMC_CMD13,\n',
              'Gta4lEmmc.c', (), 'recover-deadline-tran'),
@@ -1709,8 +1713,10 @@ def main() -> int:
              '\t\t\thost->cmd3_retry_engaged = 0;\n',
              'Gta4lEmmc.c', (), 'cmd3-retry-pass'),
             ('cmd3-retry-no-first-timeout',
-             '\t\tif (result == GTA4L_EMMC_ERR_CMD_TIMEOUT) {\n',
-             '\t\tif (result != GTA4L_EMMC_ERR_ARG) {\n',
+             '\t\tif (result == GTA4L_EMMC_ERR_CMD_TIMEOUT) {\n'
+             '\t\t\t/* H9: one designed duplicate CMD3 with the identical\n',
+             '\t\tif (result != GTA4L_EMMC_ERR_ARG) {\n'
+             '\t\t\t/* H9: one designed duplicate CMD3 with the identical\n',
              'Gta4lEmmc.c', (), 'cmd3-retry-clean'),
             ('cmd3-retry-changed-argument',
              '\t\t\tresult = gta4l_emmc_send_command(host,\n'
@@ -1721,8 +1727,10 @@ def main() -> int:
              '\t\t\t    (GTA4L_EMMC_DEFAULT_RCA << 16) + 1u,\n',
              'Gta4lEmmc.c', (), 'cmd3-retry-pass'),
             ('cmd3-retry-extra',
-             '\t\tif (result == GTA4L_EMMC_ERR_CMD_TIMEOUT) {\n',
-             '\t\twhile (result == GTA4L_EMMC_ERR_CMD_TIMEOUT) {\n',
+             '\t\tif (result == GTA4L_EMMC_ERR_CMD_TIMEOUT) {\n'
+             '\t\t\t/* H9: one designed duplicate CMD3 with the identical\n',
+             '\t\twhile (result == GTA4L_EMMC_ERR_CMD_TIMEOUT) {\n'
+             '\t\t\t/* H9: one designed duplicate CMD3 with the identical\n',
              'Gta4lEmmc.c', (), 'cmd3-retry-fail'),
             ('timeline-mixed-accepted',
              '\tif ((host->cmd3_timeline_enabled != 0) &&\n'

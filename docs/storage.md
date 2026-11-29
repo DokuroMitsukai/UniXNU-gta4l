@@ -121,9 +121,20 @@ reported failure stops the run; no automatic repair.
 
 The CMD24 transport is stricter than the CMD19 bus-test pattern. The card's
 R1 is checked before the first buffer word is queued, and every word waits for
-the controller's live Buffer Write Enable (SDHCI present-state bit 10), matching
-the Linux PIO order. The outer post-transfer R1 check and the CMD13 `TRAN` +
-`READY_FOR_DATA` confirmation remain; the CMD19 timeout exception never applies.
+the controller's live Buffer Write Enable (SDHCI present-state bit 10). The
+outer post-transfer R1 check and the CMD13 `TRAN` + `READY_FOR_DATA`
+confirmation remain; the CMD19 timeout exception never applies.
+
+A status read may miss its own command completion without the write being in
+doubt. `wait_tran` therefore retries only consecutive CMD13 command timeouts,
+up to three, inside the existing status-poll budget. Other CMD13 errors stay
+terminal, and CMD24 is never retried. A persistent CMD13 timeout still fails
+the write and latches the store closed.
+
+A third scratch run confirmed the distinction: four sectors persisted, while
+the fourth write's CMD13 timed out (`ph=3`, `err=-7`). The fourth sector matched
+the intended pattern exactly; only the status command was lost.
+
 Multi-block CMD25, discard, partition switching and DMA writes remain out of
 scope.
 

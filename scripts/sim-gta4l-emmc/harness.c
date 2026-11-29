@@ -397,6 +397,10 @@ struct sim {
 	int recover_final_read_timeout;
 	int recover_final_read_no_brr;
 	int cmd13_never_ready;
+	int cmd13_timeout_once;
+	int cmd13_timeout_all;
+	uint32_t cmd13_timeout_count;
+	uint32_t cmd24_count;
 	int bus_test_data_timeout;
 	int bus_test_read_timeout;
 	int bus_test_data_crc;
@@ -1733,6 +1737,12 @@ sim_command(struct sim *sim, uint16_t command)
 		sim_set_response(sim, words, 4);
 		break;
 	case GTA4L_EMMC_CMD13:
+		if ((sim->cmd13_timeout_all != 0) ||
+		    ((sim->cmd13_timeout_once != 0) &&
+		    (sim->cmd13_timeout_count == 0u))) {
+			sim->cmd13_timeout_count++;
+			break;
+		}
 		if (sim->cmd13_never_ready != 0) {
 			/* The card reports TRAN but never READY_FOR_DATA,
 			 * so a TRAN poll can only end at its own bound. */
@@ -1835,6 +1845,7 @@ sim_command(struct sim *sim, uint16_t command)
 		break;
 	}
 	case GTA4L_EMMC_CMD24:
+		sim->cmd24_count++;
 		sim->normal_int |= GTA4L_EMMC_INT_CC;
 		if (sim->write_response_error != 0) {
 			response |= 0x00000080u; /* an R1 error class */
@@ -3404,6 +3415,8 @@ main(int argc, char **argv)
 	    scenario_is(scenario, "write-sector-r1-error") ||
 	    scenario_is(scenario, "write-sector-fifo-stall") ||
 	    scenario_is(scenario, "write-sector-fifo-partial") ||
+	    scenario_is(scenario, "write-sector-cmd13-retry") ||
+	    scenario_is(scenario, "write-sector-cmd13-stuck") ||
 	    scenario_is(scenario, "write-sector-never-ready") ||
 	    scenario_is(scenario, "write-sector-out-of-range")) {
 		static const uint8_t pattern[4] = {0x5a, 0x3c, 0xa5, 0xc3};
@@ -3422,6 +3435,10 @@ main(int argc, char **argv)
 			sim.write_fifo_stall = 1;
 		} else if (scenario_is(scenario, "write-sector-fifo-partial")) {
 			sim.write_fifo_stall_after = 40u;
+		} else if (scenario_is(scenario, "write-sector-cmd13-retry")) {
+			sim.cmd13_timeout_once = 1;
+		} else if (scenario_is(scenario, "write-sector-cmd13-stuck")) {
+			sim.cmd13_timeout_all = 1;
 		} else if (scenario_is(scenario, "write-sector-never-ready")) {
 			sim.cmd13_never_ready = 1;
 		} else if (scenario_is(scenario, "write-sector-out-of-range")) {
@@ -3444,6 +3461,9 @@ main(int argc, char **argv)
 			    "CMD24 sector content mismatch");
 			check(host.write_phase == 3u && host.write_fed == 128u,
 			    "successful CMD24 phase/count mismatch");
+			check(host.cmd13_attempts == 1u &&
+			    host.cmd13_timeouts == 0u,
+			    "successful CMD13 attempt count mismatch");
 		} else if (scenario_is(scenario, "write-sector-crc")) {
 			check(result == GTA4L_EMMC_ERR_DATA_CRC,
 			    "CMD24 data CRC was not reported");
@@ -3480,6 +3500,24 @@ main(int argc, char **argv)
 			    "partial FIFO stall word count mismatch");
 			check(host.write_phase == 1u && host.write_fed == 40u,
 			    "partial FIFO stall phase/count mismatch");
+		} else if (scenario_is(scenario, "write-sector-cmd13-retry")) {
+			check(result == GTA4L_EMMC_OK,
+			    "CMD13 retry did not recover");
+			check(sim.cmd13_timeout_count == 1u,
+			    "expected exactly one injected CMD13 timeout");
+			check(host.cmd13_attempts == 2u &&
+			    host.cmd13_timeouts == 1u,
+			    "CMD13 retry counters mismatch");
+			check(sim.cmd24_count == 1u,
+			    "CMD13 retry replayed CMD24");
+		} else if (scenario_is(scenario, "write-sector-cmd13-stuck")) {
+			check(result == GTA4L_EMMC_ERR_CMD_TIMEOUT,
+			    "persistent CMD13 timeout was not reported");
+			check(host.cmd13_attempts == 3u &&
+			    host.cmd13_timeouts == 3u,
+			    "CMD13 timeout bound mismatch");
+			check(sim.cmd24_count == 1u,
+			    "CMD13 timeout replayed CMD24");
 		} else if (scenario_is(scenario, "write-sector-never-ready")) {
 			check(result == GTA4L_EMMC_ERR_CARD_NOT_READY,
 			    "never-ready card was not reported");

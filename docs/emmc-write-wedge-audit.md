@@ -261,6 +261,14 @@ the number of buffer words queued. It also reports the first failed LBA, the
 mapped error, raw R1, and the terminal normal/error/present-state registers.
 It does not retry or restore automatically.
 
+A third run reached phase 3 (`cmd13a`) with all 128 words fed on the fourth
+sector, then CMD13 timed out (`-7`) with no SDHCI error. The read-only
+close-out found four sectors exactly patterned, including that fourth
+sector. The write had committed; only the status command was lost. The
+current candidate retries up to three consecutive CMD13 command timeouts
+inside the existing poll budget, reports attempts/timeouts, and never
+retries CMD24 or accepts a stale response.
+
 ## 7. Owner questions
 
 1. Approve a BOOT-only device run of rung 1 (data reset + CMD14)? The scope
