@@ -35,6 +35,7 @@ SCENARIOS = [
     'write-sector-timeout',
     'write-sector-no-tc',
     'write-sector-r1-error',
+    'write-sector-fifo-stall',
     'write-sector-never-ready',
     'write-sector-out-of-range',
     'read-without-init',
@@ -573,13 +574,22 @@ def main() -> int:
         # completion or sector-size check must be rejected by the same
         # simulator that accepts the real core.
         mutations = [
-            ('write-r1-check',
-             '\tif ((response & GTA4L_EMMC_R1_ERROR_MASK) != 0) {\n'
-             '\t\thost->card_status = response;\n'
-             '\t\treturn GTA4L_EMMC_ERR_CARD_STATUS;\n'
-             '\t}\n'
-             '\treturn gta4l_emmc_wait_tran(host);',
-             '\treturn gta4l_emmc_wait_tran(host);',
+            ('write-r1-order',
+             '\t\t\tif ((strict != 0) && (response != 0) &&\n'
+             '\t\t\t    ((response[0] & GTA4L_EMMC_R1_ERROR_MASK) != 0)) {\n'
+             '\t\t\t\thost->card_status = response[0];\n'
+             '\t\t\t\terror = gta4l_emmc_read16(host,\n'
+             '\t\t\t\t    GTA4L_EMMC_SPACE_SDHCI,\n'
+             '\t\t\t\t    GTA4L_EMMC_REG_ERROR_INT_STATUS);\n'
+             '\t\t\t\tpresent = gta4l_emmc_read32(host,\n'
+             '\t\t\t\t    GTA4L_EMMC_SPACE_SDHCI,\n'
+             '\t\t\t\t    GTA4L_EMMC_REG_PRESENT_STATE);\n'
+             '\t\t\t\tgta4l_emmc_record_failure(host, index, argument,\n'
+             '\t\t\t\t    command, error, normal, present);\n'
+             '\t\t\t\tgta4l_emmc_clear_interrupts(host);\n'
+             '\t\t\t\treturn GTA4L_EMMC_ERR_CARD_STATUS;\n'
+             '\t\t\t}\n',
+             '',
              'Gta4lEmmc.c', (), 'write-sector-r1-error'),
             ('clock-cfg',
              'GTA4L_EMMC_RCG_400K_CFG            0x00002017u',

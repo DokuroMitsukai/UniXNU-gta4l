@@ -12570,9 +12570,17 @@ Gta4lEmmcBlock::runScratch(void)
 	uint32_t rr = 0u;
 	uint32_t gd = 0u;
 	uint32_t cc = 0xffffffffu;
+	uint32_t sok = 0u;
+	uint32_t flba = 0u;
+	int ferr = 0;
+	uint32_t fr1 = 0u;
+	uint32_t fpresent = 0u;
+	uint32_t fnormal = 0u;
+	uint32_t ferror = 0u;
 	uint32_t index;
 	uint32_t sector;
 	uint32_t word;
+	int wr;
 
 	if ((gate == nullptr) || (capacityBlocks == 0u)) {
 		stage = 1u;
@@ -12645,19 +12653,28 @@ Gta4lEmmcBlock::runScratch(void)
 			goto unlock;
 		}
 	}
-	for (index = 0u; index < (GTA4L_EMMC_BLOCK_BYTES / 4u); index++) {
+	/* Every byte, not only the first sector: the earlier candidate filled
+	 * 512 bytes and submitted the same buffer eight times. */
+	for (index = 0u;
+	    index < ((GTA4L_EMMC_BLOCK_BYTES * 8u) / 4u); index++) {
 		word = 0xa5c30000u ^ (index * 0x01010101u);
 		memcpy(pattern + index * 4u, &word, 4u);
 	}
 	for (sector = 0u; sector < 8u; sector++) {
-		if (gta4l_emmc_write_sector(&host,
-		    (uint32_t)(lba + sector),
-		    pattern + sector * GTA4L_EMMC_BLOCK_BYTES) !=
-		    GTA4L_EMMC_OK) {
+		wr = gta4l_emmc_write_sector(&host, (uint32_t)(lba + sector),
+		    pattern + sector * GTA4L_EMMC_BLOCK_BYTES);
+		if (wr != GTA4L_EMMC_OK) {
 			stage = 10u;
 			rc = 1u;
+			flba = (uint32_t)(lba + sector);
+			ferr = wr;
+			fr1 = host.card_status;
+			fpresent = host.fail_present;
+			fnormal = host.fail_normal;
+			ferror = host.fail_error;
 			goto unlock;
 		}
+		sok++;
 	}
 	pw = 1u;
 	for (sector = 0u; sector < 8u; sector++) {
@@ -12676,14 +12693,20 @@ Gta4lEmmcBlock::runScratch(void)
 	}
 	pr = 1u;
 	for (sector = 0u; sector < 8u; sector++) {
-		if (gta4l_emmc_write_sector(&host,
-		    (uint32_t)(lba + sector),
-		    original + sector * GTA4L_EMMC_BLOCK_BYTES) !=
-		    GTA4L_EMMC_OK) {
+		wr = gta4l_emmc_write_sector(&host, (uint32_t)(lba + sector),
+		    original + sector * GTA4L_EMMC_BLOCK_BYTES);
+		if (wr != GTA4L_EMMC_OK) {
 			stage = 13u;
 			rc = 1u;
+			flba = (uint32_t)(lba + sector);
+			ferr = wr;
+			fr1 = host.card_status;
+			fpresent = host.fail_present;
+			fnormal = host.fail_normal;
+			ferror = host.fail_error;
 			goto unlock;
 		}
+		sok++;
 	}
 	rw = 1u;
 	for (sector = 0u; sector < 8u; sector++) {
@@ -12734,9 +12757,10 @@ Gta4lEmmcBlock::runScratch(void)
 unlock:
 	IOLockUnlock(gate);
 done:
-	panic("GTA4L-EMMC SCRATCH: rc=%u st=%u lba=0x%x pw=%u pr=%u rw=%u "
-	    "rr=%u gd=%u cc=%u", rc, stage, (unsigned)lba, pw, pr, rw, rr,
-	    gd, cc);
+	panic("GTA4L-EMMC SCRATCH: rc=%u st=%u lba=0x%x sok=%u flba=0x%x "
+	    "err=%d r1=0x%x ps=0x%x ni=0x%x ei=0x%x pw=%u pr=%u rw=%u "
+	    "rr=%u gd=%u cc=%u", rc, stage, (unsigned)lba, sok, flba, ferr,
+	    fr1, fpresent, fnormal, ferror, pw, pr, rw, rr, gd, cc);
 }
 
 extern "C" unsigned
@@ -15342,6 +15366,7 @@ Gta4lEmmcBlock::runReport()
 		report.speed_segments = 1u;
 		report.speed_capacity = capacityBlocks;
 	}
+#if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
 	{
 		uint32_t scratchValue = 0u;
 
@@ -15351,6 +15376,7 @@ Gta4lEmmcBlock::runReport()
 			return;
 		}
 	}
+#endif
 	if (bulkMode) {
 		runBulk();
 		return;

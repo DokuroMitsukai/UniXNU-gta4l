@@ -288,8 +288,16 @@ def policy():
           'policy: scratch LBA constant')
     check('gta4l_emmc_write_sector' in ADAPTER.read_text(),
           'policy: scratch uses the CMD24 transport')
-    check('GTA4L-EMMC SCRATCH: rc=%u st=%u' in ADAPTER.read_text(),
+    check('GTA4L-EMMC SCRATCH: rc=%u st=%u' in
+          ADAPTER.read_text(),
           'policy: scratch reports stage and result')
+    check('(GTA4L_EMMC_BLOCK_BYTES * 8u) / 4u' in adapter,
+          'policy: scratch pattern covers all eight sectors')
+    check('sok=' in adapter and 'flba=' in adapter,
+          'policy: scratch reports confirmed sectors and the failed LBA')
+    core = (ROOT / 'package' / 'Gta4lEmmc.c').read_text()
+    check('GTA4L_EMMC_PRESENT_BUFFER_WRITE_READY' in core,
+          'policy: CMD24 waits for live buffer space')
     check(AUDIT.is_file(), 'policy: audit script exists')
 
 

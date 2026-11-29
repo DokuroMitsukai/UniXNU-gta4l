@@ -96,6 +96,10 @@ extern "C" {
  * SDHCI_DATA_AVAILABLE, sdhci.h:89). A read must check this bit before
  * draining the buffer port; BRR can stay latched after the FIFO is empty. */
 #define GTA4L_EMMC_PRESENT_BUFFER_READ_READY 0x00000800u
+/* SDHCI Buffer Write Enable: the controller can accept another buffer word.
+ * Linux polls this before every PIO write word; a write command must not
+ * outrun it. */
+#define GTA4L_EMMC_PRESENT_BUFFER_WRITE_READY 0x00000400u
 
 /* Host Control 2 (0x3E). Preserve the reserved and vendor fields and change
  * only the UHS/tuning/1.8 V signalling fields. */

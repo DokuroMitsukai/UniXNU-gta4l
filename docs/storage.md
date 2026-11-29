@@ -104,12 +104,23 @@ so a failed or blank header leaves the Data volume volatile.
 
 A scratch-only diagnostic (`gta4l-emmc-scratch=1`) exercises the write path
 without mounting Data: it validates both GPT copies, requires the card cache
-control bit clear, saves the 4 KiB page at absolute LBA `0x03000000`, writes a
-pattern, verifies it, restores the saved page, verifies it again, and checks
-the neighbouring pages. The page is in the unused userdata gap beyond the
-padded root image and below the fixed store. The result is a
-`GTA4L-EMMC SCRATCH: rc=... st=... lba=0x3000000 pw=... pr=... rw=... rr=... gd=... cc=...`
-panic. Any failed or uncertain write stops the run; no automatic repair.
+control bit clear, saves the 4 KiB page at absolute LBA `0x03000000`, fills
+all eight sectors with distinct contents, writes the pattern, verifies it,
+restores the saved page, verifies it again, and checks the neighbouring pages.
+The page is in the unused userdata gap beyond the padded root image and below
+the fixed store. The result is a `GTA4L-EMMC SCRATCH: rc=... st=... lba=...
+sok=... flba=... err=... r1=... ps=... ni=... ei=... pw=... pr=... rw=...
+rr=... gd=... cc=...` panic. `sok` counts writes that returned a clean R1 and
+transfer completion, `flba` is the first failed sector, and `err`/`r1`/`ps`/
+`ni`/`ei` are the mapped result and raw card/host status. A failed write may
+still have reached media; the close-out read, not the panic, decides. Any
+reported failure stops the run; no automatic repair.
+
+The CMD24 transport is stricter than the CMD19 bus-test pattern. The card's
+R1 is checked before the first buffer word is queued, and every word waits for
+the controller's live Buffer Write Enable (SDHCI present-state bit 10), matching
+the Linux PIO order. The outer post-transfer R1 check and the CMD13 `TRAN` +
+`READY_FOR_DATA` confirmation remain; the CMD19 timeout exception never applies.
 Multi-block CMD25, discard, partition switching and DMA writes remain out of
 scope.
 

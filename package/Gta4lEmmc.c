@@ -1410,8 +1410,54 @@ gta4l_emmc_read_data(struct gta4l_emmc_host *host, uint32_t index,
 	return GTA4L_EMMC_ERR_DATA_TIMEOUT;
 }
 
-/* One bounded single-block PIO write. Only the CMD19 bus-test pattern uses
- * this path; block-data write commands are outside the core's scope. */
+/* CMD24 only: feed one block through the buffer port. Each word waits for
+ * the controller's live Buffer Write Enable, so a stalled FIFO ends the
+ * transfer instead of overrunning it. The caller checks the card's R1 before
+ * calling this; no word is queued while the response is still unknown. */
+static int
+gta4l_emmc_pio_write_block(struct gta4l_emmc_host *host, const uint8_t *bytes,
+    uint32_t length)
+{
+	uint32_t budget =
+	    gta4l_emmc_poll_iterations(GTA4L_EMMC_DATA_TIMEOUT_US);
+	uint32_t byte;
+	uint32_t present;
+	uint32_t word;
+
+	/* One budget for the whole block, not one per word: a controller
+	 * that stops granting space must end at the data bound. */
+	for (byte = 0; byte < length; byte += 4u) {
+		for (;;) {
+			if (gta4l_emmc_deadline_check(host) !=
+			    GTA4L_EMMC_OK) {
+				return GTA4L_EMMC_ERR_DEADLINE;
+			}
+			present = gta4l_emmc_read32(host,
+			    GTA4L_EMMC_SPACE_SDHCI,
+			    GTA4L_EMMC_REG_PRESENT_STATE);
+			if ((present &
+			    GTA4L_EMMC_PRESENT_BUFFER_WRITE_READY) != 0) {
+				break;
+			}
+			if (budget == 0u) {
+				return GTA4L_EMMC_ERR_DATA_TIMEOUT;
+			}
+			budget--;
+			gta4l_emmc_delay(host, GTA4L_EMMC_POLL_STEP_US);
+		}
+		word = (uint32_t)bytes[byte] |
+		    ((uint32_t)bytes[byte + 1u] << 8) |
+		    ((uint32_t)bytes[byte + 2u] << 16) |
+		    ((uint32_t)bytes[byte + 3u] << 24);
+		gta4l_emmc_write32(host, GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_BUFFER_DATA_PORT, word);
+	}
+	return GTA4L_EMMC_OK;
+}
+
+/* One bounded single-block PIO write. The CMD19 bus-test pattern and the
+ * single-sector CMD24 path use it; multi-block write commands remain outside
+ * the core's scope. */
 static int
 gta4l_emmc_write_data(struct gta4l_emmc_host *host, uint32_t index,
     uint32_t argument, uint16_t flags, const void *buffer, uint32_t length,
@@ -1427,6 +1473,8 @@ gta4l_emmc_write_data(struct gta4l_emmc_host *host, uint32_t index,
 	const uint8_t *bytes = (const uint8_t *)buffer;
 	int command_done = 0;
 	int data_done = 0;
+	int strict = (index == GTA4L_EMMC_CMD24) ? 1 : 0;
+	int result;
 
 	if ((buffer == 0) || ((length % 4) != 0) ||
 	    (length == 0) || (length > 0xFFFFu)) {
@@ -1492,16 +1540,55 @@ gta4l_emmc_write_data(struct gta4l_emmc_host *host, uint32_t index,
 				    GTA4L_EMMC_REG_RESPONSE);
 			}
 			command_done = 1;
-		}
-		if ((data_done == 0) && ((normal & GTA4L_EMMC_INT_BWR) != 0)) {
-			for (byte = 0; byte < length; byte += 4) {
-				uint32_t word = (uint32_t)bytes[byte] |
-				    ((uint32_t)bytes[byte + 1u] << 8) |
-				    ((uint32_t)bytes[byte + 2u] << 16) |
-				    ((uint32_t)bytes[byte + 3u] << 24);
-				gta4l_emmc_write32(host,
+			/* Fail closed: a write command's R1 must be clean
+			 * before the first buffer word is queued. The outer
+			 * check can report a bad R1 after the fact, but only
+			 * this ordering keeps the FIFO untouched. */
+			if ((strict != 0) && (response != 0) &&
+			    ((response[0] & GTA4L_EMMC_R1_ERROR_MASK) != 0)) {
+				host->card_status = response[0];
+				error = gta4l_emmc_read16(host,
 				    GTA4L_EMMC_SPACE_SDHCI,
-				    GTA4L_EMMC_REG_BUFFER_DATA_PORT, word);
+				    GTA4L_EMMC_REG_ERROR_INT_STATUS);
+				present = gta4l_emmc_read32(host,
+				    GTA4L_EMMC_SPACE_SDHCI,
+				    GTA4L_EMMC_REG_PRESENT_STATE);
+				gta4l_emmc_record_failure(host, index, argument,
+				    command, error, normal, present);
+				gta4l_emmc_clear_interrupts(host);
+				return GTA4L_EMMC_ERR_CARD_STATUS;
+			}
+		}
+		if ((command_done != 0) && (data_done == 0) &&
+		    ((normal & GTA4L_EMMC_INT_BWR) != 0)) {
+			if (strict != 0) {
+				result = gta4l_emmc_pio_write_block(host, bytes,
+				    length);
+				if (result != GTA4L_EMMC_OK) {
+					error = gta4l_emmc_read16(host,
+					    GTA4L_EMMC_SPACE_SDHCI,
+					    GTA4L_EMMC_REG_ERROR_INT_STATUS);
+					present = gta4l_emmc_read32(host,
+					    GTA4L_EMMC_SPACE_SDHCI,
+					    GTA4L_EMMC_REG_PRESENT_STATE);
+					gta4l_emmc_record_failure(host, index,
+					    argument, command, error, normal,
+					    present);
+					gta4l_emmc_clear_interrupts(host);
+					return result;
+				}
+			} else {
+				for (byte = 0; byte < length; byte += 4) {
+					uint32_t word =
+					    (uint32_t)bytes[byte] |
+					    ((uint32_t)bytes[byte + 1u] << 8) |
+					    ((uint32_t)bytes[byte + 2u] << 16) |
+					    ((uint32_t)bytes[byte + 3u] << 24);
+					gta4l_emmc_write32(host,
+					    GTA4L_EMMC_SPACE_SDHCI,
+					    GTA4L_EMMC_REG_BUFFER_DATA_PORT,
+					    word);
+				}
 			}
 			data_done = 1;
 		}

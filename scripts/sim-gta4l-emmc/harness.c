@@ -207,6 +207,7 @@ struct sim {
 	int write_data_crc;
 	int write_data_timeout;
 	int write_response_error;
+	int write_fifo_stall;
 	uint32_t write_lba;
 	uint32_t write_words;
 	uint8_t write_sector[GTA4L_EMMC_BLOCK_BYTES];
@@ -965,6 +966,13 @@ sim_read32(void *context, uint32_t space, uint32_t offset)
 			if (sim->buffer_ready != 0) {
 				value |=
 				    GTA4L_EMMC_PRESENT_BUFFER_READ_READY;
+			}
+			if ((sim->write_active != 0) &&
+			    (sim->write_fifo_stall == 0) &&
+			    (sim->write_words <
+			    (GTA4L_EMMC_BLOCK_BYTES / 4u))) {
+				value |=
+				    GTA4L_EMMC_PRESENT_BUFFER_WRITE_READY;
 			}
 			return value;
 		}
@@ -3391,6 +3399,7 @@ main(int argc, char **argv)
 	    scenario_is(scenario, "write-sector-timeout") ||
 	    scenario_is(scenario, "write-sector-no-tc") ||
 	    scenario_is(scenario, "write-sector-r1-error") ||
+	    scenario_is(scenario, "write-sector-fifo-stall") ||
 	    scenario_is(scenario, "write-sector-never-ready") ||
 	    scenario_is(scenario, "write-sector-out-of-range")) {
 		static const uint8_t pattern[4] = {0x5a, 0x3c, 0xa5, 0xc3};
@@ -3405,6 +3414,8 @@ main(int argc, char **argv)
 			sim.write_no_tc = 1;
 		} else if (scenario_is(scenario, "write-sector-r1-error")) {
 			sim.write_response_error = 1;
+		} else if (scenario_is(scenario, "write-sector-fifo-stall")) {
+			sim.write_fifo_stall = 1;
 		} else if (scenario_is(scenario, "write-sector-never-ready")) {
 			sim.cmd13_never_ready = 1;
 		} else if (scenario_is(scenario, "write-sector-out-of-range")) {
@@ -3437,6 +3448,13 @@ main(int argc, char **argv)
 		} else if (scenario_is(scenario, "write-sector-r1-error")) {
 			check(result == GTA4L_EMMC_ERR_CARD_STATUS,
 			    "CMD24 R1 error was not reported");
+			check(sim.write_words == 0,
+			    "a bad R1 still queued buffer words");
+		} else if (scenario_is(scenario, "write-sector-fifo-stall")) {
+			check(result == GTA4L_EMMC_ERR_DATA_TIMEOUT,
+			    "stalled buffer space was not reported");
+			check(sim.write_words == 0,
+			    "a stalled FIFO accepted a word");
 		} else if (scenario_is(scenario, "write-sector-never-ready")) {
 			check(result == GTA4L_EMMC_ERR_CARD_NOT_READY,
 			    "never-ready card was not reported");
