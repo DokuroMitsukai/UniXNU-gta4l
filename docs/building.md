@@ -17,7 +17,9 @@ directory that holds the four checkouts listed in the README.
   any other prefix. The toolchain's `iig` links the host libclang, so rerun the
   installer after the host LLVM major version changes.
 - `qemu-system-aarch64`, a 64 MiB AArch64 UEFI pflash image and `llvm-dwarfdump`
-  for the storage-ABI audit (section 4).
+  for the storage-ABI audit (section 4). Set `QEMU_EFI` to the image, for
+  example `/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw` from the
+  `edk2-aarch64` package (the audits so far used SHA-256 `437410e5…`).
 - `dtc`/`fdtget`/`fdtput`, `mtools` and `lzfse` for payload and boot images
   (installed by the toolchain script on Linux).
 - PyYAML for `python3` (or Ruby) to run `scripts/test-gta4l-workflow.py`.
@@ -47,7 +49,7 @@ vendor firmware, Apple code or signatures made with a private key.
 | --- | --- | --- |
 | Touch firmware | `out/gta4l/firmware-hx83102e/Himax_firmware_djn_jdi.bin` (131,072 bytes, SHA-256 `bb4ae597…`) | Copy `/vendor/firmware/Himax_firmware_djn_jdi.bin` from the tablet's stock vendor partition (read-only, for example `adb pull` in TWRP). The builder checks the hash. |
 | VerifiedRoot windows | `out/gta4l/s5-policies/` (`Gta4lEmmcBlockPolicies.h`, `objects/OS.vroot`, `objects/SystemOS.vroot`) | `python3 scripts/build-gta4l-window-policies.py --image $OUT/userdata/userdata-root.img --key-dir KEYDIR --output out/gta4l/s5-policies`; add `--generate-key` once to create the owner key in `KEYDIR`. Build the userdata image first with `./unixnu build userdata`. Keep `KEYDIR` private and outside every repository. |
-| Storage-ABI audit | any directory, passed as `GTA4L_STORAGE_ABI_DIR` | `python3 scripts/audit-gta4l-storage-interface.py --kernel $OUT/kernel/kernel.macho --out out/gta4l/storage-abi-<sha12> --qemu qemu-system-aarch64 --firmware QEMU_EFI.fd` |
+| Storage-ABI audit | any directory, passed as `GTA4L_STORAGE_ABI_DIR` | `python3 scripts/audit-gta4l-storage-interface.py --kernel $OUT/kernel/kernel.macho --out out/gta4l/storage-abi-<sha12> --qemu qemu-system-aarch64 --firmware "$QEMU_EFI"` |
 | Legacy display reference | `out/gta4l/legacy-class-reference/` (`native-owner-mobile-graphics-candidate.{macho,json}`, `gdb-stop.json`) | One reference serves every kernel of this OS build. Copy it from a maintainer. It was recorded once from a board kernel with a QEMU TCG metaclass stop (commit `df8b594`). |
 
 The signed windows are installation state: the tablet's userdata must carry
@@ -68,7 +70,7 @@ cd UniXNU
 python3 ../UniXNU-gta4l/scripts/audit-gta4l-storage-interface.py \
   --kernel "$OUT/kernel/kernel.macho" \
   --out ../UniXNU-gta4l/out/gta4l/storage-abi-pass1 \
-  --qemu qemu-system-aarch64 --firmware QEMU_EFI.fd
+  --qemu qemu-system-aarch64 --firmware "$QEMU_EFI"
 # Pass 2: link the real block adapter against that audit.
 GTA4L_STORAGE_ABI_DIR=../UniXNU-gta4l/out/gta4l/storage-abi-pass1 \
   ./unixnu build kernel -D ../UniXNU-gta4l -j"$(nproc)"
@@ -76,7 +78,7 @@ GTA4L_STORAGE_ABI_DIR=../UniXNU-gta4l/out/gta4l/storage-abi-pass1 \
 python3 ../UniXNU-gta4l/scripts/audit-gta4l-storage-interface.py \
   --kernel "$OUT/kernel/kernel.macho" \
   --out ../UniXNU-gta4l/out/gta4l/storage-abi-final \
-  --qemu qemu-system-aarch64 --firmware QEMU_EFI.fd
+  --qemu qemu-system-aarch64 --firmware "$QEMU_EFI"
 ```
 
 Later builds only need the second and third steps, with
