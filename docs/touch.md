@@ -106,8 +106,10 @@ every Himax blob present as `out/gta4l/firmware-hx83102e/Himax_firmware_<name>.b
 a missing blob simply leaves that panel out. Every shipped blob now has a pinned
 hash; only `djn_jdi` has a verified identity, because it is the only one read
 on this unit. Five blobs (`hlt_auo`, `inx_fhd`, `txd_auo`, `txd_auo_al`,
-`txd_inx`) use a different descriptor layout than the HX83102E parser
-accepts, so the driver will refuse them until their format is mapped.
+`txd_inx`) start with little-endian 16-bit words (`48 00 …`) instead of the
+HX83102E descriptor, so the driver refuses them. Their mapping is not known
+yet; `scripts/classify-gta4l-himax-blobs.py` records which layout each blob
+uses and fails if a shipped blob changes class.
 `gta4l-touch-panel=<name>` forces a panel.
 
 Novatek and FocalTech need their own transports and firmware handling; the
