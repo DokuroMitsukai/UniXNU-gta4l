@@ -87,6 +87,9 @@ def main() -> int:
               SNAPSHOT, PROVENANCE)
     missing = [path for path in inputs if not path.exists()]
     if missing:
+        if args.artifacts is not None or args.kernel is not None or args.plan is not None:
+            raise SystemExit('storage-ABI test inputs missing: '
+                             + ', '.join(str(path) for path in missing))
         print("SKIP: storage-ABI artifacts are not present; run "
               "scripts/audit-gta4l-storage-interface.py first")
         return 0

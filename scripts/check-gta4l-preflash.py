@@ -89,7 +89,7 @@ gates.append(run('panic-format', [
     sys.executable, '-B', 'scripts/test-gta4l-panic-format.py']))
 gates.append(run('storage-abi-test', [
     sys.executable, '-B', 'scripts/test-gta4l-storage-abi.py',
-    '--artifacts', str(args.audit)]))
+    '--artifacts', str(args.audit), '--kernel', str(args.kernel.resolve())]))
 gates.append(run('payload-builder-self-test', [
     sys.executable, '-B', 'scripts/test-gta4l-diagnostic-payload.py']))
 gates.append(run('packager-self-test', [
