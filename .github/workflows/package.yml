@@ -1,4 +1,4 @@
-name: package-gta4l
+name: package
 
 # Manual packaging check for the Tab A7 (gta4l).
 #
@@ -9,13 +9,13 @@ name: package-gta4l
 # verify failure is not a successful release. Do not dispatch it without owner
 # approval, and do not treat its output as a flashable release.
 #
-# Pins: UniXNU f50d5bd5093ede81f8c1897b8ce5c93473c0fb7b is the tip of the
-# published gta4l-release-pipeline branch in DokuroMitsukai/UniXNU. The device
-# checkout is the ref that carries this file; workflow_dispatch also requires
-# this file on the default branch. Mu-Silicium is the recorded integration
-# commit and is checked out
-# without submodules: the firmware step initializes only the submodules
-# [firmware] lists in board.toml, and Mu_Basecore comes from the edk2 feed.
+# Pins: UniXNU 3b29dc4c0d0786584b533746fcf982a799c81466 is gta4lunix/UniXNU
+# main, which pins the gta4l component revisions. The device checkout is the
+# ref that carries this file; workflow_dispatch also requires this file on the
+# default branch. Mu-Silicium 020410cc8e9da9d2516484e6e51d2a98b80d17a7 is
+# gta4lunix/Mu-Silicium main and is checked out without submodules: the
+# firmware step initializes only the submodules [firmware] lists in
+# board.toml, and Mu_Basecore comes from the edk2 feed.
 on:
   workflow_dispatch:
 
@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: package-gta4l-${{ github.ref }}
+  group: package-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -45,8 +45,8 @@ jobs:
       - name: Check out UniXNU
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: DokuroMitsukai/UniXNU
-          ref: f50d5bd5093ede81f8c1897b8ce5c93473c0fb7b
+          repository: gta4lunix/UniXNU
+          ref: 3b29dc4c0d0786584b533746fcf982a799c81466
           path: UniXNU
           submodules: recursive
           persist-credentials: false
@@ -54,8 +54,8 @@ jobs:
       - name: Check out Mu-Silicium
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: DokuroMitsukai/Mu-Silicium
-          ref: e14626a3757007a2dbc902d3db323620d5568923
+          repository: gta4lunix/Mu-Silicium
+          ref: 020410cc8e9da9d2516484e6e51d2a98b80d17a7
           path: Mu-Silicium
           persist-credentials: false
 
@@ -108,8 +108,6 @@ jobs:
             exit 1
           fi
 
-      # The pinned UniXNU commit predates scripts/unixnu/inspection.py, so
-      # scripts/test-gta4l-inventory.py joins this step when the pin advances.
       - name: Run the host contract tests
         working-directory: device
         run: |
@@ -117,6 +115,7 @@ jobs:
           python3 -B scripts/test-gta4l-packaging.py
           python3 -B scripts/test-gta4l-boot-image.py
           python3 -B scripts/test-gta4l-diagnostic-payload.py
+          python3 -B scripts/test-gta4l-inventory.py
 
       - name: Check the profile, sources and patch order
         working-directory: device
