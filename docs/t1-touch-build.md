@@ -1,7 +1,7 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b, T1c, T1d, T1e, T1f and T1g are consumed. T1h is being
-built and has no image yet.** T1c passed the clock gate and GENI setup but stopped at
+Status: **T1, T1b, T1c, T1d, T1e, T1f and T1g are consumed. T1h is built and
+preflighted 27/27; one owner-approved BOOT-only write is pending.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -684,3 +684,17 @@ Expected T1h: `rd` close to `ev`, `z` small, `ck` at or near zero, `dn` and
 `up` close to the number of contact sequences, `max=2`. If the checksum
 failures persist with one read per edge, the next step is a single retry of a
 bad report before counting it.
+
+## T1h host build and preflight (2026-11-29)
+
+| Item | Value |
+| --- | --- |
+| Kernel | `f45f37185330472ea66753bafe1a119a67dc93b1e8a65ea06ed4f751c4742ad2`, 52,174,848 bytes |
+| Storage-ABI audit | `out/gta4l/storage-abi-f45f3718` PASS (190 slots, 181 bindings, same ABI addresses) |
+| Payload | `c6e33f689a8dddb67f6c3a6313b1b7b319ff15e55e82eaacdb4742da54340981` |
+| BOOT | `8219f7fd53d8eff95313f40ec3fca6af2d6ba4e276479fe745d9d4e9f44672b7`, 85,688,320 bytes |
+| First 4 KiB | `f876f391a498b1bb8d7b878f01ad83451f0892c3e035890f78f39f3b544203ac` |
+| Preflight | 27/27 at rung `t1-touch`; gate 80 needles + 28 controls |
+
+Only the level-test bit changed from T1g; all other code, arguments and
+diagnostics are identical. No device write has been made.
