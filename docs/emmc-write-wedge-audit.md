@@ -234,6 +234,23 @@ neither rung may be built, flashed or booted until the owner answers an
 explicit BOOT-only approval question that names every card-facing action and
 every host register written.
 
+### 6.1 CMD24 observation (2026-11-30)
+
+The scratch diagnostic's first CMD24 wrote one 512-byte sector at absolute
+LBA `0x03000000` and then returned an error before the driver confirmed
+completion (`st=10`, `pw=0`). The read-only close-out found that sector
+exactly equal to the intended pattern (128/128 words); the other seven
+sectors and both guard runs were zero, and BOOT, RECOVERY, EFS, sec_efs and
+the verified-root objects were unchanged. The data phase therefore committed
+while the completion path reported failure. This is consistent with the
+CMD19 missing-`TC` shape but does not establish the same cause: a late data
+error bit, a missed `TC`, and a CMD13 failure all fit the observation.
+
+The next CMD24 diagnostic keeps the same one-page scope, checks R1 before
+the first buffer word, waits for live buffer space per word, and reports the
+first failed LBA, the mapped error, raw R1, and the terminal normal/error/
+present-state registers. It does not retry or restore automatically.
+
 ## 7. Owner questions
 
 1. Approve a BOOT-only device run of rung 1 (data reset + CMD14)? The scope
