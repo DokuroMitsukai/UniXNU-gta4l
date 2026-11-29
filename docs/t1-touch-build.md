@@ -1,7 +1,7 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b, T1c and T1d are consumed. T1e is being built and has no
-image yet.** T1c passed the clock gate and GENI setup but stopped at
+Status: **T1, T1b, T1c and T1d are consumed. T1e is built and preflighted
+27/27; one owner-approved BOOT-only write is pending.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -413,3 +413,23 @@ Reading the T1e line:
 | `st=4/-6`, `sm=ffffffff/ffffffff`, `ci=ff/ff` | MISO idle high: the chip is not driving; same checks, plus whether the touch block needs the reset pulse first |
 | `st=4/-2` with `gs=` valid | GENI transfer failure; decode the snapshot before looking at the SE0 clock |
 | `st=4/-3` | wrong ID read back; framing or mode |
+
+## T1e host build and preflight (2026-11-29)
+
+| Item | Value |
+| --- | --- |
+| Kernel | `42cdf6b615062e033c7c2dc6694a203588c14e4d339e581da1c32682b4f21358`, 52,174,848 bytes |
+| Storage-ABI audit | `out/gta4l/storage-abi-42cdf6b6` PASS (190 slots, 181 bindings, same ABI addresses) |
+| Payload | `8c1474fc3c02945c27864cfa829087da6ba5c6e8d967d23ac114a94b7a73d630` |
+| BOOT | `e6af0d10b8a423a9f46022aa99a21daed0fe3809397f709ae7e7474587aec3ea`, 85,688,320 bytes |
+| First 4 KiB | `b2c147d6e577073115d567338fca3bab0e87d56976b157058a216c3d0f0dca39` |
+| Preflight | 27/27 at rung `t1-touch`; gate 68 needles + 20 controls; simulator 12 scenarios + 4 mutations |
+| Payload arguments | unchanged from T1d: `gta4l-deadline=480`, `gta4l-touch=1`, mode 1, HID off, poll-only, reset opt-in, run-cache off |
+
+The kernel contains the new `ci=`, `sm=` and `gs=` format, the 64 KiB write
+frame and one `geni_spi_transfer` call in each of `gta4l_himax_write_reg` and
+`gta4l_himax_write_addr`. No device write has been made. The worst-case t1
+format width is 597 characters in its own 768-byte buffer.
+
+Result: `out/gta4l/t1e-touch-owner-read-evidence/t1e-image-result.json`;
+qualification logs: `out/gta4l/t1e-touch-host-qualification-20261129/`.
