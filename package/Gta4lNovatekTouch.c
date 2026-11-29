@@ -22,6 +22,7 @@
 #include <vm/vm_kern.h>
 
 #include "GeniSpi.h"
+#include "Gta4lNovatekPanels.h"
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern void IODelay(unsigned int microseconds);
@@ -88,7 +89,20 @@ struct nt_state {
 	uint32_t blob_sectors;
 	uint32_t blob_ok;
 	uint32_t panel_index;
+	uint32_t parts;
+	uint32_t bytes;
+	uint32_t crc_seen;
+	uint32_t downloaded;
 };
+
+#define NT_PANEL_ENTRY(name, blob, size) { name, blob, size },
+struct nt_panel {
+	const char *token;
+	const unsigned char *blob;
+	const unsigned int size;
+};
+static const struct nt_panel nt_panels[] = { GTA4L_NOVATEK_PANELS(NT_PANEL_ENTRY) };
+#undef NT_PANEL_ENTRY
 
 static struct nt_state nt;
 static vm_offset_t nt_gcc_vote;
@@ -368,6 +382,127 @@ nt_check_blob(const uint8_t *data, uint32_t size)
 	return 0;
 }
 
+static int nt_write_addr(uint32_t addr, const uint8_t *data, uint32_t len);
+
+static uint32_t
+nt_le32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	    ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int
+nt_write_sram(uint32_t sram, uint32_t bin, uint32_t size, const uint8_t *data)
+{
+	uint32_t offset = 0u;
+
+	while (offset < size) {
+		uint32_t chunk = size - offset;
+		if (chunk > 16u) {
+			chunk = 16u;
+		}
+		if (nt_set_page(sram + offset) != 0) {
+			return -1;
+		}
+		if (nt_addr_xfer((sram + offset) & 0xffffu,
+		    (uint8_t *)(data + bin + offset), chunk, 1) != 0) {
+			return -1;
+		}
+		offset += chunk;
+	}
+	return 0;
+}
+
+static int
+nt_crc_bank(uint32_t des, uint32_t len_reg, uint32_t sum_reg,
+    uint32_t sram, uint32_t size, uint32_t crc)
+{
+	uint8_t buf[4];
+
+	buf[0] = (uint8_t)sram;
+	buf[1] = (uint8_t)(sram >> 8);
+	buf[2] = (uint8_t)(sram >> 16);
+	if (nt_write_addr(des, buf, 3u) != 0) {
+		return -1;
+	}
+	buf[0] = (uint8_t)size;
+	buf[1] = (uint8_t)(size >> 8);
+	buf[2] = (uint8_t)(size >> 16);
+	if (nt_write_addr(len_reg, buf, 3u) != 0) {
+		return -1;
+	}
+	buf[0] = (uint8_t)crc;
+	buf[1] = (uint8_t)(crc >> 8);
+	buf[2] = (uint8_t)(crc >> 16);
+	buf[3] = (uint8_t)(crc >> 24);
+	return nt_write_addr(sum_reg, buf, 4u);
+}
+
+static int
+nt_write_addr(uint32_t addr, const uint8_t *data, uint32_t len)
+{
+	if (nt_set_page(addr) != 0) {
+		return -1;
+	}
+	return nt_addr_xfer(addr & 0xffffu, (uint8_t *)data, len, 1);
+}
+
+static int
+nt_download(const struct nt_panel *panel)
+{
+	const uint8_t *data = panel->blob;
+	uint32_t size = panel->size;
+	uint32_t sectors;
+	uint32_t end;
+	uint32_t start;
+	uint32_t ilm_bin, ilm_sram, ilm_len, ilm_crc;
+	uint32_t dlm_bin, dlm_sram, dlm_len, dlm_crc;
+	uint8_t flag;
+
+	if (nt_check_blob(data, size) != 0) {
+		return -1;
+	}
+	sectors = nt.blob_sectors;
+	start = sectors * NT_SECTOR - NT_SECTOR;
+	end = nt_le32(data);
+	(void)end;
+	ilm_bin = nt_le32(data);
+	ilm_sram = nt_le32(data + 4);
+	ilm_len = nt_le32(data + 8);
+	ilm_crc = nt_le32(data + 0x18);
+	dlm_bin = nt_le32(data + 12);
+	dlm_sram = nt_le32(data + 16);
+	dlm_len = nt_le32(data + 20);
+	dlm_crc = nt_le32(data + 0x1c);
+	if ((ilm_bin + ilm_len > size) || (dlm_bin + dlm_len > size) ||
+	    (ilm_len == 0u) || (dlm_len == 0u) || (start < NT_SECTOR)) {
+		return -1;
+	}
+	nt.parts = 2u;
+	nt.bytes = ilm_len + dlm_len;
+	if (nt_write_sram(ilm_sram, ilm_bin, ilm_len, data) != 0) {
+		return -1;
+	}
+	if (nt_write_sram(dlm_sram, dlm_bin, dlm_len, data) != 0) {
+		return -1;
+	}
+	nt.parts = 3u;
+	if ((nt_crc_bank(0x3f128u, 0x3f118u, 0x3f100u, ilm_sram, ilm_len,
+	    ilm_crc) != 0) ||
+	    (nt_crc_bank(0x3f12cu, 0x3f130u, 0x3f104u, dlm_sram, dlm_len,
+	    dlm_crc) != 0)) {
+		return -1;
+	}
+	nt.parts = 4u;
+	if (nt_write_addr_u8(0x3f30eu, 0x01u) != 0) {
+		return 0;
+	}
+	nt.downloaded = 1u;
+	(void)nt_read_addr(0x3f133u, &flag, 1u);
+	nt.crc_seen = flag;
+	return 0;
+}
+
 int
 gta4l_novatek_probe_line(char *out, unsigned int size)
 {
@@ -413,6 +548,41 @@ gta4l_novatek_probe_line(char *out, unsigned int size)
 	}
 	nt.stage = 5u;
 	(void)nt_identify();
+	if (nt.id_match != 0u) {
+		uint32_t dl = 0u;
+		char panel_name[24];
+		const struct nt_panel *panel = &nt_panels[0];
+		unsigned int count = (unsigned int)(sizeof(nt_panels) /
+		    sizeof(nt_panels[0]));
+		unsigned int index;
+
+		if ((count == 0u) || (panel->blob == NULL)) {
+			nt.error = -40;
+			goto report;
+		}
+		if (PE_parse_boot_argn(NT_PANEL_ARG, panel_name,
+		    sizeof(panel_name))) {
+			for (index = 0u; index < count; index++) {
+				if (strcmp(panel_name,
+				    nt_panels[index].token) == 0) {
+					panel = &nt_panels[index];
+					break;
+				}
+			}
+		}
+		nt.stage = 6u;
+		if (nt_check_blob(panel->blob, panel->size) != 0) {
+			nt.error = -41;
+			goto report;
+		}
+		if ((PE_parse_boot_argn("gta4l-touch-nt-dl", &dl,
+		    sizeof(dl)) != 0) && (dl != 0u)) {
+			nt.stage = 7u;
+			if (nt_download(panel) != 0) {
+				nt.error = -42;
+			}
+		}
+	}
 
 report:
 	static const char hex[] = "0123456789abcdef";
@@ -438,6 +608,13 @@ report:
 	memcpy(out + used, " match=", 7);
 	used += 7u;
 	out[used++] = (char)('0' + (nt.id_match & 1u));
+	memcpy(out + used, " parts=", 7);
+	used += 7u;
+	out[used++] = (char)('0' + (nt.parts % 10u));
+	memcpy(out + used, " crc=", 5);
+	used += 5u;
+	out[used++] = hex[(nt.crc_seen >> 4) & 0xfu];
+	out[used++] = hex[nt.crc_seen & 0xfu];
 	out[used] = 0;
 	return 1;
 }

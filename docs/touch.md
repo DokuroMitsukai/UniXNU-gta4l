@@ -129,8 +129,14 @@ gta4l nt: st=<stage>/<error> id=<6 bytes> match=<0|1>
 ```
 
 It runs only with `gta4l-touch-nt=1` and panics with that line, so a
-diagnostic image can report it without a serial console. It does **not**
-download firmware, read frames or publish contacts. A firmware blob can be
+diagnostic image can report it without a serial console. The line also carries
+`parts=` and `crc=` from the firmware stage.
+
+With `gta4l-touch-nt-dl=1` as well, it parses the embedded NT36523 image,
+writes the ILM and DLM partitions to SRAM, loads the bootloader CRC banks and
+enables the CRC check, then reports the CRC-done flag. It does **not** start
+the firmware, read frames or publish contacts, and it has never run on
+hardware. The start sequence and the frame layout are still unknown. A firmware blob can be
 validated on the host before any image:
 
 ```sh
