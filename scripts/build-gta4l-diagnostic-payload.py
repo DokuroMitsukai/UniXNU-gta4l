@@ -807,11 +807,13 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def set_diagnostic_board(board_text, size_mib, packed=False):
+def set_diagnostic_board(board_text, size_mib, packed=False,
+                         owned_memory_size=None):
     lines = board_text.splitlines(keepends=True)
     section = None
     found_size = False
     found_packed = False
+    found_owned = False
     for index, line in enumerate(lines):
         stripped = line.strip()
         if stripped.startswith('[') and stripped.endswith(']'):
@@ -825,9 +827,16 @@ def set_diagnostic_board(board_text, size_mib, packed=False):
             lines[index] = ('packed_data_ramdisk = true\n' if packed else
                             'packed_data_ramdisk = false\n')
             found_packed = True
+        elif (section == '[payload.adt]' and
+              re.match(r'^owned_memory_size\s*=', stripped)):
+            found_owned = True
+            if owned_memory_size is not None:
+                lines[index] = f'owned_memory_size = "{owned_memory_size}"\n'
     if not found_size or not found_packed:
         raise SystemExit('board.toml lacks [payload] size_mib or '
                          '[payload.adt] packed_data_ramdisk')
+    if owned_memory_size is not None and not found_owned:
+        raise SystemExit('board.toml lacks [payload.adt] owned_memory_size')
     return ''.join(lines)
 
 
@@ -884,6 +893,9 @@ def main():
     parser.add_argument('--kernel-arg', action='append', default=[],
                         help='extra kernel argument; repeatable')
     parser.add_argument('--payload-size-mib', type=int, default=80)
+    parser.add_argument('--owned-memory-size', metavar='HEX',
+                        help='override [payload.adt] owned_memory_size for '
+                             'this diagnostic payload (e.g. 0x7c000000)')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--manifest', type=Path)
     parser.add_argument('--force', action='store_true')
@@ -899,8 +911,11 @@ def main():
         assert parsed['payload']['adt']['packed_data_ramdisk'] is False
         packed = tomllib.loads(set_diagnostic_board(board, 80, True))
         assert packed['payload']['adt']['packed_data_ramdisk'] is True
-        print('PASS: diagnostic board forces size_mib=80, raw by default and '
-              'packed on request')
+        owned = tomllib.loads(set_diagnostic_board(
+            board, 80, owned_memory_size='0x7c000000'))
+        assert owned['payload']['adt']['owned_memory_size'] == '0x7c000000'
+        print('PASS: diagnostic board forces size_mib=80, raw by default, '
+              'packed and owned-memory overrides on request')
         return 0
 
     required = ['trust_cache', 'unique_chip_id', 'diagnostic', 'output']
@@ -1125,7 +1140,8 @@ def main():
                                           '__pycache__', '*.pyc'))
         (temp_device / 'board.toml').write_text(
             set_diagnostic_board(board, args.payload_size_mib,
-                                 args.diagnostic in ROOT_DATA_DIAGNOSTICS))
+                                 args.diagnostic in ROOT_DATA_DIAGNOSTICS,
+                                 args.owned_memory_size))
         temp_hash = sha(temp_device / 'board.toml')
 
         command = [
@@ -1182,6 +1198,7 @@ def main():
             'source_board_sha256': board_hash,
             'diagnostic_board_sha256': temp_hash,
             'payload_size_mib': args.payload_size_mib,
+            'owned_memory_size': args.owned_memory_size,
             'packed_data_ramdisk': args.diagnostic in ROOT_DATA_DIAGNOSTICS,
             'diagnostic': args.diagnostic,
             'diagnostic_argument': DIAGNOSTICS[args.diagnostic],
