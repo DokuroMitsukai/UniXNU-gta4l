@@ -53,6 +53,33 @@ media.
   CMD19 tuning pattern, so the tuning completion rule is unresolved.
 - No write, flush, TRIM, RPMB, CQE, ICE or boot-partition access.
 
+## Data store plan
+
+The writable Data volume will stay on the existing RamBlock design: an
+immutable packed seed plus a private store window inside userdata. Only the
+store backend may write, and only to its fixed interval. The OS and SystemOS
+windows, the SHNGROOT manifest, both VerifiedRoot objects and the whole padded
+root image stay read-only.
+
+`package/Gta4lEmmcStore.c` owns the layout and authorization policy. It is a
+pure helper with no controller access: it places one 4096-byte header, the
+RamBlock presence bitmap and the seed pages immediately below a 1024 MiB tail
+reserve, keeps a 4 MiB guard after the root image, and converts a relative
+store request into absolute sectors only when the complete request is inside
+the plan and the store is explicitly open. For the reference geometry and the
+1 GiB seed the interval is 262,153 4 KiB blocks at LBA 56,876,944–58,974,167.
+
+`scripts/audit-gta4l-emmc-data-store.py` checks `board.toml [userdata]` and a
+`userdata-root.json` report, prints the interval and refuses inconsistent
+capacity, manifest or window/object extents. It never opens the image and
+never authorizes a media write; the live extent still needs the owner's
+confirmation.
+
+No media-write command exists yet. The CMD24/PIO transport, its card-status
+checks and the CMD13 completion rule come after the working Arch baseline and
+the read-only XNU survey described in the persistence plan. CMD25, discard,
+partition switching and DMA writes remain out of scope.
+
 ## Tests
 
 - `scripts/test-gta4l-emmc-block.py`: block policy, adapter and request
