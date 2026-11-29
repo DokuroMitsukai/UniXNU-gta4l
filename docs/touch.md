@@ -76,10 +76,47 @@ gta4l t1: st=<stage>/<error> id=<4 bytes> r=<reset path>/<panel default>
 - `ev`, `dn`, `up` rising with plausible `last` coordinates: the event path
   works; `hid`/`hs` then show the HID side.
 
+## Panel variants
+
+Samsung fitted the SM-T500 family with 15 display panels, from three touch
+controllers. The bootloader names the fitted panel as
+`qcom,mdss_dsi_<panel>_video`; the driver matches that name against the
+vendor list and loads the matching firmware.
+
+| Bootloader panel | Controller | Firmware |
+| --- | --- | --- |
+| `hx83102_inx_fhd`, `hx83102e_inx_fhd` | Himax HX83102/02E | `Himax_firmware_inx_fhd.bin` |
+| `hx83102e_txd_inx` | Himax | `Himax_firmware_txd_inx.bin` |
+| `hx83102e_hlt_auo` | Himax | `Himax_firmware_hlt_auo.bin` |
+| `hx83102e_txd_auo` | Himax | `Himax_firmware_txd_auo.bin` |
+| `hx83102e_txd_auo_al` | Himax | `Himax_firmware_txd_auo_al.bin` |
+| `hx83102e_lide_hsd` | Himax | `Himax_firmware_lide_hsd.bin` |
+| `hx83102e_tianma_tianma_al` | Himax | `Himax_firmware_tianma_tianma.bin` |
+| `hx83102e_djn_jdi` | Himax | `Himax_firmware_djn_jdi.bin` |
+| `nt36523_lide_hsd` | Novatek NT36523 | `novatek_ts_fw_lide_hsd.bin` |
+| `nt36523_lce_panda` | Novatek | `novatek_ts_fw_lce_panda.bin` |
+| `nt36523_hlt_auo` | Novatek | `novatek_ts_fw_hlt_auo.bin` |
+| `nt36523_txd_inx` | Novatek | `novatek_ts_fw_txd_inx.bin` |
+| `ft8201ab_lide_hsd` | FocalTech FT8201 | `focal_ts_fw_lide_hsd.bin` |
+| `ft8201ab_tianma_tianma` | FocalTech | `focal_ts_fw_tianma_tianma.bin` |
+
+The Himax names are matched in vendor order, which matters because `txd_auo`
+is a substring of `txd_auo_al`. `scripts/build-gta4l-himax-touch.py` embeds
+every Himax blob present as `out/gta4l/firmware-hx83102e/Himax_firmware_<name>.bin`;
+a missing blob simply leaves that panel out. Only `djn_jdi` has a pinned hash
+and identity, because it is the only one read on this unit.
+`gta4l-touch-panel=<name>` forces a panel.
+
+Novatek and FocalTech need their own transports and firmware handling; the
+Novatek NT36523 is a different chip from the NT36532 the sheng port drives.
+Neither is implemented here, and none of the other Himax panels has been
+tested on hardware.
+
 ## Next
 
-- The other panel variants. The current image embeds only the DJ-JDI
-  firmware; each variant needs its blob, panel name and a detection table.
+- Collect the remaining Himax blobs read-only in TWRP and rebuild; the table
+  and selection already handle them.
+- Decide whether to bring up Novatek (four panels) or FocalTech (two).
 - A multi-touch acceptance test once the UI is responsive.
 
 The T1–T3a build and boot records are in `docs/t1-touch-build.md` at the tag

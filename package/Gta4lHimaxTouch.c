@@ -17,8 +17,7 @@
 
 /* The firmware is generated from the hash-checked vendor blob by
  * scripts/build-gta4l-himax-touch.py; it is never tracked. */
-extern const unsigned char gta4l_himax_firmware_djn_jdi[131072];
-extern const unsigned int gta4l_himax_firmware_djn_jdi_size;
+#include "Gta4lHimaxPanels.h"
 
 struct gta4l_himax_state gta4l_himax;
 
@@ -95,22 +94,27 @@ struct gta4l_himax_state gta4l_himax;
 #define GTA4L_TOUCH_EVENT_MS 56u
 #define GTA4L_TOUCH_EVENT_DRAIN 72u
 #define GTA4L_TOUCH_POLL_MS 8u
-#define GTA4L_TOUCH_X_MAX 1200u
-#define GTA4L_TOUCH_Y_MAX 2000u
 
 struct gta4l_panel {
 	const char *token;
+	const char *firmware;
 	const unsigned char *blob;
 	unsigned int size;
 	unsigned int x_max;
 	unsigned int y_max;
+	uint32_t fw_version;
+	uint32_t cid_version;
+	uint32_t panel_version;
+	const char *customer;
 };
 
+#define GTA4L_PANEL_ENTRY(...) { __VA_ARGS__ },
 static const struct gta4l_panel gta4l_panels[] = {
-	{ "djn_jdi", gta4l_himax_firmware_djn_jdi,
-	    sizeof(gta4l_himax_firmware_djn_jdi), GTA4L_TOUCH_X_MAX,
-	    GTA4L_TOUCH_Y_MAX },
+	GTA4L_PANELS(GTA4L_PANEL_ENTRY)
 };
+#undef GTA4L_PANEL_ENTRY
+static const unsigned int gta4l_panel_count =
+    (unsigned int)(sizeof(gta4l_panels) / sizeof(gta4l_panels[0]));
 
 static vm_offset_t gta4l_gcc_vote;
 static vm_offset_t gta4l_gcc_branch;
@@ -449,6 +453,11 @@ gta4l_himax_panel_select(uint32_t *is_default)
 	/* The T1 payload may not carry the bootloader panel name yet; the
 	 * fitted panel is the one whose metadata TWRP reported. */
 	*is_default = 1u;
+	for (index = 0; index < gta4l_panel_count; index++) {
+		if (strcmp("djn_jdi", gta4l_panels[index].token) == 0) {
+			return index;
+		}
+	}
 	return 0;
 }
 
@@ -798,14 +807,14 @@ gta4l_himax_publish(const struct himax_event *event)
 		uint32_t x = event->x[index];
 		uint32_t y = event->y[index];
 
-		if ((x >= GTA4L_TOUCH_X_MAX) || (y >= GTA4L_TOUCH_Y_MAX)) {
+		if ((x >= gta4l_panel->x_max) || (y >= gta4l_panel->y_max)) {
 			continue;
 		}
 		native_touch_ids[index] = (int)event->slot[index];
 		native_touch_xs[index] = (int)((x * 30479u) /
-		    (GTA4L_TOUCH_X_MAX - 1u));
+		    (gta4l_panel->x_max - 1u));
 		native_touch_ys[index] = (int)((y * 20319u) /
-		    (GTA4L_TOUCH_Y_MAX - 1u));
+		    (gta4l_panel->y_max - 1u));
 	}
 	native_touch_count = event->count;
 	__asm__ volatile("dmb ish" ::: "memory");
@@ -863,7 +872,7 @@ gta4l_himax_handle_packet(uint32_t fallback)
 		return;
 	}
 	result = himax_event_scan(gta4l_event, GTA4L_TOUCH_EVENT_MS,
-	    GTA4L_TOUCH_X_MAX, GTA4L_TOUCH_Y_MAX, &event);
+	    gta4l_panel->x_max, gta4l_panel->y_max, &event);
 	if (result == HIMAX_ERR_CRC) {
 		gta4l_himax.checksum_fail++;
 		return;
@@ -1165,7 +1174,7 @@ gta4l_himax_run(void)
 	gta4l_delay_fault = 0u;
 	index = gta4l_himax_panel_select(&is_default);
 	gta4l_himax.panel_default = is_default;
-	if (index >= (sizeof(gta4l_panels) / sizeof(gta4l_panels[0]))) {
+	if ((gta4l_panel_count == 0u) || (index >= gta4l_panel_count)) {
 		gta4l_himax.error = HIMAX_ERR_PARAM;
 		return;
 	}
@@ -1243,10 +1252,20 @@ gta4l_himax_run(void)
 	gta4l_himax.blob_parts = blob.parts;
 	gta4l_himax.main_crc = himax_crc32c(
 	    blob.data + blob.part[0].offset, blob.part[0].len);
-	if ((gta4l_himax.main_crc != 0u) ||
-	    (blob.fw_version != 0x8403u) || (blob.cid_version != 0x3307u) ||
-	    (blob.panel_version != 0x34u) ||
-	    (strcmp((const char *)blob.customer, "DJ-JDI") != 0)) {
+	if (gta4l_himax.main_crc != 0u) {
+		gta4l_himax.error = HIMAX_ERR_BLOB;
+		return;
+	}
+	/* Verified panels pin their identity; the others only require a valid
+	 * image, because their metadata has not been read on hardware yet. */
+	if (((gta4l_panel->fw_version != 0u) &&
+	    (blob.fw_version != gta4l_panel->fw_version)) ||
+	    ((gta4l_panel->cid_version != 0u) &&
+	    (blob.cid_version != gta4l_panel->cid_version)) ||
+	    ((gta4l_panel->panel_version != 0u) &&
+	    (blob.panel_version != gta4l_panel->panel_version)) ||
+	    ((gta4l_panel->customer != NULL) &&
+	    (strcmp((const char *)blob.customer, gta4l_panel->customer) != 0))) {
 		gta4l_himax.error = HIMAX_ERR_BLOB;
 		return;
 	}
