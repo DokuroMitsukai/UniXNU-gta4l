@@ -1,7 +1,8 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b, T1c, T1d, T1e, T1f, T1g and T1h are consumed. T2 is
-written once to p69 and its single boot is pending, started by the owner.** T1c passed the clock gate and GENI setup but stopped at
+Status: **T1, T1b, T1c, T1d, T1e, T1f, T1g and T1h are consumed. T2 booted
+and touch works. T3a (the same HID plus `gta4l-cpufreq=1`) is built and
+preflighted 29/29; no device write yet.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -787,3 +788,23 @@ no backup files.
   T1c, T1d, T1e, T1f, T1g or T1h again, and do not boot T2 twice.**
 
 Report: `out/gta4l/t2-touch-owner-read-evidence/flash-record.json`.
+
+## T2 result and T3a frequency test (2026-11-29)
+
+T2 booted once. Touch, taps, drags and gestures work; taps land at the
+touched position. Multi-touch looked plausible but the whole UI is very slow
+(no GPU), so it was not judged properly. T2 is consumed.
+
+The T2 payload did not include `gta4l-cpufreq=1`, so the A73 pair stayed at
+its 300 MHz floor. T3a is payload-only and adds the S5z36 frequency lever:
+
+| Item | Value |
+| --- | --- |
+| Kernel | `336d6ae7…` unchanged; storage audit and HID ABI reused |
+| Payload | `fda8aa7502ade8ed0076a21066d587f43e9a152673e69b6e59b3f205547486ef` |
+| BOOT | `12983f9f6462eac66ab788ca8179d56d3234e8a3c849f91d797ff452127edee7`, 85,688,320 bytes |
+| First 4 KiB | `76299cd891ef2c7e660851dcdc33e88dd6966acbe49a341033334282549797a2` |
+| Preflight | 29/29 |
+| Arguments | T2 args plus `gta4l-cpufreq=1`; still no `gta4l-deadline` |
+
+No device write has been made.
