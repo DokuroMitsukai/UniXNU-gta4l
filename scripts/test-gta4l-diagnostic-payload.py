@@ -12,7 +12,9 @@ import io
 import json
 import os
 import plistlib
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -26,12 +28,27 @@ import json, os, sys, tomllib
 from pathlib import Path
 record = Path(os.environ['FAKE_UNIXNU_RECORD'])
 board = Path(os.environ['FAKE_UNIXNU_BOARD'])
-record.write_text(json.dumps(sys.argv[1:]))
 args = sys.argv[1:]
 device = Path(args[args.index('-D') + 1])
 text = (device / 'board.toml').read_text()
-board.write_text(text)
 profile = tomllib.loads(text)['board']['os_profile']
+tree = Path('out/gta4l') / profile / 'gta4l/tree'
+if args[0] == 'tree' and (device / 'fail-restore').exists():
+    sys.exit(7)
+for name, source in (('kits/gta4l', 'package'),
+                     ('patches/xnu', 'patches/xnu'),
+                     ('.cache/firmware', '.cache/firmware')):
+    link = tree / name
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink():
+        link.unlink()
+    link.symlink_to(device / source)
+if args[0] == 'tree':
+    sys.exit(0)
+board.write_text(text)
+record.write_text(json.dumps(args))
+if (device / 'fail-build').exists():
+    sys.exit(8)
 out = Path('out/gta4l') / profile / 'gta4l/payload'
 out.mkdir(parents=True, exist_ok=True)
 (out / 'payload.img').write_bytes(b'fake payload')
@@ -95,6 +112,8 @@ def make_tree(base):
     device = base / 'device'
     device.mkdir()
     (device / 'board.toml').write_text(BOARD)
+    for directory in ('package', 'patches/xnu', '.cache/firmware'):
+        (device / directory).mkdir(parents=True)
     kernel = base / 'kernel.prelinked.macho'
     kernel.write_bytes(b'kernel')
     data = base / 'root.img'
@@ -120,6 +139,12 @@ def common_arguments(unixnu, uefi, device, data, trust):
         '--kernel-arg', 'sheng-pmgr=2',
     ]
 
+
+
+def kernel_arguments(argv):
+    """Kernel arguments as the builder passes them to UniXNU."""
+    return [value.split('=', 1)[1] for value in argv
+            if value.startswith('--kernel-arg=')]
 
 def write_fixture_manifest(base, diagnostic='fs-timer-hold', hold=None):
     fixture = base / 'fixture.json'
@@ -151,10 +176,9 @@ def test_explicit_kernel(base):
     argv = json.loads(record.read_text())
     assert argv[:2] == ['build', 'payload']
     assert argv[argv.index('--kernel') + 1] == str(kernel.resolve())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     assert kernel_args == ['rd=md0', 'sheng-pmgr=2', 'gta4l-sdhci-audit=1']
-    assert argv[-2:] == ['--kernel-arg', 'gta4l-sdhci-audit=1']
+    assert argv[-1] == '--kernel-arg=gta4l-sdhci-audit=1'
     assert '--owner-trust-cache' in argv
     assert '--trust-cache' not in argv
     transformed = tomllib.loads(board_record.read_text())
@@ -237,8 +261,7 @@ def check_emmc_probe(base, number):
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     assert kernel_args[-1] == argument
     assert json.loads(manifest.read_text())['diagnostic_argument'] == \
         argument
@@ -315,8 +338,7 @@ def test_emmc_block_1(base):
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     assert kernel_args[-1] == 'gta4l-emmc-block=1'
     assert json.loads(manifest.read_text())['diagnostic_argument'] == \
         'gta4l-emmc-block=1'
@@ -341,8 +363,7 @@ def test_emmc_block_3(base):
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     assert kernel_args[-1] == 'gta4l-emmc-block=3'
     assert json.loads(manifest.read_text())['diagnostic_argument'] == \
         'gta4l-emmc-block=3'
@@ -370,8 +391,7 @@ def check_observation_personality(base, personality, block_mode,
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     modifier_argument = f'gta4l-emmc-{modifier}={modifier_value}'
     assert kernel_args[-2:] == [f'gta4l-emmc-block={block_mode}',
                                 modifier_argument], kernel_args
@@ -570,8 +590,7 @@ def test_emmc_block_3_vread(base):
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     expected = ['gta4l-emmc-block=3', 'gta4l-emmc-windows=1',
                 'gta4l-emmc-verify=1', 'gta4l-emmc-dma=1',
                 'gta4l-emmc-vread=1']
@@ -607,8 +626,7 @@ def test_emmc_block_3_root(base):
     argv = json.loads(record.read_text())
     assert '--data-ramdisk' not in argv
     assert '--data-ramdisk-manifest' not in argv
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     expected = ['gta4l-emmc-block=3', 'gta4l-emmc-windows=1',
                 'gta4l-emmc-verify=1', 'gta4l-emmc-dma=1',
                 'gta4l-emmc-root=1']
@@ -688,8 +706,7 @@ def test_emmc_block_3_root_data(base):
     assert transformed['payload']['adt']['packed_data_ramdisk'] is True
     argv = json.loads(record.read_text())
     assert '--data-ramdisk' in argv
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     expected = ['gta4l-emmc-block=3', 'gta4l-emmc-windows=1',
                 'gta4l-emmc-verify=1', 'gta4l-emmc-dma=1',
                 'gta4l-emmc-root=1']
@@ -887,8 +904,7 @@ def test_emmc_block_3_live(base):
     ])
     assert code == 0
     argv = json.loads(record.read_text())
-    kernel_args = [argv[index + 1] for index, value in enumerate(argv)
-                   if value == '--kernel-arg']
+    kernel_args = kernel_arguments(argv)
     expected = ['gta4l-emmc-block=3', 'gta4l-emmc-bulk=1',
                 'gta4l-emmc-dma=1', 'gta4l-emmc-live=1']
     assert kernel_args[-4:] == expected, kernel_args
@@ -2000,6 +2016,251 @@ def test_diagnostic_contract(_base):
     print('PASS diagnostic family and block-token contract cases')
 
 
+def test_s5v_launchd_policy(base):
+    dbr = base / 'seed-s5v.dbr'
+    dbr.write_bytes(b'fake S5v packed seed')
+    module = load_builder(FAKE_CHECKER)
+    policy_path = module.WATCHDOG_POLICY_PATH
+    tree_path = module.WATCHDOG_POLICY_TREE_PATH
+    policy = {
+        'path': policy_path,
+        'plist': module.S5V_POLICY,
+        'uid': 0, 'gid': 0, 'mode': '0644',
+        'bytes': len(module.S5V_POLICY_BYTES),
+        'sha256': module.S5V_POLICY_SHA256,
+        'tree_added': [], 'tree_removed': [],
+        'tree_changed': [tree_path],
+        'variant': module.S5V_VARIANT,
+        'builder_report_sha256': '0' * 64,
+    }
+    seed = {
+        'bytes': 67108864, 'sha256': 'a' * 64,
+        'volume_uuid': 'A3168F05-0F99-42FE-AA9F-F0276C1AFBB1',
+        'source_regular_files': module.S5T_SEED_REGULAR_FILES,
+        'source_regular_bytes': module.S5T_SEED_REGULAR_BYTES,
+        'output_regular_files': module.S5T_SEED_REGULAR_FILES,
+        'output_regular_bytes': module.S5V_SEED_REGULAR_BYTES,
+        'os_inputs_modified': False,
+        'parent': {
+            'raw_sha256': module.S5T_SEED_RAW_SHA256,
+            'dbr_sha256': module.S5T_SEED_DBR_SHA256,
+            'policy_sha256': module.WATCHDOG_POLICY_SHA256,
+        },
+        'launchd_disabled': policy,
+    }
+    report = {
+        'variant': module.S5V_VARIANT,
+        'source_raw_sha256': module.S5T_SEED_RAW_SHA256,
+        'source_raw_logical_bytes': 67108864,
+        'source_dbr_sha256': module.S5T_SEED_DBR_SHA256,
+        'source_policy': {
+            'path': policy_path, 'plist': module.WATCHDOG_POLICY,
+            'uid': 0, 'gid': 0, 'mode': '0644',
+            'bytes': len(module.WATCHDOG_POLICY_BYTES),
+            'sha256': module.WATCHDOG_POLICY_SHA256,
+        },
+        'output_raw_sha256': 'a' * 64,
+        'output_raw_logical_bytes': 67108864,
+        'output_dbr_sha256': hashlib.sha256(dbr.read_bytes()).hexdigest(),
+        'apfs_container_bytes': 67108864,
+        'volume_uuid': seed['volume_uuid'],
+        'output_regular_files': module.S5T_SEED_REGULAR_FILES,
+        'output_regular_bytes': module.S5V_SEED_REGULAR_BYTES,
+        'tree_added': [], 'tree_removed': [], 'tree_changed': [tree_path],
+        'policy': {key: value for key, value in policy.items()
+                   if key not in ('tree_added', 'tree_removed',
+                                  'tree_changed', 'variant',
+                                  'builder_report_sha256')},
+        'policy_bytes_sha256': module.S5V_POLICY_SHA256,
+        'mounted_with_owners': True,
+    }
+    module.check_launchd_watchdog_policy(seed, report, '0' * 64, dbr,
+                                         's5v')
+    print('PASS S5v seed accepts exactly the root-owned three-label policy')
+
+    extra = json.loads(json.dumps(seed))
+    extra['launchd_disabled']['plist']['com.apple.bluetoothd'] = True
+    try:
+        module.check_launchd_watchdog_policy(extra, report, '0' * 64, dbr,
+                                             's5v')
+    except SystemExit as error:
+        assert 'plist' in str(error), error
+    else:
+        raise AssertionError('an extra launchd label was accepted')
+    changed = json.loads(json.dumps(report))
+    changed['tree_changed'] = [tree_path, '/db/extra']
+    try:
+        module.check_launchd_watchdog_policy(seed, changed, '0' * 64, dbr,
+                                             's5v')
+    except SystemExit as error:
+        assert 'change only' in str(error), error
+    else:
+        raise AssertionError('an extra S5v tree change was accepted')
+    wrong_parent = json.loads(json.dumps(seed))
+    wrong_parent['parent']['raw_sha256'] = 'b' * 64
+    try:
+        module.check_launchd_watchdog_policy(wrong_parent, report, '0' * 64,
+                                             dbr, 's5v')
+    except SystemExit as error:
+        assert 'parent provenance' in str(error), error
+    else:
+        raise AssertionError('a wrong S5v parent was accepted')
+    print('PASS S5v seed refuses an extra label, an extra tree change and '
+          'a wrong parent')
+
+
+def test_s5n_growth_policy(base):
+    module = load_builder(FAKE_CHECKER)
+    dbr = base / 'owner-data-64.dbr'
+    dbr.write_bytes(struct.pack('<8sIIQQ', b'DBRDISK1', 1, 4096,
+                                67108864, 0))
+    policy_bytes = plistlib.dumps({'com.apple.watchdogd': True},
+                                  fmt=plistlib.FMT_BINARY)
+    policy_sha = hashlib.sha256(policy_bytes).hexdigest()
+    policy = {
+        'path': '/private/var/db/com.apple.xpc.launchd/disabled.plist',
+        'plist': {'com.apple.watchdogd': True},
+        'uid': 0, 'gid': 0, 'mode': '0644',
+        'bytes': len(policy_bytes), 'sha256': policy_sha,
+        'tree_added': ['/db/com.apple.xpc.launchd/disabled.plist'],
+        'tree_removed': [], 'tree_changed': [],
+        'builder_report_sha256': '0' * 64,
+    }
+    seed = {
+        'bytes': 67108864, 'sha256': 'a' * 64,
+        'source_regular_files': module.S5N_SEED_REGULAR_FILES,
+        'source_regular_bytes': module.S5N_SEED_REGULAR_BYTES,
+        'os_inputs_modified': False,
+        'growth': {
+            'source_raw_sha256': module.S5N_SEED_RAW_SHA256,
+            'pre_policy_raw_sha256': module.BASE_SEED_RAW_SHA256,
+            'target_logical_bytes': 67108864,
+            'apfs_container_bytes': 67108864,
+            'volume_uuid_preserved': True,
+            'tree_added': [], 'tree_removed': [], 'tree_changed': [],
+        },
+        'launchd_disabled': policy,
+    }
+    report = {
+        'source_raw_sha256': module.S5N_SEED_RAW_SHA256,
+        'pre_policy_raw_sha256': module.BASE_SEED_RAW_SHA256,
+        'pre_policy_tree_delta': {
+            'added': ['/db/com.apple.xpc.launchd/disabled.plist'],
+            'removed': [], 'changed': [],
+        },
+        'output_raw_sha256': 'a' * 64,
+        'output_raw_logical_bytes': 67108864,
+        'output_dbr_sha256': hashlib.sha256(dbr.read_bytes()).hexdigest(),
+        'source_regular_files': module.S5N_SEED_REGULAR_FILES,
+        'source_regular_bytes': module.S5N_SEED_REGULAR_BYTES,
+        'tree_added': [], 'tree_removed': [], 'tree_changed': [],
+        'policy': {key: value for key, value in policy.items()
+                   if key not in ('tree_added', 'tree_removed',
+                                  'tree_changed',
+                                  'builder_report_sha256')},
+        'policy_bytes_sha256': policy_sha,
+        'run_as_uid': 501,
+        'mounted_with_owners': True,
+    }
+    module.check_launchd_watchdog_policy(seed, report, '0' * 64, dbr,
+                                         's5n-growth')
+    print('PASS S5n-grown seed accepts the unchanged watchdogd policy')
+
+    changed = json.loads(json.dumps(report))
+    changed['tree_added'] = ['/evil']
+    try:
+        module.check_launchd_watchdog_policy(seed, changed, '0' * 64, dbr,
+                                             's5n-growth')
+    except SystemExit as error:
+        assert 'preserve the whole file tree' in str(error), error
+    else:
+        raise AssertionError('a changed growth tree was accepted')
+    missing = json.loads(json.dumps(report))
+    missing['pre_policy_tree_delta']['added'] = []
+    try:
+        module.check_launchd_watchdog_policy(seed, missing, '0' * 64, dbr,
+                                             's5n-growth')
+    except SystemExit as error:
+        assert 'historical delta' in str(error), error
+    else:
+        raise AssertionError('missing historical policy delta accepted')
+    no_uuid = json.loads(json.dumps(seed))
+    no_uuid['growth']['volume_uuid_preserved'] = False
+    try:
+        module.check_launchd_watchdog_policy(no_uuid, report, '0' * 64,
+                                             dbr, 's5n-growth')
+    except SystemExit as error:
+        assert 'volume UUID' in str(error), error
+    else:
+        raise AssertionError('lost volume UUID accepted')
+    print('PASS S5n-grown seed refuses a changed tree, missing '
+          'pre-policy delta and lost UUID')
+
+
+def test_tree_restoration(base):
+    for mode in ('success', 'build-failure', 'checker-failure', 'keep',
+                 'restore-failure'):
+        case = base / mode
+        case.mkdir()
+        unixnu, uefi, device, kernel, data, trust, checker = make_tree(case)
+        os.environ['FAKE_UNIXNU_RECORD'] = str(case / 'argv.json')
+        os.environ['FAKE_UNIXNU_BOARD'] = str(case / 'board.json')
+        if mode == 'build-failure':
+            (device / 'fail-build').touch()
+        if mode == 'checker-failure':
+            checker.write_text('import sys; sys.exit(9)\n')
+        if mode == 'restore-failure':
+            (device / 'fail-restore').touch()
+        module = load_builder(checker)
+        argv = [*common_arguments(unixnu, uefi, device, data, trust),
+                '--kernel', str(kernel), '--output', str(case / 'payload.img'),
+                '--manifest', str(case / 'manifest.json')]
+        if mode == 'keep':
+            argv.append('--keep-workdir')
+        failed = False
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                run(module, argv)
+            except (SystemExit, subprocess.CalledProcessError):
+                failed = True
+        assert failed == (mode.endswith('failure')), mode
+        payload_args = json.loads((case / 'argv.json').read_text())
+        temporary = Path(payload_args[payload_args.index('-D') + 1]).parent
+        tree = unixnu / 'out/gta4l/test-profile/gta4l/tree'
+        for name, source in (('kits/gta4l', 'package'),
+                             ('patches/xnu', 'patches/xnu'),
+                             ('.cache/firmware', '.cache/firmware')):
+            link = tree / name
+            assert link.exists(), (mode, name, 'dangling link')
+            expected = temporary / device.name if mode == 'restore-failure' else device
+            assert link.resolve() == (expected / source).resolve(), (mode, name)
+        assert temporary.exists() == (mode in ('keep', 'restore-failure')), mode
+        if temporary.exists():
+            # This directory belongs exclusively to this fixture.
+            shutil.rmtree(temporary)
+    print('PASS tree restored on success/build/checker failure and keep; '
+          'restore failure returns error and retains temporary sources')
+
+
+def test_temporary_link_guard(base):
+    unixnu, uefi, device, _kernel, _data, _trust, checker = make_tree(base)
+    # A falsely successful tree command must not permit deleting live sources.
+    (unixnu / 'unixnu').write_text('pass\n')
+    tree = unixnu / 'out/gta4l/test-profile/gta4l/tree'
+    tree.mkdir(parents=True)
+    workdir = base / 'temporary'
+    workdir.mkdir()
+    (tree / 'leftover').symlink_to(workdir / 'missing-source')
+    module = load_builder(checker)
+    try:
+        module.restore_device_tree(unixnu, device, tree, workdir)
+    except RuntimeError as error:
+        assert 'temporary source link' in str(error)
+    else:
+        raise AssertionError('leftover temporary source link accepted')
+    print('PASS falsely successful restoration with temporary link rejected')
+
+
 def main():
     tests = (test_explicit_kernel, test_default_kernel, test_missing_kernel,
              test_emmc_probe_4, test_emmc_probe_5, test_emmc_probe_6,
@@ -2022,6 +2283,8 @@ def main():
              test_emmc_block_3_root_data,
              test_emmc_block_3_root_data_rejects_raw,
              test_emmc_block_3_root_data_launchd_policy,
+             test_s5v_launchd_policy,
+             test_s5n_growth_policy,
              test_emmc_block_3_live,
              test_partobs_rejects_early_panic_fixture,
              test_partcmp_rejects_early_panic_fixture,
@@ -2038,7 +2301,8 @@ def main():
              test_live_rejects_early_panic_fixture,
              test_partobs_rejects_missing_fixture_manifest,
              test_fixture_manifest_hold_mismatch,
-             test_diagnostic_contract)
+             test_diagnostic_contract, test_tree_restoration,
+             test_temporary_link_guard)
     for test in tests:
         with tempfile.TemporaryDirectory(prefix='gta4l-payload-test-') as tmp:
             test(Path(tmp))

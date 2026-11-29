@@ -29,5 +29,172 @@ gta4l-owner-root-panic.patch
 # counts, the last four distinct abnormal exits, the top three abnormal
 # names, the leading ObjC and signal names, the last ObjC abort description,
 # SpringBoard start/exit counts, backboardd's pid, the Data volume free
-# space, free/wired pages and key daemon presence. Printing only.
+# space, free/wired pages, jetsam reasons/last victim, memory counters, the
+# last signal exit, the deadline-only first-thread wait class and key daemon
+# presence. S5z also reads the special-reply destination link state and its
+# bounded launchd service label, and repeats the same sample at gta4l-sample.
+# Printing only.
 gta4l-owner-root-panic2.patch
+
+# S5z2 display/client/AKS diagnostic suffix: corrected presence, all retained
+# clients with first/last failures and selector 12/79 arguments. S5z also
+# guarantees selectors 4/5/6/72, counts every other-process trap, trims
+# stable histogram/client/power fields and attributes selector-10/31 AKS
+# failures; the deadline summary prints the post-ready wait sample and the
+# special-reply destination, and puts the trapping record last so a full
+# brk record can truncate only itself. Compiled only with
+# XNU_NATIVE_LEGACY_DISPLAY; the caller is a weak import so other builds are
+# unchanged. Printing only.
+gta4l-legacy-display-panic.patch
+
+# S5z3 state-2 knote-owner diagnostic: while the special reply port lock
+# keeps the linkage live, read the owning process of the kqueue/workloop
+# knote, then resolve its name after unlocking. No lock, reference or policy
+# change; printing only.
+gta4l-s5z3-knote-owner.patch
+
+# S5z6 bounded one-hop census: when SpringBoard waits on a state-2 special
+# reply, classify at most 32 threads of the owning process under its task lock
+# (the task_threads_internal reference pattern), release the lock, then
+# classify each referenced thread and release it. Prints the current and the
+# 570 s census plus the first special-reply chain. No task suspension, stack
+# walk or second hop. Printing only.
+gta4l-s5z6-lsd-census.patch
+
+# Correct the S5z6 traversal bound: snapshot the total in O(1), visit at most
+# the requested number of entries, and retain the existing lock/ref contract.
+gta4l-census-bounded-walk.patch
+
+# Per-call PID/generation propagation, reuse rejection and exact compact
+# container-manager process-name aliases; no shared PID relay.
+gta4l-census-owner-identity.patch
+
+# Keep the fresh candidate distinguishable from consumed S5z6.
+gta4l-s5z7-label.patch
+
+# S5z9: final-sample block-hint histogram of the state-2 owner's threads.
+gta4l-census-hints.patch
+gta4l-s5z9-label.patch
+
+# S5z10 (never flashed) introduced lsd turnstile-owner
+# read (lo=) and per-owner CPU (lc=).  S5z11 revises both in place: the owner
+# read moves to turnstile.c and rechecks generation, waiter identity and hint;
+# lc= is comparable only for one owner generation; tramp= saturates at 99.
+gta4l-census-owner-lock.patch
+gta4l-s5z11-label.patch
+
+# S5z12: the lsd user-lock holder is named before a workloop waiter (lo=), the
+# owner's logical writes in MiB (lw=), available Data blocks (data=), and the
+# first-sample census (l0=) is retired to make room.  S5z11 is consumed.
+gta4l-s5z12-diagnostics.patch
+
+# S5z13 (in preparation): the S5z12 diagnostics remain selected; only the label
+# moves. The stack-overflow fix is in the package driver, not a kernel patch.
+gta4l-s5z13-label.patch
+
+# S5z14 (consumed): keep the S5z13 eMMC stack fix and 256 MiB seed. Add ln= (the lsd
+# non-waiting thread's user pc/lr) and ls= (Unix/Mach syscall and eMMC read
+# deltas) to decide whether lsd is seeding slowly or spinning.
+# S5z14 booted once and panicked early in verifiedWindowRead (verifySpans race),
+# so ln=/ls= were never read.
+gta4l-s5z14-diagnostics.patch
+
+# S5z15: fix K1-K5 in the S5z14 diagnostics (empty and "-" pc/lr, local buffer
+# sizes, n1_ok and per-call locals, counters read before the state check, and
+# proc_rele before the thread loop). No field is removed. The driver fix for
+# the S5z14 panic is in package/Gta4lEmmcBlock.cpp, not a kernel patch.
+gta4l-s5z15-diagnostics.patch
+gta4l-s5z15-label.patch
+
+# S5z16: bounded BSD completion counters for the armed lsd owner (top three codes,
+# r=/o=/e= buckets) hooked in unix_syscall_return, plus a bs= summary field before
+# brk and a 1280-byte deadline line. The label is its own patch.
+gta4l-s5z16-diagnostics.patch
+gta4l-s5z16-label.patch
+
+# S5z17: one return observer in arm_prepare_syscall_return (fixes the S5z16
+# miss of ordinary unix_syscall returns), arm by lsd name/pidversion, safe
+# timeline publication, SpringBoard turnstile inheritor sbo=, 600/128 tables.
+gta4l-s5z17-diagnostics.patch
+gta4l-s5z17-label.patch
+
+# S5z19: bounded lsd EL0 fault capture at the unresolved abort boundary and an
+# lsd exit record, reported on a second deadline line (fa=, xe=). Label patch.
+gta4l-s5z19-diagnostics.patch
+gta4l-s5z19-label.patch
+
+# S5z20: exact first scanout copy/fill rejection on the deadline line (cf=)
+# and the rung label. The exact-input capture lives in the display component
+# and board probe, not in this kernel patch.
+gta4l-s5z20-diagnostics.patch
+
+# S5z21: wire the lsd exit record, record first/last fault registers and the
+# storeStrong caller, and label the rung. The S5z20 copy capture stays.
+gta4l-s5z21-diagnostics.patch
+gta4l-s5z21-label.patch
+
+# S5z22: track the live lsd identity, capture its protected-open failures and
+# failing mutating syscalls, add fault uptimes and an exit ring, and print the
+# dp=/sv= line (also from the display guard). The 4-byte dyld text fixup that
+# bypasses the CoreServices save UAF is a board.toml input, not this patch.
+gta4l-s5z22-diagnostics.patch
+
+# S5z24: the bounded display-service wait and the wait-time/RamBlock fields
+# live in the board display probe; this patch only moves the diagnostic
+# label from S5z22 to S5z24.
+gta4l-s5z24-label.patch
+
+# S5z25: DarwinBoot marks the physical GOP base with bit 0 in
+# PE_state.video.v_baseAddr, but initialize_screen() masks it only in its own
+# copy. PE_current_console() now hands out the aligned physical base so the
+# display probe's IODeviceMemory and every GopFramebuffer comparison agree.
+# PE_create_console() still passes the tagged PE_state.video directly, so the
+# console mapping is unchanged. The label patch moves the diagnostics from
+# S5z24 to S5z25. The 1 GiB seed, boot args and every field are unchanged.
+gta4l-s5z25-console-base.patch
+gta4l-s5z25-label.patch
+
+# S5z26: boot-time measurement. The kernel patch records the first
+# SpringBoard image-activation tick and prints one bounded tm=/cl=/st= line
+# from the board display probe on the deadline and guard panics. The probe
+# provides the line (timer PPI delivery, boot-CPU SGI evidence, CPU load,
+# virtual-timer state, live GIC masks, first swap/retire). The label patch
+# moves the diagnostics from S5z25 to S5z26. The 1 GiB seed, console-base
+# mask, boot arguments except armcpu-timer-intid=19/armcpu-self-ipi=1 and
+# every existing field are unchanged.
+gta4l-s5z26-diagnostics.patch
+gta4l-s5z26-label.patch
+
+# S5z32: staged 4-core SMP bring-up (MAX_CPUS=8 ready). Raises MAX_CPUS to 8
+# and masks MPIDR_EL1 with 0xFFFF in start.s for both SM6115 clusters, and
+# appends SMP/GIC/IPI counters (smp=, f=, ib=, gt=, c1=) to the S5z26 line.
+gta4l-s5z32-smp-secondary.patch
+gta4l-s5z32-smp-diagnostics.patch
+# S5z34: fixes the dropped instructions behind the semicolon bug and adds the
+# per-core clock line. The Mach-O ARM64 assembler treats `;` inside an asm
+# template as a comment start, so the S5z26 probe's `isb; mrs %0, cntv_ctl_el0`
+# emitted only `isb`; that template now uses real newlines. The probe also
+# prints a second line, `gta4l s5z34: c=<timer1..7> mhz=<cpu0..7>`, from the
+# PMU-derived per-core clocks ArmCpu records at initCPU.
+gta4l-s5z34-clock-probe.patch
+# S5z35: board CPU-frequency control. Reads the qcom,cpufreq-hw table of both
+# SM6115 clusters and writes the highest non-turbo XO row to the performance
+# state before userland starts (offsets from Linux qcom_soc_data), opt-in with
+# gta4l-cpufreq=1. The S5z34 line gains cf=<index>/<vote-MHz> per cluster and
+# now=<current core MHz>, and the second line starts on its own row.
+gta4l-s5z35-cpufreq.patch
+# S5z36: measurement rung. Each core re-samples its PMU clock at the first
+# timer interrupt after the frequency write (mhz2=), the raw EPSS words replace
+# the guessed vote decode in a new line, and the line adds the verified-read
+# phase split, the code-signing hasher time and three TSENS sensors.
+gta4l-s5z36-timing.patch
+# S5z37: one sequential run cache in the verified window read (nine-span
+# buffer) and the eMMC width state on the line (bw=). The read extends only
+# when a request starts where the previous one ended; every copied span is
+# still verified against its digest.
+gta4l-s5z37-readahead.patch
+# T1: opt-in Himax HX83102E touch probe. bsd_init calls the board glue after
+# the eMMC diagnostic; the panic line gains a bounded gta4l t1: report. The
+# probe is inert unless gta4l-touch=1, and HID publication stays compiled in
+# but off until gta4l-touch-hid=1.
+gta4l-himax-touch.patch

@@ -66,6 +66,14 @@ gta4l_emmc_delay(struct gta4l_emmc_host *host, uint32_t microseconds)
 	}
 }
 
+/* Low-speed interrupt-clear settle: after a status clear at 400 kHz the
+ * controller may need up to 40 us before it admits the next command. */
+static void
+gta4l_emmc_low_clk_settle(struct gta4l_emmc_host *host)
+{
+	gta4l_emmc_delay(host, GTA4L_EMMC_LOW_CLK_SETTLE_US);
+}
+
 static void
 gta4l_emmc_log(struct gta4l_emmc_host *host, uint32_t event, uint32_t a,
     uint32_t b)
@@ -751,6 +759,45 @@ gta4l_emmc_wait_inhibit(struct gta4l_emmc_host *host)
 	return GTA4L_EMMC_ERR_INHIBIT;
 }
 
+/* R1b busy release: the card holds DAT0 low while it programs. Wait for
+ * DAT0 high and both inhibits clear before the next command. Linux
+ * mmc_poll_for_busy() waits for the same condition. Bounded by the command
+ * timeout. PRESENT_STATE bit 20 is the DAT0 line level: 1 is high (idle),
+ * 0 is low (busy); the hardware reports DAT[3:0] high on an idle card. */
+static int
+gta4l_emmc_wait_busy_release(struct gta4l_emmc_host *host)
+{
+	uint32_t state;
+	uint32_t iterations = gta4l_emmc_poll_iterations(
+	    GTA4L_EMMC_CMD_TIMEOUT_US);
+	uint32_t index;
+
+	for (index = 0; index < iterations; index++) {
+		if (gta4l_emmc_deadline_check(host) != GTA4L_EMMC_OK) {
+			return GTA4L_EMMC_ERR_DEADLINE;
+		}
+		state = gta4l_emmc_read32(host, GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_PRESENT_STATE);
+		if (((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |
+		    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) &&
+		    ((state & GTA4L_EMMC_PRESENT_DAT0) != 0)) {
+			return GTA4L_EMMC_OK;
+		}
+		gta4l_emmc_delay(host, GTA4L_EMMC_POLL_STEP_US);
+	}
+	return GTA4L_EMMC_ERR_CARD_NOT_READY;
+}
+
+#ifdef GTA4L_EMMC_HOST_TEST
+/* Test-only seam: exercise the real bounded DAT0 wait without widening the
+ * production API. Absent from probe and shipped archives. */
+int
+gta4l_emmc_wait_busy_release_test(struct gta4l_emmc_host *host)
+{
+	return gta4l_emmc_wait_busy_release(host);
+}
+#endif
+
 static int
 gta4l_emmc_map_error(uint16_t error, int data)
 {
@@ -1184,6 +1231,15 @@ gta4l_emmc_send_command(struct gta4l_emmc_host *host, uint32_t index,
 		    GTA4L_EMMC_CMD3_TRACE_TERM_SUCCESS, step, normal, error,
 		    timeline_response0, timeline_ticks);
 	}
+	if (busy != 0) {
+		/* The completion poll above already observed CC+TC. This
+		 * settle is advisory: a timeout falls through to the caller,
+		 * which repeats the wait and then runs its CMD13 TRAN poll, so
+		 * the busy helper can never be the sole cause of an init
+		 * failure. The call after CMD7 is deliberately tolerant like
+		 * the three after CMD6. */
+		(void)gta4l_emmc_wait_busy_release(host);
+	}
 	gta4l_emmc_clear_interrupts(host);
 	return GTA4L_EMMC_OK;
 }
@@ -1338,6 +1394,7 @@ gta4l_emmc_read_data(struct gta4l_emmc_host *host, uint32_t index,
 				}
 			}
 			gta4l_emmc_clear_interrupts(host);
+			gta4l_emmc_low_clk_settle(host);
 			return GTA4L_EMMC_OK;
 		}
 		gta4l_emmc_delay(host, GTA4L_EMMC_POLL_STEP_US);
@@ -1560,9 +1617,18 @@ gta4l_emmc_program_rcg(struct gta4l_emmc_host *host, uint32_t config_bits,
 	    GTA4L_EMMC_GCC_SDCC1_APPS_CMD,
 	    command | GTA4L_EMMC_RCG_CMD_UPDATE);
 	gta4l_emmc_barrier(host);
-	return gta4l_emmc_wait32(host, GTA4L_EMMC_SPACE_GCC,
-	    GTA4L_EMMC_GCC_SDCC1_APPS_CMD, GTA4L_EMMC_RCG_CMD_UPDATE, 0,
-	    GTA4L_EMMC_RCG_TIMEOUT_US);
+	{
+		int rcg = gta4l_emmc_wait32(host, GTA4L_EMMC_SPACE_GCC,
+		    GTA4L_EMMC_GCC_SDCC1_APPS_CMD, GTA4L_EMMC_RCG_CMD_UPDATE,
+		    0, GTA4L_EMMC_RCG_TIMEOUT_US);
+		if (rcg == GTA4L_EMMC_OK) {
+			/* The card and the SDHCI clock domain need a
+			 * settle interval after the RCG update. The old
+			 * timer storm hid this by slowing every code path. */
+			gta4l_emmc_delay(host, 1000);
+		}
+		return rcg;
+	}
 }
 
 /* Switch the running card clock to `config_bits`/M/N/D and leave the card
@@ -2171,7 +2237,13 @@ gta4l_emmc_switch_byte(struct gta4l_emmc_host *host, uint32_t index,
 		host->card_status = response[0];
 		return GTA4L_EMMC_ERR_CARD_STATUS;
 	}
-	return gta4l_emmc_wait_tran(host);
+	gta4l_emmc_delay(host, GTA4L_EMMC_CMD6_SETTLE_US);
+	(void)gta4l_emmc_wait_busy_release(host);
+	rc = gta4l_emmc_wait_tran(host);
+	if (rc == GTA4L_EMMC_OK) {
+		gta4l_emmc_low_clk_settle(host);
+	}
+	return rc;
 }
 
 /* One CMD6 BUS_WIDTH write and TRAN wait, without touching the host width. */
@@ -3368,6 +3440,10 @@ gta4l_emmc_set_hs_timing(struct gta4l_emmc_host *host, uint32_t timing,
 		}
 		return GTA4L_EMMC_ERR_CARD_STATUS;
 	}
+	/* CMD6 is R1, so CC can precede the card's DAT0 busy indication. Give
+	 * the card time to enter busy before the DAT0 wait. */
+	gta4l_emmc_delay(host, GTA4L_EMMC_CMD6_SETTLE_US);
+	(void)gta4l_emmc_wait_busy_release(host);
 	rc = gta4l_emmc_wait_tran(host);
 	if (rc != GTA4L_EMMC_OK) {
 		if (result != 0) {
@@ -3375,6 +3451,7 @@ gta4l_emmc_set_hs_timing(struct gta4l_emmc_host *host, uint32_t timing,
 		}
 		return rc;
 	}
+	gta4l_emmc_low_clk_settle(host);
 
 	rc = gta4l_emmc_read_ext_csd(host, ext_csd);
 	if (rc != GTA4L_EMMC_OK) {
@@ -3693,6 +3770,7 @@ gta4l_emmc_init(struct gta4l_emmc_host *host)
 	host->cid[1] = response[1];
 	host->cid[2] = response[2];
 	host->cid[3] = response[3];
+	gta4l_emmc_low_clk_settle(host);
 	host->last_step = GTA4L_EMMC_STEP_CMD2;
 
 	transport = gta4l_emmc_send_command(host, GTA4L_EMMC_CMD3,
@@ -3749,6 +3827,7 @@ gta4l_emmc_init(struct gta4l_emmc_host *host)
 	/* eMMC CMD3 is SET_RELATIVE_ADDR: the host assigns the RCA in the
 	 * argument and the response is R1 status, not a returned RCA. */
 	host->rca = GTA4L_EMMC_DEFAULT_RCA;
+	gta4l_emmc_low_clk_settle(host);
 	host->last_step = GTA4L_EMMC_STEP_CMD3;
 
 	result = gta4l_emmc_send_command(host, GTA4L_EMMC_CMD9,
@@ -3764,6 +3843,7 @@ gta4l_emmc_init(struct gta4l_emmc_host *host)
 	host->csd[1] = response[1];
 	host->csd[2] = response[2];
 	host->csd[3] = response[3];
+	gta4l_emmc_low_clk_settle(host);
 	host->last_step = GTA4L_EMMC_STEP_CMD9;
 
 	result = gta4l_emmc_send_command(host, GTA4L_EMMC_CMD7,
@@ -3776,6 +3856,7 @@ gta4l_emmc_init(struct gta4l_emmc_host *host)
 	if ((response[0] & GTA4L_EMMC_R1_ERROR_MASK) != 0) {
 		return GTA4L_EMMC_ERR_CARD_STATUS;
 	}
+	(void)gta4l_emmc_wait_busy_release(host);
 	host->last_step = GTA4L_EMMC_STEP_CMD7;
 	result = gta4l_emmc_wait_tran(host);
 	if (result != GTA4L_EMMC_OK) {

@@ -6,7 +6,7 @@ Host-only and offline: it reads the device repository, the shared UniXNU
 checkout and the firmware checkout.  It does not fetch, build, write a build
 output or touch a device.
 
-Run it with ``python3.11 -B`` from the device repository, or pass ``--device``.
+Run it with ``python3 -B`` from the device repository, or pass ``--device``.
 The result separates four kinds of fact:
 
 * ``declared``: raw board/profile/feed/catalog/lock values and file hashes;
@@ -307,7 +307,7 @@ def inventory(device, unixnu=None, uefi=None, out_root=None):
                            'path': str(report_path)})
 
     evidence = None
-    for candidate in (device / 'out', device.parent.parent / 'out', out_root):
+    for candidate in (device / 'out', out_root):
         path = candidate / 'gta4l/ram-root-sdhci-audit-evidence/boot-dtb-v5.bin'
         if path.is_file():
             evidence = path

@@ -15,9 +15,9 @@ stated), **[U]** unknown.
 
 | Input | Use |
 | --- | --- |
-| `/tmp/opencode/linux-verify/{sm6115,pm6125,board}.dts*` | Pinned mainline SoC/board wiring `[S]` |
+| `$CACHE/linux-verify/{sm6115,pm6125,board}.dts*` | Pinned mainline SoC/board wiring `[S]` |
 | `sdhci-msm.c`, `opp-core.c`, `rpmpd.c`, `regulator-core.c` | Pinned driver behaviour `[S]` |
-| `sdhci.c`, `mmc-core.c`, `pmdomain-core.c`, `icc-core.c`, `icc-rpm.c`, `sm6115.c`, `gcc-sm6115.c` | Pinned-revision copies fetched into `/tmp/opencode/linux-verify/`; hashes in §7.1 `[S]` |
+| `sdhci.c`, `mmc-core.c`, `pmdomain-core.c`, `icc-core.c`, `icc-rpm.c`, `sm6115.c`, `gcc-sm6115.c` | Pinned-revision copies fetched into `$CACHE/linux-verify/`; hashes in §7.1 `[S]` |
 | `device-dump/private/gta4l-dump/live.dts` | Captured vendor DT `[S]` |
 | `src/Mu-Silicium/Binaries/gta4l/...` (`SdccDxe.efi`, `uefiplat.cfg`) | Handoff exit path `[S]` |
 | `package/Gta4lSdhciHostInit.*`, `docs/sdhci-handoff-audit.md`, `docs/sdhci-host-init.md` | Current XNU state `[S]` |
@@ -198,7 +198,7 @@ the GCC RCG (`sdhci-msm.c:1858-1892`, `378-415`; `gcc-sm6115.c:1248-1272`,
 - UEFI `uefiplat.cfg` sets `Sdc1GpioConfigOn = 0x1E92`, `...Off = 0xA00`;
   `SdccDxe` builds `0x00575000` and writes `0x9fe4` for controller 0, or adds
   `0x3fe000` and writes `0x1fe4` at `0x00973000` for controller 1
-  (`/tmp/opencode/sdccdxe.dis:3020-3033`) `[S]`. **Correction:** an earlier
+  (`$CACHE/sdccdxe.dis:3020-3033`) `[S]`. **Correction:** an earlier
   version of this document used `0x0093e000` from a secondary summary; the
   disassembly arithmetic yields `0x00973000`. The register write mapping is
   resolved below; the relationship to the `uefiplat.cfg` values remains `[U]`.
@@ -295,7 +295,7 @@ or use a path that does not depend on it.
 ### 7.1 Fetched source provenance
 
 Files fetched from `limonabisi/linux-gta4l` at commit
-`cf5f763f0ef8a5b4d8bb4163833cba1160c51894` into `/tmp/opencode/linux-verify/`:
+`cf5f763f0ef8a5b4d8bb4163833cba1160c51894` into `$CACHE/linux-verify/`:
 
 | File | SHA-256 |
 | --- | --- |

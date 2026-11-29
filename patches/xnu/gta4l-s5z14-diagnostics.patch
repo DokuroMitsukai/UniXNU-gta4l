@@ -1,0 +1,290 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8355,9 +8355,15 @@
+ 	int cpu_ok;
+ 	unsigned long long wr_mib;
+ 	int wr_ok;
++	char n1_pc[12];
++	char n1_lr[12];
++	unsigned long long syscalls_unix;
++	unsigned long long syscalls_mach;
+ };
+ static struct gta4l_deadline_sample gta4l_first_sample;
+ static int gta4l_first_sample_valid = 0;
++static char gta4l_pc2[12] = "-", gta4l_lr2[12] = "-";
++static unsigned long long gta4l_du = 0, gta4l_dm = 0, gta4l_de = 0;
+ 
+ static void
+ gta4l_deadline_read(struct gta4l_deadline_sample *s)
+@@ -8398,7 +8404,17 @@
+ static int gta4l_task_census_hints(int, int, char *, size_t, char *, size_t);
+ static int gta4l_owner_cpu_seconds(int, int, unsigned long long *);
+ static int gta4l_owner_logical_mib(int, int, unsigned long long *);
++static int gta4l_owner_n1_syscalls(int, int, char *, size_t, char *, size_t,
++    unsigned long long *, unsigned long long *);
++static void gta4l_format_compact(unsigned long long, char *, size_t);
+ extern int gta4l_thread_turnstile_owner(thread_t, unsigned int, thread_t *);
++extern void gta4l_thread_user_pc_lr(thread_t, char *, size_t, char *, size_t,
++    unsigned long long *, unsigned long long *) __attribute__((weak_import));
++extern void gta4l_task_syscall_counts(task_t, unsigned long long *,
++    unsigned long long *) __attribute__((weak_import));
++extern void gta4l_thread_wait_class(thread_t, unsigned *, int *,
++    unsigned *, unsigned *, char *, size_t, int *, int *)
++    __attribute__((weak_import));
+ 
+ static void
+ gta4l_deadline_sample(thread_call_param_t p0 __unused,
+@@ -8435,6 +8451,15 @@
+ 		    gta4l_first_sample.sb_owner_pid,
+ 		    gta4l_first_sample.sb_owner_version,
+ 		    &gta4l_first_sample.wr_mib);
++		(void)gta4l_owner_n1_syscalls(
++		    gta4l_first_sample.sb_owner_pid,
++		    gta4l_first_sample.sb_owner_version,
++		    gta4l_first_sample.n1_pc,
++		    sizeof(gta4l_first_sample.n1_pc),
++		    gta4l_first_sample.n1_lr,
++		    sizeof(gta4l_first_sample.n1_lr),
++		    &gta4l_first_sample.syscalls_unix,
++		    &gta4l_first_sample.syscalls_mach);
+ 	}
+ 	(void)gta4l_proc_wait_class("backboardd",
+ 	    &gta4l_first_sample.bb_hint, &gta4l_first_sample.bb_wait,
+@@ -8662,6 +8687,95 @@
+  */
+ #define GTA4L_HINT_BUCKETS 23   /* hints 0x00..0x14, not-waiting, invalid */
+ 
++static void
++gta4l_format_compact(unsigned long long value, char *out, size_t size)
++{
++	if ((out == NULL) || (size == 0)) {
++		return;
++	}
++	if (value < 10000ULL) {
++		snprintf(out, size, "%llu", value);
++	} else if (value < 1000000ULL) {
++		snprintf(out, size, "%lluk", value / 1000ULL);
++	} else {
++		snprintf(out, size, "999k");
++	}
++}
++
++static int
++gta4l_owner_n1_syscalls(int pid, int version, char *pc_out, size_t pc_size,
++    char *lr_out, size_t lr_size, unsigned long long *unix_out,
++    unsigned long long *mach_out)
++{
++	extern unsigned int gta4l_task_thread_refs(task_t, thread_t *,
++	    unsigned int, unsigned int *);
++	thread_t threads[GTA4L_CENSUS_MAX];
++	unsigned int count, total = 0, i;
++	unsigned long long unix_calls, mach_calls;
++	char pc[12], lr[12];
++	proc_t p;
++	task_t task;
++
++	if ((pc_out != NULL) && (pc_size != 0)) {
++		snprintf(pc_out, pc_size, "-");
++	}
++	if ((lr_out != NULL) && (lr_size != 0)) {
++		snprintf(lr_out, lr_size, "-");
++	}
++	*unix_out = 0;
++	*mach_out = 0;
++	if ((pid <= 1) || (pc_out == NULL) || (pc_size < 12) ||
++	    (lr_out == NULL) || (lr_size < 12)) {
++		return 0;
++	}
++	p = proc_find(pid);
++	if (p == PROC_NULL) {
++		return 0;
++	}
++	if (proc_pidversion(p) != version) {
++		proc_rele(p);
++		return 0;
++	}
++	task = proc_task(p);
++	if (task == TASK_NULL) {
++		proc_rele(p);
++		return 0;
++	}
++	count = gta4l_task_thread_refs(task, threads, GTA4L_CENSUS_MAX,
++	    &total);
++	unix_calls = 0;
++	mach_calls = 0;
++	if (gta4l_task_syscall_counts != NULL) {
++		gta4l_task_syscall_counts(task, &unix_calls, &mach_calls);
++	}
++	for (i = 0; i < count; i++) {
++		unsigned int hint = 255, wclass = 0, link = 0;
++		unsigned long long u = 0, m = 0;
++		int waiting = 9;
++
++		if (gta4l_thread_user_pc_lr != NULL) {
++			gta4l_thread_user_pc_lr(threads[i], pc, pc_size,
++			    lr, lr_size, &u, &m);
++		}
++		unix_calls += u;
++		mach_calls += m;
++		if (gta4l_thread_wait_class != NULL) {
++			gta4l_thread_wait_class(threads[i], &hint, &waiting,
++			    &wclass, &link, NULL, 0, NULL, NULL);
++		}
++		if ((waiting == 0) && (strcmp(pc, "-") != 0) &&
++		    (strcmp(pc_out, "-") == 0)) {
++			strlcpy(pc_out, pc, pc_size);
++			strlcpy(lr_out, lr, lr_size);
++		}
++		thread_deallocate(threads[i]);
++	}
++	proc_rele(p);
++	*unix_out = unix_calls;
++	*mach_out = mach_calls;
++	return 1;
++}
++
+ static int
+ gta4l_task_census_hints(int pid, int version, char *out, size_t size,
+     char *lo, size_t lo_size)
+@@ -9008,6 +9122,8 @@
+ 	extern uint32_t c_segment_pages_compressed;
+ 	char summary[192];
+ 	char abn4[48] = "none";
++	char ln[40] = "-", ls[20] = "-";
++	char du_buf[5], dm_buf[5], de_buf[5];
+ 	char top3[56] = "none/0";
+ 	char brk[360] = "none";
+ 	char dsp[608] = "off";
+@@ -9147,6 +9263,31 @@
+ 			    sb_owner_version, &cpu_now);
+ 			wr_now_ok = gta4l_owner_logical_mib(sb_owner_pid,
+ 			    sb_owner_version, &wr_now);
++			{
++				char pc[12], lr[12];
++				unsigned long long u = 0, m = 0;
++
++				if (gta4l_owner_n1_syscalls(sb_owner_pid,
++				    sb_owner_version, pc, sizeof(pc), lr,
++				    sizeof(lr), &u, &m)) {
++					strlcpy(gta4l_pc2, pc,
++					    sizeof(gta4l_pc2));
++					strlcpy(gta4l_lr2, lr,
++					    sizeof(gta4l_lr2));
++					gta4l_du = (u >=
++					    gta4l_first_sample.syscalls_unix) ?
++					    (u - gta4l_first_sample.syscalls_unix) :
++					    0;
++					gta4l_dm = (m >=
++					    gta4l_first_sample.syscalls_mach) ?
++					    (m - gta4l_first_sample.syscalls_mach) :
++					    0;
++					gta4l_de = (now.emmc_requests >=
++					    gta4l_first_sample.emmc_requests) ?
++					    (now.emmc_requests -
++					    gta4l_first_sample.emmc_requests) : 0;
++				}
++			}
+ 		}
+ 	} else {
+ 		sb_wait_valid = 0;
+@@ -9212,6 +9353,18 @@
+ 	    (gta4l_first_sample.sb_owner_version != sb_owner_version))) {
+ 		snprintf(lw2, sizeof(lw2), "g");
+ 	}
++	if ((gta4l_first_sample.sb_owner_pid == sb_owner_pid) &&
++	    (gta4l_first_sample.sb_owner_version == sb_owner_version)) {
++		snprintf(ln, sizeof(ln), "%s/%s/%s",
++		    gta4l_first_sample.n1_pc, gta4l_pc2, gta4l_lr2);
++		gta4l_format_compact(gta4l_du, du_buf, sizeof(du_buf));
++		gta4l_format_compact(gta4l_dm, dm_buf, sizeof(dm_buf));
++		gta4l_format_compact(gta4l_de, de_buf, sizeof(de_buf));
++		snprintf(ls, sizeof(ls), "%s/%s/%s", du_buf, dm_buf, de_buf);
++	} else {
++		snprintf(ln, sizeof(ln), "g/%s/%s", gta4l_pc2, gta4l_lr2);
++		snprintf(ls, sizeof(ls), "g/g");
++	}
+ 	snprintf(buffer, size,
+ 	    "gta4l s5z13: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+@@ -9226,7 +9379,8 @@
+ 	    "dsp=%s pres=%s "
+ 	    "data=%llu/%llu/%llu "
+ 	    "%s "
+-	    "abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu brk=%s",
++	    "abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu "
++	    "ln=%s ls=%s brk=%s",
+ 	    boot,
+ 	    (unsigned long long)(up_ns / 1000000000ULL),
+ 	    (unsigned long long)(ready_ns / 1000000000ULL), name, pbin,
+@@ -9263,7 +9417,8 @@
+ 	    (unsigned long long)data_bavail,
+ 	    summary,
+ 	    abn4, lc1, lc2, lw1, lw2, lo,
+-	    (unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts), brk);
++	    (unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts),
++	    ln, ls, brk);
+ }
+ void gta4l_panic_suffix(char *, size_t);
+ void
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1270,6 +1270,59 @@
+ 	}
+ }
+ 
++void
++gta4l_task_syscall_counts(task_t task, unsigned long long *unix_out,
++    unsigned long long *mach_out)
++{
++	if ((unix_out == NULL) || (mach_out == NULL)) {
++		return;
++	}
++	*unix_out = 0;
++	*mach_out = 0;
++	if (task != TASK_NULL) {
++		*unix_out = task->syscalls_unix;
++		*mach_out = task->syscalls_mach;
++	}
++}
++
++void
++gta4l_thread_user_pc_lr(thread_t thread, char *pc_out, size_t pc_size,
++    char *lr_out, size_t lr_size, unsigned long long *unix_out,
++    unsigned long long *mach_out)
++{
++	struct arm_saved_state *state;
++	task_t task;
++
++	if ((pc_out != NULL) && (pc_size != 0)) {
++		pc_out[0] = '\0';
++	}
++	if ((lr_out != NULL) && (lr_size != 0)) {
++		lr_out[0] = '\0';
++	}
++	if ((thread == THREAD_NULL) || (pc_out == NULL) || (pc_size < 12) ||
++	    (lr_out == NULL) || (lr_size < 12)) {
++		return;
++	}
++	state = get_user_regs(thread);
++	if ((state == NULL) || !is_saved_state64(state)) {
++		return;
++	}
++	if (unix_out != NULL) {
++		*unix_out = thread->syscalls_unix;
++	}
++	if (mach_out != NULL) {
++		*mach_out = thread->syscalls_mach;
++	}
++	task = get_threadtask(thread);
++	if (task == TASK_NULL) {
++		return;
++	}
++	gta4l_format_brk_addr(pc_out, pc_size,
++	    (uint64_t)get_saved_state_pc(state), task);
++	gta4l_format_brk_addr(lr_out, lr_size,
++	    (uint64_t)get_saved_state_lr(state), task);
++}
++
+ static void
+ gta4l_note_brk_site(struct gta4l_brk_site *site, struct proc *p,
+     uint32_t comment, uint64_t pc, uint64_t lr, task_t task)

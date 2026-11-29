@@ -1,0 +1,341 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -89,6 +89,7 @@
+ #include <sys/kernel.h>
+ #include <sys/proc_internal.h>
+ #include <kern/clock.h>
++#include <kern/recount.h>
+ #include <kern/thread_call.h>
+ #include <sys/kauth.h>
+ #include <sys/user.h>
+@@ -8351,6 +8352,8 @@
+ 	int sb_owner_pid;
+ 	int sb_owner_version;
+ 	char census[48];
++	unsigned long long cpu_s;
++	int cpu_ok;
+ };
+ static struct gta4l_deadline_sample gta4l_first_sample;
+ static int gta4l_first_sample_valid = 0;
+@@ -8391,6 +8394,9 @@
+ static int gta4l_proc_wait_class(const char *, unsigned *, int *,
+     unsigned *, unsigned *, char *, size_t, int *, int *);
+ static int gta4l_task_census(int, int, char *, size_t);
++static int gta4l_task_census_hints(int, int, char *, size_t, char *, size_t);
++static int gta4l_owner_cpu_seconds(int, int, unsigned long long *);
++extern int gta4l_thread_turnstile_owner(thread_t, unsigned int, thread_t *);
+ 
+ static void
+ gta4l_deadline_sample(thread_call_param_t p0 __unused,
+@@ -8415,11 +8421,17 @@
+ 	    sizeof(gta4l_first_sample.sb_service),
+ 	    &gta4l_first_sample.sb_owner_pid,
+ 	    &gta4l_first_sample.sb_owner_version);
++	gta4l_first_sample.cpu_ok = 0;
++	gta4l_first_sample.cpu_s = 0;
+ 	if (gta4l_first_sample.sb_owner_pid > 0) {
+-		gta4l_task_census(gta4l_first_sample.sb_owner_pid,
++		gta4l_first_sample.cpu_ok = gta4l_owner_cpu_seconds(
++		    gta4l_first_sample.sb_owner_pid,
++		    gta4l_first_sample.sb_owner_version,
++		    &gta4l_first_sample.cpu_s);
++		(void)gta4l_task_census_hints(gta4l_first_sample.sb_owner_pid,
+ 		    gta4l_first_sample.sb_owner_version,
+ 		    gta4l_first_sample.census,
+-		    sizeof(gta4l_first_sample.census));
++		    sizeof(gta4l_first_sample.census), NULL, 0);
+ 	}
+ 	(void)gta4l_proc_wait_class("backboardd",
+ 	    &gta4l_first_sample.bb_hint, &gta4l_first_sample.bb_wait,
+@@ -8543,6 +8555,57 @@
+ #define GTA4L_CENSUS_MAX 32
+ 
+ /*
++ * Board diagnostic (S5z10): CPU seconds of the state-2 owner process, from
++ * the kernel's own per-task recount totals (the same source task_info uses
++ * for TASK_ABSOLUTETIME_INFO).  Generation-checked process reference, no
++ * thread or port lock.  Returns 0 when the process is gone or reused.
++ */
++static int
++gta4l_owner_cpu_seconds(int pid, int version, unsigned long long *seconds)
++{
++	struct recount_times_mach times;
++	uint64_t ns = 0;
++	proc_t p;
++	task_t task;
++
++	*seconds = 0;
++	if (pid <= 1) {
++		return 0;
++	}
++	p = proc_find(pid);
++	if (p == PROC_NULL) {
++		return 0;
++	}
++	if (proc_pidversion(p) != version) {
++		proc_rele(p);
++		return 0;
++	}
++	task = proc_task(p);
++	if (task == TASK_NULL) {
++		proc_rele(p);
++		return 0;
++	}
++	times = recount_task_times(task);
++	proc_rele(p);
++	absolutetime_to_nanoseconds(times.rtm_user + times.rtm_system, &ns);
++	*seconds = ns / 1000000000ULL;
++	if (*seconds > 9999ULL) {
++		*seconds = 9999ULL;
++	}
++	return 1;
++}
++
++static void
++gta4l_format_cpu(int ok, unsigned long long seconds, char *out, size_t size)
++{
++	if (!ok) {
++		snprintf(out, size, "-");
++	} else {
++		snprintf(out, size, "%llu", seconds);
++	}
++}
++
++/*
+  * Board diagnostic (S5z9): at the final deadline sample, report why the
+  * threads of the state-2 owner are waiting, using block_hint values that
+  * gta4l_thread_wait_class() already reads under the thread lock.  Uses the
+@@ -8556,7 +8619,8 @@
+ #define GTA4L_HINT_BUCKETS 23   /* hints 0x00..0x14, not-waiting, invalid */
+ 
+ static int
+-gta4l_task_census_hints(int pid, int version, char *out, size_t size)
++gta4l_task_census_hints(int pid, int version, char *out, size_t size,
++    char *lo, size_t lo_size)
+ {
+ 	extern void gta4l_thread_wait_class(thread_t, unsigned *, int *,
+ 	    unsigned *, unsigned *, char *, size_t, int *, int *)
+@@ -8565,6 +8629,7 @@
+ 	    unsigned int, unsigned int *);
+ 	thread_t threads[GTA4L_CENSUS_MAX];
+ 	unsigned int buckets[GTA4L_HINT_BUCKETS];
++	int lo_done = 0;
+ 	unsigned int count, total = 0, i, emitted = 0, nonzero = 0;
+ 	size_t used;
+ 	int n;
+@@ -8575,6 +8640,9 @@
+ 		return 0;
+ 	}
+ 	out[0] = '\0';
++	if ((lo != NULL) && (lo_size != 0)) {
++		snprintf(lo, lo_size, "-");
++	}
+ 	if ((size < 41) || (pid <= 1)) {
+ 		return 0;
+ 	}
+@@ -8614,6 +8682,30 @@
+ 		} else {
+ 			buckets[22]++;
+ 		}
++		if (!lo_done && (lo != NULL) && (lo_size != 0) && (waiting == 1) &&
++		    ((hint == 0x0a) || (hint == 0x10)) &&
++		    (gta4l_thread_wait_class != NULL)) {
++			thread_t owner = THREAD_NULL;
++			int kind = gta4l_thread_turnstile_owner(threads[i], hint, &owner);
++
++			lo_done = 1;
++			if (kind == 1) {
++				unsigned int oh = 255, ocls = 0;
++				int ow = 9;
++				char oc = (get_threadtask(owner) == get_threadtask(threads[i])) ? 's' : 'f';
++
++				gta4l_thread_wait_class(owner, &oh, &ow, &ocls, NULL, NULL, 0, NULL, NULL);
++				snprintf(lo, lo_size, "%02x>%c%02x%c", hint, oc, oh & 0xff,
++				    (ow == 1) ? 'w' : 'n');
++				thread_deallocate(owner);
++			} else if (kind == 4) {
++				snprintf(lo, lo_size, "c");
++			} else {
++				char oc = (kind == 2) ? 'w' : ((kind == 3) ? 't' : ((kind == 5) ? 'n' : 'x'));
++
++				snprintf(lo, lo_size, "%02x>%c", hint, oc);
++			}
++		}
+ 		thread_deallocate(threads[i]);
+ 	}
+ 	n = snprintf(out, size, "%u:", total);
+@@ -8851,7 +8943,6 @@
+ 	char summary[192];
+ 	char abn4[48] = "none";
+ 	char top3[56] = "none/0";
+-	char objc[24] = "none/0";
+ 	char brk[360] = "none";
+ 	char dsp[608] = "off";
+ 	char pres[96] = "off";
+@@ -8861,6 +8952,10 @@
+ 	char m1[40] = "none";
+ 	char l0[48] = "none";
+ 	char census[48] = "none";
++	char lo[24] = "-";
++	char lc1[12] = "-", lc2[12] = "-";
++	unsigned long long cpu_now = 0;
++	int cpu_now_ok = 0;
+ 	int sb_owner_pid = 0;
+ 	int sb_owner_version = 0;
+ 	struct gta4l_deadline_sample now;
+@@ -8935,8 +9030,6 @@
+ 		    (unsigned long long)gta4l_sig_last_code);
+ 	}
+ 	gta4l_format_top3(top3, sizeof(top3));
+-	gta4l_leading_name(gta4l_objc_top, gta4l_objc_top_count, objc,
+-	    sizeof(objc));
+ 	gta4l_format_brk(brk, sizeof(brk));
+ 	snprintf(pres, sizeof(pres), "cd%d/la%d/cs%d/loc%d/ids%d/kbd%d",
+ 	    gta4l_proc_named("chronod") != 0,
+@@ -8982,7 +9075,9 @@
+ 		    &bb_hint, &bb_wait, &bb_class, NULL, NULL, 0, NULL, NULL);
+ 		if (sb_owner_pid > 0) {
+ 			gta4l_task_census_hints(sb_owner_pid, sb_owner_version,
+-			    census, sizeof(census));
++			    census, sizeof(census), lo, sizeof(lo));
++			cpu_now_ok = gta4l_owner_cpu_seconds(sb_owner_pid,
++			    sb_owner_version, &cpu_now);
+ 		}
+ 	} else {
+ 		sb_wait_valid = 0;
+@@ -9035,6 +9130,15 @@
+ 	alive_spring = gta4l_proc_named("SpringBoard");
+ 	alive_media = gta4l_proc_named("mediaserverd");
+ 
++	gta4l_format_cpu(gta4l_first_sample.cpu_ok, gta4l_first_sample.cpu_s,
++	    lc1, sizeof(lc1));
++	gta4l_format_cpu(cpu_now_ok, cpu_now, lc2, sizeof(lc2));
++	/* Only a same-generation pair is comparable; a changed owner is "g". */
++	if (gta4l_first_sample.cpu_ok && cpu_now_ok &&
++	    ((gta4l_first_sample.sb_owner_pid != sb_owner_pid) ||
++	    (gta4l_first_sample.sb_owner_version != sb_owner_version))) {
++		snprintf(lc2, sizeof(lc2), "g");
++	}
+ 	snprintf(buffer, size,
+ 	    "gta4l s5z9: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+@@ -9047,10 +9151,9 @@
+ 	    "m1=%s "
+ 	    "w=%s,%u/%d/%c l0=%s l=%s "
+ 	    "dsp=%s pres=%s "
+-	    "sb=%llu/%llu/%d/%d/%llx "
+ 	    "data=%llu/%llu "
+ 	    "%s "
+-	    "abn4=%s objc=%s tramp=%llu brk=%s",
++	    "abn4=%s lc=%s/%s lo=%s tramp=%llu brk=%s",
+ 	    boot,
+ 	    (unsigned long long)(up_ns / 1000000000ULL),
+ 	    (unsigned long long)(ready_ns / 1000000000ULL), name, pbin,
+@@ -9082,15 +9185,11 @@
+ 	    alive_media, m1,
+ 	    sbw, bb_hint, bb_wait, gta4l_wait_char(bb_class), l0, census,
+ 	    dsp, pres,
+-	    (unsigned long long)gta4l_sb_starts,
+-	    (unsigned long long)gta4l_sb_exits,
+-	    gta4l_sb_last_status, gta4l_sb_last_ns,
+-	    (unsigned long long)gta4l_sb_last_code,
+ 	    (unsigned long long)data_blocks,
+ 	    (unsigned long long)data_bfree,
+ 	    summary,
+-	    abn4, objc,
+-	    (unsigned long long)gta4l_tramp_aborts, brk);
++	    abn4, lc1, lc2, lo,
++	    (unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts), brk);
+ }
+ void gta4l_panic_suffix(char *, size_t);
+ void
+--- a/osfmk/kern/turnstile.c
++++ b/osfmk/kern/turnstile.c
+@@ -913,6 +913,87 @@
+ }
+ 
+ /*
++ * Board diagnostic (S5z11): name the inheritor of a turnstile-blocked thread
++ * that is still blocked on the hint the caller observed (user lock 0x0a or
++ * workloop sync wait 0x10).  The waiter's thread lock pins its turnstile and
++ * reads its hint and generation; it is released before the turnstile waitq
++ * lock is taken, then retaken under that waitq lock (waitq -> thread, as in
++ * thread_update_waiting_turnstile_priority_chain()).  The inheritor is read
++ * only if the waiter is still waiting on the same turnstile, at the same
++ * generation, with the same hint.  A thread owner is returned with a
++ * reference that the caller releases.  Returns:
++ *   0 not a turnstile wait with this hint at the first read
++ *   1 thread owner (*owner set)
++ *   2 workqueue inheritor
++ *   3 another turnstile
++ *   4 the wait changed between the two locked reads; inconclusive
++ *   5 turnstile has no inheritor
++ */
++int
++gta4l_thread_turnstile_owner(thread_t thread, unsigned int hint, thread_t *owner)
++{
++	struct turnstile *ts = TURNSTILE_NULL;
++	turnstile_inheritor_t inheritor;
++	turnstile_update_flags_t flags;
++	uint32_t gencount = 0;
++	int kind = 0;
++	spl_t s;
++
++	*owner = THREAD_NULL;
++	if (thread == THREAD_NULL) {
++		return 0;
++	}
++
++	s = splsched();
++	thread_lock(thread);
++	if (((thread->state & TH_WAIT) != 0) &&
++	    ((thread->state & TH_WAKING) == 0) &&
++	    ((unsigned int)thread->block_hint == hint) &&
++	    !waitq_is_null(thread->waitq) &&
++	    (waitq_type(thread->waitq) == WQT_TURNSTILE)) {
++		ts = waitq_to_turnstile(thread->waitq.wq_q);
++		gencount = turnstile_get_gencount(ts);
++		turnstile_reference(ts);
++	}
++	thread_unlock(thread);
++	if (ts == TURNSTILE_NULL) {
++		splx(s);
++		return 0;
++	}
++
++	waitq_lock(&ts->ts_waitq);
++	thread_lock(thread);
++	if ((gencount != turnstile_get_gencount(ts)) ||
++	    ((thread->state & TH_WAIT) == 0) ||
++	    ((thread->state & TH_WAKING) != 0) ||
++	    waitq_is_null(thread->waitq) ||
++	    (waitq_type(thread->waitq) != WQT_TURNSTILE) ||
++	    (waitq_to_turnstile(thread->waitq.wq_q) != ts) ||
++	    ((unsigned int)thread->block_hint != hint)) {
++		kind = 4;
++	} else {
++		inheritor = ts->ts_inheritor;
++		flags = ts->ts_inheritor_flags;
++		if ((flags & TURNSTILE_INHERITOR_THREAD) != 0 && inheritor != TURNSTILE_INHERITOR_NULL) {
++			kind = 1;
++			*owner = (thread_t)inheritor;
++			thread_reference(*owner);
++		} else if ((flags & TURNSTILE_INHERITOR_WORKQ) != 0) {
++			kind = 2;
++		} else if ((flags & TURNSTILE_INHERITOR_TURNSTILE) != 0) {
++			kind = 3;
++		} else {
++			kind = 5;
++		}
++	}
++	thread_unlock(thread);
++	waitq_unlock(&ts->ts_waitq);
++	splx(s);
++	turnstile_deallocate_safe(ts);
++	return kind;
++}
++
++/*
+  * Name: turnstile_destroy
+  *
+  * Description: Deallocates the turnstile.

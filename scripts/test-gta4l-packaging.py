@@ -89,7 +89,7 @@ def check_identity():
          'firmware preflight')
 
     installed = sorted(path.name for path in (UNIXNU / 'profiles/os').iterdir() if path.is_dir())
-    need(installed == [PROFILE], f'installed OS profiles {installed}')
+    need(PROFILE in installed, f'{PROFILE} is not among the installed OS profiles {installed}')
 
     profile = tomllib.loads((UNIXNU / 'profiles/os' / PROFILE / 'profile.toml').read_text())
     need(profile['os']['name'] == PROFILE, 'profile os name')

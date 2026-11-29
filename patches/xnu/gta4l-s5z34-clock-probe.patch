@@ -1,0 +1,67 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -10285,6 +10285,7 @@
+ 	extern volatile uint32_t armcpu_smp_step[8];
+ 	extern volatile uint32_t armcpu_smp_fail[8];
+ 	extern volatile uint32_t armcpu_core_timer[8];
++	extern volatile uint32_t armcpu_core_mhz[8];
+ 	extern volatile uint32_t armcpu_spi_ipi_base;
+ 	extern volatile uint32_t armcpu_sgi_probe_g1;
+ 	extern volatile uint32_t armcpu_gic_boot[8];
+@@ -10305,6 +10306,7 @@
+ 	uint64_t ctl = 0, cval = 0, cnt = 0;
+ 	long long overdue = 0, sb = -1, sw = -1, rt = -1;
+ 	unsigned pct = 0;
++	int written = 0;
+ 
+ 	/* ticks: user, system, idle, nice */
+ 	processor_cpu_load_info(current_processor(), ticks);
+@@ -10332,7 +10334,7 @@
+ 		rt = (long long)(native_legacy_first_retire_us / 1000000ULL);
+ 	}
+ 	armcpu_gic_sample();
+-	(void)snprintf(out, size,
++	written = snprintf(out, size,
+ 	    "gta4l s5z26: ti=%u n=%llu@%llus sgi=%llu/%llu spi=%llu/%u "
+ 	    "cl=%u%%/%llu tv=%llx/%lldms g=%x/%x/%x st=%lld/%lld/%lld "
+ 	    "x=%u/%u/%u v=%llu smp=%u/%u:%u%u%u%u%u%u%u%u "
+@@ -10366,6 +10368,30 @@
+ 	    (unsigned int)armcpu_core_timer[1],
+ 	    (unsigned int)armcpu_core_timer[2],
+ 	    (unsigned int)armcpu_core_timer[3]);
++	/* S5z34: the C5z32 c1 field only carries cores 1..3. A second line lists
++	 * every secondary timer count and the effective clock each core reported
++	 * from its PMU cycle counter (0 = the counter could not be enabled), so a
++	 * core that runs but never takes its timer is visible. Printing only. */
++	if ((written > 0) && ((size_t)written < size)) {
++		(void)snprintf(out + written, size - (size_t)written,
++		    "gta4l s5z34: c=%u/%u/%u/%u/%u/%u/%u "
++		    "mhz=%u/%u/%u/%u/%u/%u/%u/%u",
++		    (unsigned int)armcpu_core_timer[1],
++		    (unsigned int)armcpu_core_timer[2],
++		    (unsigned int)armcpu_core_timer[3],
++		    (unsigned int)armcpu_core_timer[4],
++		    (unsigned int)armcpu_core_timer[5],
++		    (unsigned int)armcpu_core_timer[6],
++		    (unsigned int)armcpu_core_timer[7],
++		    (unsigned int)armcpu_core_mhz[0],
++		    (unsigned int)armcpu_core_mhz[1],
++		    (unsigned int)armcpu_core_mhz[2],
++		    (unsigned int)armcpu_core_mhz[3],
++		    (unsigned int)armcpu_core_mhz[4],
++		    (unsigned int)armcpu_core_mhz[5],
++		    (unsigned int)armcpu_core_mhz[6],
++		    (unsigned int)armcpu_core_mhz[7]);
++	}
+ }
+ 
+ void gta4l_panic_suffix(char *, size_t);
+@@ -10382,7 +10408,7 @@
+ 	char line[1280];
+ 	char faults[704];
+ 	char probe[1280];
+-	char timer[320];
++	char timer[640];
+ 
+ 	gta4l_deadline_context = 1;
+ 	gta4l_build_summary(line, sizeof(line));

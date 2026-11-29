@@ -42,18 +42,18 @@ python3.11 - <<'PY'
 import struct
 from pathlib import Path
 data = Path('src/Mu-Silicium/Resources/DTBs/gta4l.dtb').read_bytes()
-Path('/tmp/opencode/gta4l-base.dtb').write_bytes(data[:struct.unpack_from('>I', data, 4)[0]])
+Path('$CACHE/gta4l-base.dtb').write_bytes(data[:struct.unpack_from('>I', data, 4)[0]])
 PY
-cp /tmp/opencode/gta4l-base.dtb /tmp/opencode/gta4l-boot.dtb
-fdtput -c /tmp/opencode/gta4l-boot.dtb /chosen/framebuffer@5c000000
-fdtput -t x /tmp/opencode/gta4l-boot.dtb /chosen/framebuffer@5c000000 reg 0x0 0x5c000000 0x0 0x00927c00
-fdtput -t i /tmp/opencode/gta4l-boot.dtb /chosen/framebuffer@5c000000 width 1200
-fdtput -t i /tmp/opencode/gta4l-boot.dtb /chosen/framebuffer@5c000000 height 2000
-fdtput -t i /tmp/opencode/gta4l-boot.dtb /chosen/framebuffer@5c000000 stride 4800
-fdtput -t s /tmp/opencode/gta4l-boot.dtb /chosen/framebuffer@5c000000 format a8r8g8b8
-fdtput -t x /tmp/opencode/gta4l-boot.dtb /chosen linux,initrd-start 0x0 0x41000000
-fdtput -t x /tmp/opencode/gta4l-boot.dtb /chosen linux,initrd-end 0x0 0x46000000
-sha256sum /tmp/opencode/gta4l-boot.dtb
+cp $CACHE/gta4l-base.dtb $CACHE/gta4l-boot.dtb
+fdtput -c $CACHE/gta4l-boot.dtb /chosen/framebuffer@5c000000
+fdtput -t x $CACHE/gta4l-boot.dtb /chosen/framebuffer@5c000000 reg 0x0 0x5c000000 0x0 0x00927c00
+fdtput -t i $CACHE/gta4l-boot.dtb /chosen/framebuffer@5c000000 width 1200
+fdtput -t i $CACHE/gta4l-boot.dtb /chosen/framebuffer@5c000000 height 2000
+fdtput -t i $CACHE/gta4l-boot.dtb /chosen/framebuffer@5c000000 stride 4800
+fdtput -t s $CACHE/gta4l-boot.dtb /chosen/framebuffer@5c000000 format a8r8g8b8
+fdtput -t x $CACHE/gta4l-boot.dtb /chosen linux,initrd-start 0x0 0x41000000
+fdtput -t x $CACHE/gta4l-boot.dtb /chosen linux,initrd-end 0x0 0x46000000
+sha256sum $CACHE/gta4l-boot.dtb
 ```
 
 The result is byte-identical to `boot-dtb-v5.bin`

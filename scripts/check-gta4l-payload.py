@@ -7,6 +7,7 @@ matching memory-map placeholder and that a packed placeholder is used only for
 a DBRDISK1 ramdisk. It also requires exactly one board diagnostic argument.
 """
 import argparse
+import os
 import json
 import struct
 import subprocess
@@ -15,8 +16,10 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]
-EVIDENCE = REPO / 'out/gta4l/ram-root-sdhci-host-init-evidence'
+# Optional retained fixtures from the bring-up, for the self-test only.
+LEGACY = os.environ.get('GTA4L_LEGACY_EVIDENCE')
+EVIDENCE = (Path(LEGACY) / 'ram-root-sdhci-host-init-evidence' if LEGACY
+            else Path('/nonexistent'))
 PAYLOAD_DIR = '::/EFI/UniXNU/Payloads'
 ADT_MEMBER = PAYLOAD_DIR + '/kernel.macho.adt'
 TOML_MEMBER = '::/EFI/UniXNU/unixnu.toml'
@@ -886,7 +889,8 @@ def main():
         bad = EVIDENCE / 'payload.img'
         fixed = EVIDENCE / 'payload-v2.img'
         if not bad.is_file() or not fixed.is_file():
-            print('SKIP: retained failed/corrected payloads are not present')
+            print('SKIP: retained failed/corrected payloads are not present '
+                  '(set GTA4L_LEGACY_EVIDENCE)')
             return 0
         bad_result = check(bad, 'host-init')
         assert not bad_result['pass'], 'failed payload unexpectedly passed'

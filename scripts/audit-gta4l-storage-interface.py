@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Qualify the gta4l storage ABI on Linux/QEMU.
 
-This is the Linux/QEMU qualification path from
-``docs/gta4l-storage-publication-design.md`` section 2.2.1.  It does not link
+This is the Linux/QEMU qualification path from section 2.2.1 of
+``docs/gta4l-storage-publication-design.md`` (archived at the tag
+``archive/bringup-history-20261129``; usage in ``docs/building.md``).  It does not link
 or run the block driver.  It produces, for the actual prelinked gta4l
 candidate:
 
@@ -29,12 +30,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKSPACE = ROOT.parents[1]
-UNIXNU = WORKSPACE / "src" / "UniXNU"
+# Side-by-side checkouts: UniXNU/, UniXNU-gta4l/ and Mu-Silicium/.
+UNIXNU = ROOT.parent / "UniXNU"
 PROFILE = "ipados-17.7.11-21H461"
 KERNEL = UNIXNU / "out" / "gta4l" / PROFILE / "gta4l" / "kernel" / "kernel.macho"
 TREE = UNIXNU / "out" / "gta4l" / PROFILE / "gta4l" / "tree"
-FEED = UNIXNU / "out" / "feeds" / "IOStorageFamily-67f9003c"
+FEED = TREE / "refer" / "IOStorageFamily"
 COMPILE_RECORD = TREE / "build" / "xnu" / "ios-obj" / "DEVELOPMENT_ARM64_BCM2837" / \
     "iokit" / "DEVELOPMENT" / "IOPlatformExpert.cpo.json"
 METACLASS_OBJECT = TREE / "build" / "xnu" / "ios-obj" / "DEVELOPMENT_ARM64_BCM2837" / \
@@ -44,9 +45,9 @@ SDK_HEADER = UNIXNU / "scripts" / "linux" / "TargetConditionals.h"
 AUDIT = UNIXNU / "scripts" / "audit-storage-interface.py"
 GDB_STOP = UNIXNU / "scripts" / "qemu-entry" / "gdb-stop.py"
 QEMU_SMOKE = ROOT / "scripts" / "qemu-smoke.py"
-UNIXNU_EFI = WORKSPACE / "out" / "gta4l" / "package" / "Build" / "Out" / \
-    "AARCH64-DEBUG" / "UniXNU.efi"
-DARWINBOOT = WORKSPACE / "src" / "Mu-Silicium" / "Build" / "gta4lPkg" / \
+UNIXNU_EFI = UNIXNU / "out" / "gta4l" / PROFILE / "gta4l" / "package" / "Build" / \
+    "Out" / "AARCH64-DEBUG" / "UniXNU.efi"
+DARWINBOOT = ROOT.parent / "Mu-Silicium" / "Build" / "gta4lPkg" / \
     "DEBUG_CLANGPDB" / "AARCH64" / "DarwinBoot.efi"
 BASE_ESP = UNIXNU / "package" / "UniXNUPkg" / "Test" / "Qemu" / "esp"
 DEFAULT_ARGS = "-v serial=3 debug=0x14e keepsym=1 sheng-pmgr=2"

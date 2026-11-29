@@ -13,7 +13,7 @@ stated), **[U]** unknown.
 
 | Input | Use |
 | --- | --- |
-| `/tmp/opencode/linux-verify/{board,sm6115,pm6125,pmi632}.dts*` | Pinned mainline board and SoC wiring `[S]` |
+| `$CACHE/linux-verify/{board,sm6115,pm6125,pmi632}.dts*` | Pinned mainline board and SoC wiring `[S]` |
 | `qcom_smd-regulator.c`, `rpmpd.c`, `regulator-core.c` (`core.c`), `sdhci-msm.c`, `opp-core.c`, `icc-core.c`, `icc-rpm.c` | Pinned RPM, power-domain, regulator and interconnect behaviour `[S]` |
 | `device-dump/private/gta4l-dump/live.dts` | Captured vendor DT; post-unlock, not authenticated stock `[S]` |
 | `device-dump/private/gta4l-dump/partitions/{rpm,xbl}.img` | Firmware images present but not fully analysed `[S]` |

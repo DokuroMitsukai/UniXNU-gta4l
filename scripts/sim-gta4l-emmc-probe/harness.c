@@ -1590,6 +1590,10 @@ gta4l_emmc_probe_test_read32(uint32_t space, uint32_t offset)
 			uint32_t value = sim_load(sdhci,
 			    GTA4L_EMMC_REG_PRESENT_STATE, 4u);
 
+			/* The real controller reports DAT[3:0] high while the
+			 * card is idle; DAT0 goes low only while it drives
+			 * busy. */
+			value |= GTA4L_EMMC_PRESENT_DAT0;
 			if (buffer_ready != 0) {
 				value |=
 				    GTA4L_EMMC_PRESENT_BUFFER_READ_READY;
@@ -1598,6 +1602,7 @@ gta4l_emmc_probe_test_read32(uint32_t space, uint32_t offset)
 			    (cmd_count == 3u)) {
 				value |= GTA4L_EMMC_PRESENT_CMD_INHIBIT |
 				    GTA4L_EMMC_PRESENT_DAT_INHIBIT;
+				value &= ~GTA4L_EMMC_PRESENT_DAT0;
 			}
 			return value;
 		}
@@ -4688,7 +4693,7 @@ main(int argc, char **argv)
 		check(strstr(panic_message, "rc=-8") != NULL,
 		    "the CMD2 CRC report does not name the CRC error");
 		check(strstr(panic_message,
-		    "fail=1/2/0/00000209/0002/8000/00000000/8") != NULL,
+		    "fail=1/2/0/00000209/0002/8000/00100000/8") != NULL,
 		    "the report does not name the failed CMD2");
 		check(strstr(panic_message,
 		    "rsp=11111111,22222222,33333333,44444444") != NULL,
@@ -4801,7 +4806,7 @@ main(int argc, char **argv)
 		    "the timeout capture does not carry the CMD3 index and "
 		    "raw response");
 		check(strstr(panic_message,
-		    "c3p=1/0000/0000/00000000/0033/07ff") != NULL,
+		    "c3p=1/0000/0000/00100000/0033/07ff") != NULL,
 		    "the report did not capture the pre-CMD3 state");
 		check(strstr(panic_message,
 		    "c2=1/0001/0000/05f46619,4d420090,44583638,00150100")
@@ -4819,12 +4824,12 @@ main(int argc, char **argv)
 		    "after the loop");
 		if (strcmp(scenario, "cmd3-no-cc") == 0) {
 			check(strstr(panic_message,
-			    "fail=1/3/65536/0000031a/0000/0000/00000000/9")
+			    "fail=1/3/65536/0000031a/0000/0000/00100000/9")
 			    != NULL,
 			    "the timed-out CMD3 report has a completion bit");
 		} else {
 			check(strstr(panic_message,
-			    "fail=1/3/65536/0000031a/0000/0001/00000000/9")
+			    "fail=1/3/65536/0000031a/0000/0001/00100000/9")
 			    != NULL,
 			    "the fresh post-timeout sample lost the late "
 			    "completion");
@@ -4837,7 +4842,7 @@ main(int argc, char **argv)
 		check(strstr(panic_message, "rc=-7") != NULL,
 		    "the CMD9 timeout report does not name the timeout");
 		check(strstr(panic_message,
-		    "fail=1/9/65536/00000909/0000/0000/00000000/10") != NULL,
+		    "fail=1/9/65536/00000909/0000/0000/00100000/10") != NULL,
 		    "the report does not name the timed-out CMD9");
 		check(strstr(panic_message,
 		    "c3t=1/9/0909/00010000/1/"
@@ -4847,7 +4852,7 @@ main(int argc, char **argv)
 		    "c3l=1/3/0001/0001/1/0000000000000000/1000000") != NULL,
 		    "the report lost the successful CMD3 poll history");
 		check(strstr(panic_message,
-		    "c3p=1/0000/0000/00000000/0033/07ff") != NULL,
+		    "c3p=1/0000/0000/00100000/0033/07ff") != NULL,
 		    "the report did not capture the pre-CMD3 state");
 		check(strstr(panic_message,
 		    "c2=1/0001/0000/05f46619,4d420090,44583638,00150100")
@@ -4865,7 +4870,7 @@ main(int argc, char **argv)
 		check(panicked == 1, "a block 0 data CRC did not panic");
 		check(strstr(panic_message,
 		    "GTA4L-EMMC PROBE FAILED: block 0 read rc=-12 step=15 "
-		    "fail=1/17/0/0000113a/0020/0000/00000000/15") != NULL,
+		    "fail=1/17/0/0000113a/0020/0000/00100000/15") != NULL,
 		    "the block 0 data-CRC report lost the failure record");
 		check(strstr(panic_message, "GTA4L-EMMC PROBE REPORT") == NULL,
 		    "a failed block 0 read still emitted the success report");
@@ -4881,7 +4886,7 @@ main(int argc, char **argv)
 		check(panicked == 1, "a block 1 data timeout did not panic");
 		check(strstr(panic_message,
 		    "GTA4L-EMMC PROBE FAILED: block 1 read rc=-11 step=15 "
-		    "fail=1/17/1/0000113a/0010/0000/00000000/15") != NULL,
+		    "fail=1/17/1/0000113a/0010/0000/00100000/15") != NULL,
 		    "the block 1 data-timeout report lost the failure record");
 		check(strstr(panic_message, "GTA4L-EMMC PROBE REPORT") == NULL,
 		    "a failed block 1 read still emitted the success report");
@@ -4901,7 +4906,7 @@ main(int argc, char **argv)
 		    "the maximum-width failure report does not name the "
 		    "timeout");
 		check(strstr(panic_message,
-		    "fail=1/7/65536/0000071b/0000/0020/00000000/11")
+		    "fail=1/7/65536/0000071b/0000/0020/00100000/11")
 		    != NULL,
 		    "the maximum-width failure report does not name the "
 		    "overflow timeout");
@@ -4920,7 +4925,7 @@ main(int argc, char **argv)
 		    "0000000000000000") != NULL,
 		    "the maximum-width failure report claims a completion");
 		check(strstr(panic_message,
-		    "c7t=1/0020/0000/00000000/0000071b/00010000/"
+		    "c7t=1/0020/0000/00100000/0000071b/00010000/"
 		    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 		    "the maximum-width failure report lost the terminal state");
 		check(strstr(panic_message,
@@ -5351,7 +5356,7 @@ main(int argc, char **argv)
 		    != NULL,
 		    "the success report lost the CMD2 capture");
 		check(strstr(panic_message,
-		    "c3p=1/0000/0000/00000000/0033/07ff") != NULL,
+		    "c3p=1/0000/0000/00100000/0033/07ff") != NULL,
 		    "the success report lost the pre-CMD3 capture");
 		check(strstr(panic_message,
 		    "c3t=0/0/0000/00000000/0/"
@@ -5394,7 +5399,7 @@ main(int argc, char **argv)
 		    "the maximum-width success report lost the last-iteration "
 		    "completion");
 		check(strstr(panic_message,
-		    "c7t=1/0023/0000/00000000/0000071b/00010000/"
+		    "c7t=1/0023/0000/00100000/0000071b/00010000/"
 		    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 		    "the maximum-width success report lost the terminal state");
 		check(strstr(panic_message,
@@ -5468,7 +5473,7 @@ main(int argc, char **argv)
 		    "the maximum-width probe report lost the last-iteration "
 		    "completion");
 		check(strstr(panic_message,
-		    "c7t=1/0023/0000/00000000/0000071b/00010000/"
+		    "c7t=1/0023/0000/00100000/0000071b/00010000/"
 		    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 		    "the maximum-width probe report lost the terminal state");
 		check(strstr(panic_message,
@@ -5567,7 +5572,7 @@ main(int argc, char **argv)
 	} else if (strcmp(scenario, "probe-array-crc") == 0) {
 		check(strstr(panic_message,
 		    "GTA4L-EMMC PROBE FAILED: array read lba=2 rc=-12 "
-		    "step=16 fail=1/17/2/0000113a/0020/0000/00000000/16")
+		    "step=16 fail=1/17/2/0000113a/0020/0000/00100000/16")
 		    != NULL,
 		    "the array data-CRC report lost the failure record");
 		check(strstr(panic_message, "GTA4L-EMMC PROBE REPORT") == NULL,
@@ -5577,7 +5582,7 @@ main(int argc, char **argv)
 	} else if (strcmp(scenario, "probe-mid-loop-error") == 0) {
 		check(strstr(panic_message,
 		    "GTA4L-EMMC PROBE FAILED: array read lba=7 rc=-11 "
-		    "step=16 fail=1/17/7/0000113a/0010/0000/00000000/16")
+		    "step=16 fail=1/17/7/0000113a/0010/0000/00100000/16")
 		    != NULL,
 		    "the mid-loop timeout report lost the failure record");
 		check(cmd_count == 16u,
@@ -5585,7 +5590,7 @@ main(int argc, char **argv)
 	} else if (strcmp(scenario, "probe-last-error") == 0) {
 		check(strstr(panic_message,
 		    "GTA4L-EMMC PROBE FAILED: last read lba=61071359 rc=-12 "
-		    "step=18 fail=1/17/61071359/0000113a/0020/0000/00000000/18")
+		    "step=18 fail=1/17/61071359/0000113a/0020/0000/00100000/18")
 		    != NULL,
 		    "the last-sector report lost the failure record");
 		check(cmd_count == 33u,
@@ -5844,7 +5849,7 @@ main(int argc, char **argv)
 		    "s=0/2/2/2/0/0/0003/0000/00000900 "
 		    "l=-11/21/3/3/0/0/0003/0000/00000900 "
 		    "rec=0/0/0/0/0/0/0/0 "
-		    "fail=1/18/2/0000123a/0010/0001/00000000/19") != NULL,
+		    "fail=1/18/2/0000123a/0010/0001/00100000/19") != NULL,
 		    "the mid-CMD18 failure report lost the block ordinal, the "
 		    "stop result or the terminal record");
 		check(strstr(panic_message, "GTA4L-EMMC PROBE REPORT") == NULL,
@@ -5861,7 +5866,7 @@ main(int argc, char **argv)
 		    "s=-7/2/2/2/0/-7/0001/0000/00000900 "
 		    "l=0/0/0/0/0/0/0000/0000/00000000 "
 		    "rec=0/0/0/0/0/0/0/0 "
-		    "fail=1/12/0/00000c1b/0000/0001/00000000/19") != NULL,
+		    "fail=1/12/0/00000c1b/0000/0001/00100000/19") != NULL,
 		    "the CMD12 timeout report lost the stop capture or the "
 		    "terminal record");
 		check(strstr(panic_message, "GTA4L-EMMC PROBE REPORT") == NULL,
@@ -5929,7 +5934,7 @@ main(int argc, char **argv)
 		    "s=-12/2/2/2/0/0/0003/0000/00000900 "
 		    "l=0/0/0/0/0/0/0000/0000/00000000 "
 		    "rec=0/0/0/0/0/0/0/0 "
-		    "fail=1/18/2/0000123a/0020/0001/00000000/19") != NULL,
+		    "fail=1/18/2/0000123a/0020/0001/00100000/19") != NULL,
 		    "the drain-window error report lost the error result or "
 		    "the terminal record");
 		check(strstr(panic_message, "GTA4L-EMMC PROBE REPORT") == NULL,
@@ -5946,7 +5951,7 @@ main(int argc, char **argv)
 		    "s=-11/2/2/2/0/0/0003/0000/00000900 "
 		    "l=0/0/0/0/0/0/0000/0000/00000000 "
 		    "rec=0/0/0/0/0/0/0/0 "
-		    "fail=1/18/2/0000123a/0000/0001/00000000/19") != NULL,
+		    "fail=1/18/2/0000123a/0000/0001/00100000/19") != NULL,
 		    "the exhausted drain report lost the error result or the "
 		    "terminal record");
 		check(strstr(panic_message, "GTA4L-EMMC PROBE REPORT") == NULL,
@@ -7513,7 +7518,7 @@ main(int argc, char **argv)
 		    "GTA4L-EMMC H13 REPORT: rc=-12 stop=17") != NULL,
 		    "the H13 write CRC does not keep stop 17");
 		check(strstr(panic_message,
-		    "H13 W wrc=-12 err=0020 nrm=0000 pst=00000000") != NULL,
+		    "H13 W wrc=-12 err=0020 nrm=0000 pst=00100000") != NULL,
 		    "the H13 write CRC lost the terminal write tuple");
 		check(strstr(panic_message,
 		    "H13 RST rc=0 wr=04 rb=00 it=1") != NULL,
@@ -7530,7 +7535,7 @@ main(int argc, char **argv)
 		    "H13 W wrc=0 err=0000 nrm=0000 pst=00000000") != NULL,
 		    "the H13 non-wedge write lost the clean completion");
 		check(strstr(panic_message,
-		    "H13 RST rc=0 wr=04 rb=00 it=1 pst=00000000 dinh=0")
+		    "H13 RST rc=0 wr=04 rb=00 it=1 pst=00100000 dinh=0")
 		    != NULL,
 		    "the H13 non-wedge write lost the clean reset");
 		check(strstr(panic_message,
@@ -7768,7 +7773,7 @@ main(int argc, char **argv)
 		    "GTA4L-EMMC H14 REPORT: rc=-12 stop=17") != NULL,
 		    "the H14 write CRC does not keep stop 17");
 		check(strstr(panic_message,
-		    "H14 W wrc=-12 err=0020 nrm=0000 pst=00000000") != NULL,
+		    "H14 W wrc=-12 err=0020 nrm=0000 pst=00100000") != NULL,
 		    "the H14 write CRC lost the terminal write tuple");
 		check(strstr(panic_message,
 		    "H14 RST rc=0 wr=04 rb=00 it=1") != NULL,
@@ -7789,12 +7794,12 @@ main(int argc, char **argv)
 		    "H14 W wrc=0 err=0000 nrm=0000 pst=00000000") != NULL,
 		    "the H14 non-wedge write lost the clean completion");
 		check(strstr(panic_message,
-		    "H14 RST rc=0 wr=04 rb=00 it=1 pst=00000000 dinh=0")
+		    "H14 RST rc=0 wr=04 rb=00 it=1 pst=00100000 dinh=0")
 		    != NULL,
 		    "the H14 non-wedge write lost the clean reset");
 		check(strstr(panic_message,
 		    "H14 C12 rc=0 r1=00000900 err=0000 nrm=0003 "
-		    "pst=00000000") != NULL,
+		    "pst=00100000") != NULL,
 		    "the H14 non-wedge write lost the clean CMD12");
 		check(strstr(panic_message,
 		    "H14 T trc=0 tw=00000040 te=00000040") != NULL,
@@ -8020,7 +8025,7 @@ main(int argc, char **argv)
 		    "the R1 line lost the timeout or enable readback");
 		check(strstr(panic_message,
 		    "DTO E1 n=8 rc=-11 "
-		    "fail=1/18/2/0000123a/0010/0001/00000000/22") != NULL,
+		    "fail=1/18/2/0000123a/0010/0001/00100000/22") != NULL,
 		    "the E1 line lost the latched data-timeout record");
 		check(strstr(panic_message,
 		    "DTO E1S mb=3 sr=0/1/1 dr=0/0/0/0") != NULL,
@@ -8074,7 +8079,7 @@ main(int argc, char **argv)
 		    "the failed recovery row does not name the read error");
 		check(strstr(panic_message,
 		    "DTO E1 n=8 rc=-11 "
-		    "fail=1/18/2/0000123a/0010/0001/00000000/22") != NULL,
+		    "fail=1/18/2/0000123a/0010/0001/00100000/22") != NULL,
 		    "the failed recovery row lost the E1 data-timeout record");
 		check(strstr(panic_message, "DTO Q rc=-12") != NULL,
 		    "the failed recovery read was not recorded");
@@ -8083,7 +8088,7 @@ main(int argc, char **argv)
 		    "trc=0 hc=00") != NULL,
 		    "the failed recovery row still ran the CMD19 experiment");
 		check(strstr(panic_message,
-		    "DTO FAIL fail=1/17/0/0000113a/0020/0000/00000000/22")
+		    "DTO FAIL fail=1/17/0/0000113a/0020/0000/00100000/22")
 		    != NULL,
 		    "the terminal record lost the recovery-read tuple");
 		check(cmd_count == 36u,
@@ -8778,7 +8783,7 @@ main(int argc, char **argv)
 		    != NULL,
 		    "the report lost the successful CMD3 poll history");
 		check(strstr(panic_message,
-		    "c3p=1/0000/0000/00000000/0033/07ff") != NULL,
+		    "c3p=1/0000/0000/00100000/0033/07ff") != NULL,
 		    "the report did not capture the pre-CMD3 state");
 		check(strstr(panic_message,
 		    "c2=1/0001/0000/05f46619,4d420090,44583638,00150100")
@@ -8790,7 +8795,7 @@ main(int argc, char **argv)
 		    "the report does not carry the capture format and "
 		    "HOST_VERSION");
 		check(strstr(panic_message,
-		    "c7p=1/0000/0000/00000000/0033/07ff/"
+		    "c7p=1/0000/0000/00100000/0033/07ff/"
 		    "ef8e4040,fff6dbff,320f5903,00d02701") != NULL,
 		    "the report did not capture the pre-CMD7 state");
 		check(bad_command_format == 0,
@@ -8804,7 +8809,7 @@ main(int argc, char **argv)
 		    "the failing command was not CMD7");
 		if (strcmp(scenario, "cmd7-busy-error") == 0) {
 			check(strstr(panic_message,
-			    "fail=1/7/65536/0000071b/0001/0003/00000000/11")
+			    "fail=1/7/65536/0000071b/0001/0003/00100000/11")
 			    != NULL,
 			    "the report does not name the busy-phase error");
 			check(strstr(panic_message,
@@ -8816,7 +8821,7 @@ main(int argc, char **argv)
 			    "0000000000000000") != NULL,
 			    "the busy-phase error lost the observed CC");
 			check(strstr(panic_message,
-			    "c7t=1/0003/0001/00000000/0000071b/00010000/"
+			    "c7t=1/0003/0001/00100000/0000071b/00010000/"
 			    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 			    "the terminal sample lost the busy-phase error");
 			check(strstr(panic_message,
@@ -8825,7 +8830,7 @@ main(int argc, char **argv)
 			    "the trace lost the busy-phase error");
 		} else if (strcmp(scenario, "cmd7-trace-overflow") == 0) {
 			check(strstr(panic_message,
-			    "fail=1/7/65536/0000071b/0000/0020/00000000/11")
+			    "fail=1/7/65536/0000071b/0000/0020/00100000/11")
 			    != NULL,
 			    "the report does not name the overflow timeout");
 			check(strstr(panic_message,
@@ -8837,7 +8842,7 @@ main(int argc, char **argv)
 			    "0000000000000000") != NULL,
 			    "the overflow run claims a completion");
 			check(strstr(panic_message,
-			    "c7t=1/0020/0000/00000000/0000071b/00010000/"
+			    "c7t=1/0020/0000/00100000/0000071b/00010000/"
 			    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 			    "the overflow terminal state mismatch");
 			check(strstr(panic_message,
@@ -8850,7 +8855,7 @@ main(int argc, char **argv)
 		} else if ((strcmp(scenario, "cmd7-tc-only") == 0) ||
 		    (strcmp(scenario, "cmd7-fresh-window") == 0)) {
 			check(strstr(panic_message,
-			    "fail=1/7/65536/0000071b/0000/0002/00000000/11")
+			    "fail=1/7/65536/0000071b/0000/0002/00100000/11")
 			    != NULL,
 			    "the report does not name the TC-only timeout");
 			check(strstr(panic_message,
@@ -8869,7 +8874,7 @@ main(int argc, char **argv)
 			    "the TC-only run read the response before CC");
 			if (strcmp(scenario, "cmd7-fresh-window") == 0) {
 				check(strstr(panic_message,
-				    "c7t=1/0002/0000/00000000/0000071b/"
+				    "c7t=1/0002/0000/00100000/0000071b/"
 				    "00010000/40400cf6,dbffef0f,5903ff00,"
 				    "00070000") != NULL,
 				    "the report did not capture the fresh "
@@ -8881,7 +8886,7 @@ main(int argc, char **argv)
 				    "window");
 			} else {
 				check(strstr(panic_message,
-				    "c7t=1/0002/0000/00000000/0000071b/"
+				    "c7t=1/0002/0000/00100000/0000071b/"
 				    "00010000/ef8e4040,fff6dbff,320f5903,"
 				    "00d02701") != NULL,
 				    "the report did not retain the unchanged "
@@ -8889,7 +8894,7 @@ main(int argc, char **argv)
 			}
 		} else if (strcmp(scenario, "cmd7-cc-only") == 0) {
 			check(strstr(panic_message,
-			    "fail=1/7/65536/0000071b/0000/0001/00000000/11")
+			    "fail=1/7/65536/0000071b/0000/0001/00100000/11")
 			    != NULL,
 			    "the report does not name the CC-only timeout");
 			check(strstr(panic_message,
@@ -8901,7 +8906,7 @@ main(int argc, char **argv)
 			    "0000000000000000") != NULL,
 			    "the CC-only capture lost the observed CC");
 			check(strstr(panic_message,
-			    "c7t=1/0001/0000/00000000/0000071b/00010000/"
+			    "c7t=1/0001/0000/00100000/0000071b/00010000/"
 			    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 			    "the CC-only terminal state mismatch");
 			check(strstr(panic_message,
@@ -8910,7 +8915,7 @@ main(int argc, char **argv)
 			    "the CC-only trace mismatch");
 		} else if (strcmp(scenario, "cmd7-terminal-error") == 0) {
 			check(strstr(panic_message,
-			    "fail=1/7/65536/0000071b/0001/0003/00000000/11")
+			    "fail=1/7/65536/0000071b/0001/0003/00100000/11")
 			    != NULL,
 			    "the report does not name the terminal-read "
 			    "error");
@@ -8924,7 +8929,7 @@ main(int argc, char **argv)
 			    "the terminal-read error completion history "
 			    "mismatch");
 			check(strstr(panic_message,
-			    "c7t=1/0003/0000/00000000/0000071b/00010000/"
+			    "c7t=1/0003/0000/00100000/0000071b/00010000/"
 			    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 			    "the terminal capture saw the error too early");
 			check(strstr(panic_message,
@@ -8935,7 +8940,7 @@ main(int argc, char **argv)
 			    "the terminal-read error never became due");
 		} else {
 			check(strstr(panic_message,
-			    "fail=1/7/65536/0000071b/0001/0003/00000000/11")
+			    "fail=1/7/65536/0000071b/0001/0003/00100000/11")
 			    != NULL,
 			    "the report does not name the late busy-phase "
 			    "error");
@@ -8948,7 +8953,7 @@ main(int argc, char **argv)
 			    "0000000000000000") != NULL,
 			    "the late-error completion history mismatch");
 			check(strstr(panic_message,
-			    "c7t=1/0003/0001/00000000/0000071b/00010000/"
+			    "c7t=1/0003/0001/00100000/0000071b/00010000/"
 			    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 			    "the success report lost the late busy-phase "
 			    "error");
@@ -8978,7 +8983,7 @@ main(int argc, char **argv)
 		    "00000000,00000000,00000000,00000000") != NULL,
 		    "the success report invented a timeout capture");
 		check(strstr(panic_message,
-		    "c7p=1/0000/0000/00000000/0033/07ff/"
+		    "c7p=1/0000/0000/00100000/0033/07ff/"
 		    "ef8e4040,fff6dbff,320f5903,00d02701") != NULL,
 		    "the success report did not capture the pre-CMD7 state");
 		check(bad_command_format == 0,
@@ -9004,7 +9009,7 @@ main(int argc, char **argv)
 			    "0:0000:0000,0:0000:0000") != NULL,
 			    "the TC-then-CC trace mismatch");
 			check(strstr(panic_message,
-			    "c7t=1/0003/0000/00000000/0000071b/00010000/"
+			    "c7t=1/0003/0000/00100000/0000071b/00010000/"
 			    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 			    "the TC-then-CC terminal state mismatch");
 		} else if (strcmp(scenario, "cmd7-simultaneous") == 0) {
@@ -9021,7 +9026,7 @@ main(int argc, char **argv)
 			    "0:0000:0000,0:0000:0000") != NULL,
 			    "the simultaneous trace mismatch");
 			check(strstr(panic_message,
-			    "c7t=1/0003/0000/00000000/0000071b/00010000/"
+			    "c7t=1/0003/0000/00100000/0000071b/00010000/"
 			    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 			    "the simultaneous terminal state mismatch");
 		} else if (strcmp(scenario, "cmd7-cc-then-tc") == 0) {
@@ -9038,7 +9043,7 @@ main(int argc, char **argv)
 			    "0:0000:0000,0:0000:0000") != NULL,
 			    "the CC-then-TC trace mismatch");
 			check(strstr(panic_message,
-			    "c7t=1/0003/0000/00000000/0000071b/00010000/"
+			    "c7t=1/0003/0000/00100000/0000071b/00010000/"
 			    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 			    "the CC-then-TC terminal state mismatch");
 		} else if (strcmp(scenario, "cmd7-last-poll") == 0) {
@@ -9055,7 +9060,7 @@ main(int argc, char **argv)
 			    "0:0000:0000,0:0000:0000") != NULL,
 			    "the last-poll trace mismatch");
 			check(strstr(panic_message,
-			    "c7t=1/0003/0000/00000000/0000071b/00010000/"
+			    "c7t=1/0003/0000/00100000/0000071b/00010000/"
 			    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 			    "the last-poll terminal state mismatch");
 		} else {
@@ -9072,7 +9077,7 @@ main(int argc, char **argv)
 			    "0:0000:0000,0:0000:0000") != NULL,
 			    "the success trace mismatch");
 			check(strstr(panic_message,
-			    "c7t=1/0003/0000/00000000/0000071b/00010000/"
+			    "c7t=1/0003/0000/00100000/0000071b/00010000/"
 			    "00000900,fff6dbff,320f5903,00d02701") != NULL,
 			    "the success report lost the terminal CMD7 state");
 		}

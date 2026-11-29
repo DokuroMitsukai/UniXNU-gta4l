@@ -109,6 +109,42 @@ fixture_media_read(IOMedia *media, UInt64 byteStart,
 }
 
 static IOReturn
+fixture_owner_read_into(IOService *owner, uint8_t *dest,
+    uint32_t destBytes, UInt64 blockNumber, uint32_t nblks,
+    IOReturn *status, UInt64 *actual)
+{
+	uint64_t offset = blockNumber * GTA4L_EMMC_BLOCK_BYTES;
+	uint64_t bytes = nblks * GTA4L_EMMC_BLOCK_BYTES;
+
+	(void)owner;
+	g_owner_calls++;
+	if (dest == nullptr || status == nullptr || actual == nullptr ||
+	    (bytes > destBytes)) {
+		return kIOReturnBadArgument;
+	}
+	*status = kIOReturnSuccess;
+	*actual = 0;
+	if ((g_owner_fail_at != 0u) && (g_owner_calls == g_owner_fail_at)) {
+		*status = kIOReturnIOError;
+		return kIOReturnSuccess;
+	}
+	if ((g_owner_short_at != 0u) && (g_owner_calls == g_owner_short_at)) {
+		*actual = bytes - 1u;
+		return kIOReturnSuccess;
+	}
+	if (g_owner_skip_completion != 0) {
+		return kIOReturnSuccess;
+	}
+	if ((offset + bytes) > g_fixture.image.size()) {
+		*status = kIOReturnBadArgument;
+		return kIOReturnSuccess;
+	}
+	memcpy(dest, g_fixture.image.data() + offset, bytes);
+	*actual = bytes;
+	return kIOReturnSuccess;
+}
+
+static IOReturn
 fixture_owner_read(IOService *owner, IOMemoryDescriptor *buffer,
     UInt64 blockNumber, UInt64 nblks, IOStorageCompletion *completion)
 {
@@ -163,6 +199,7 @@ reset_hooks(void)
 	memset(&g_completion, 0, sizeof(g_completion));
 	gta4l_test_media_read_hook = fixture_media_read;
 	gta4l_test_owner_read_hook = fixture_owner_read;
+	gta4l_test_owner_read_into_hook = fixture_owner_read_into;
 }
 
 static void
@@ -364,6 +401,36 @@ scenario_load_and_read(void)
 	    g_fixture.os_offset + last_block * GTA4L_EMMC_BLOCK_BYTES) == 0);
 	CHECK(expect_read(g_window_systemos, 0u, 8u,
 	    g_fixture.systemos_offset) == 0);
+	return 0;
+}
+
+static int
+scenario_copy_bounds_clobber(void)
+{
+	uint8_t buffer[GTA4L_EMMC_BLOCK_BYTES];
+	IOReturn returned = kIOReturnError;
+	IOReturn completed = kIOReturnError;
+	IOByteCount actual = 0;
+	int panicked = 0;
+
+	CHECK(prepare_verify("gta4l-emmc-block=3 gta4l-emmc-windows=1 "
+	    "gta4l-emmc-verify=1") == 0);
+	CHECK(run_verify() == 0);
+	CHECK(open_windows() == 0);
+	gta4l_test_spans_copy_clobber_count = 1;
+	memset(buffer, 0xa5, sizeof(buffer));
+	if (setjmp(gta4l_test.panic_jump) == 0) {
+		(void)window_read(g_window_os, 0u, 1u, kIODirectionIn, buffer,
+		    &returned, &completed, &actual);
+	} else {
+		panicked = 1;
+	}
+	CHECK(gta4l_test_spans_copy_clobber_count == 0u);
+	CHECK(panicked == 0);
+	CHECK(returned == kIOReturnSuccess);
+	CHECK(completed == kIOReturnBadArgument);
+	CHECK(actual == 0);
+	CHECK(buffer[0] == 0xa5u && buffer[sizeof(buffer) - 1u] == 0xa5u);
 	return 0;
 }
 
@@ -764,6 +831,42 @@ scenario_lifetime_recover(void)
 	CHECK(g_self->rootErrors == 1u);
 	CHECK(g_self->rootRecoveries == 1u);
 	CHECK(gta4l_test.speed_recover_calls >= 1u);
+	CHECK(g_window_os->online == true);
+	return 0;
+}
+
+static int
+scenario_lifetime_recover_clobber(void)
+{
+	uint8_t buffer[GTA4L_EMMC_BLOCK_BYTES];
+	IOReturn returned = kIOReturnError;
+	IOReturn completed = kIOReturnError;
+	IOByteCount actual = 0;
+	int panicked = 0;
+
+	CHECK(prepare_verify("gta4l-emmc-block=3 gta4l-emmc-windows=1 "
+	    "gta4l-emmc-verify=1") == 0);
+	CHECK(run_verify() == 0);
+	CHECK(open_windows() == 0);
+	prepare_lifetime_root();
+	prepare_recovery_success();
+	g_owner_fail_at = 1;
+	g_owner_calls = 0;
+	gta4l_test_spans_clobber_count = 1;
+	if (setjmp(gta4l_test.panic_jump) == 0) {
+		(void)window_read(g_window_os, 0u, 1u, kIODirectionIn, buffer,
+		    &returned, &completed, &actual);
+	} else {
+		panicked = 1;
+	}
+	CHECK(gta4l_test_spans_clobber_count == 0u);
+	CHECK(panicked == 0);
+	CHECK(returned == kIOReturnSuccess);
+	CHECK(completed == kIOReturnSuccess);
+	CHECK(actual == GTA4L_EMMC_BLOCK_BYTES);
+	CHECK(g_owner_calls == 2u);
+	CHECK(g_self->rootErrors == 1u);
+	CHECK(g_self->rootRecoveries == 1u);
 	CHECK(g_window_os->online == true);
 	return 0;
 }
@@ -1262,6 +1365,102 @@ scenario_bench(void)
 }
 
 static int
+scenario_run_cache(void)
+{
+	uint8_t os_buffer[8u * GTA4L_EMMC_BLOCK_BYTES];
+	uint8_t sys_buffer[8u * GTA4L_EMMC_BLOCK_BYTES];
+	IOReturn returned = kIOReturnError;
+	IOReturn completed = kIOReturnError;
+	IOByteCount actual = 0;
+	unsigned int round;
+	unsigned int index;
+	uint32_t calls_before;
+
+	CHECK(prepare_verify("gta4l-emmc-block=3 gta4l-emmc-windows=1 "
+	    "gta4l-emmc-verify=1 gta4l-emmc-runcache=1") == 0);
+	CHECK(run_verify() == 0);
+	CHECK(open_windows() == 0);
+	calls_before = g_owner_calls;
+	/* Two interleaved sequential streams over the same run, three times.
+	 * The hot run must be read once and then served from the slot. */
+	for (round = 0; round < 3u; round++) {
+		for (index = 0; index < 6u; index++) {
+			CHECK(window_read(g_window_os, index * 8u, 8u,
+			    kIODirectionIn, os_buffer, &returned, &completed,
+			    &actual) == 0);
+			CHECK((returned == kIOReturnSuccess) &&
+			    (completed == kIOReturnSuccess) &&
+			    (actual == sizeof(os_buffer)));
+			CHECK(memcmp(os_buffer, g_fixture.image.data() +
+			    g_fixture.os_offset + index * 8u *
+			    GTA4L_EMMC_BLOCK_BYTES,
+			    sizeof(os_buffer)) == 0);
+			CHECK(window_read(g_window_systemos, index * 8u, 8u,
+			    kIODirectionIn, sys_buffer, &returned, &completed,
+			    &actual) == 0);
+			CHECK((returned == kIOReturnSuccess) &&
+			    (completed == kIOReturnSuccess) &&
+			    (actual == sizeof(sys_buffer)));
+			CHECK(memcmp(sys_buffer, g_fixture.image.data() +
+			    g_fixture.systemos_offset + index * 8u *
+			    GTA4L_EMMC_BLOCK_BYTES,
+			    sizeof(sys_buffer)) == 0);
+		}
+	}
+	/* Without hits this is 36 owner reads; the cache must collapse it. */
+	CHECK((g_owner_calls - calls_before) < 20u);
+	return 0;
+}
+
+static int
+scenario_run_cache_off(void)
+{
+	uint8_t os_buffer[8u * GTA4L_EMMC_BLOCK_BYTES];
+	uint8_t sys_buffer[8u * GTA4L_EMMC_BLOCK_BYTES];
+	IOReturn returned = kIOReturnError;
+	IOReturn completed = kIOReturnError;
+	IOByteCount actual = 0;
+	unsigned int round;
+	unsigned int index;
+	uint32_t calls_before;
+
+	/* No gta4l-emmc-runcache token: the default is the S5z36 per-group
+	 * read, so the same pattern must issue one owner read per request and
+	 * still return the right bytes. */
+	CHECK(prepare_verify("gta4l-emmc-block=3 gta4l-emmc-windows=1 "
+	    "gta4l-emmc-verify=1") == 0);
+	CHECK(run_verify() == 0);
+	CHECK(open_windows() == 0);
+	calls_before = g_owner_calls;
+	for (round = 0; round < 3u; round++) {
+		for (index = 0; index < 6u; index++) {
+			CHECK(window_read(g_window_os, index * 8u, 8u,
+			    kIODirectionIn, os_buffer, &returned, &completed,
+			    &actual) == 0);
+			CHECK((returned == kIOReturnSuccess) &&
+			    (completed == kIOReturnSuccess) &&
+			    (actual == sizeof(os_buffer)));
+			CHECK(memcmp(os_buffer, g_fixture.image.data() +
+			    g_fixture.os_offset + index * 8u *
+			    GTA4L_EMMC_BLOCK_BYTES,
+			    sizeof(os_buffer)) == 0);
+			CHECK(window_read(g_window_systemos, index * 8u, 8u,
+			    kIODirectionIn, sys_buffer, &returned, &completed,
+			    &actual) == 0);
+			CHECK((returned == kIOReturnSuccess) &&
+			    (completed == kIOReturnSuccess) &&
+			    (actual == sizeof(sys_buffer)));
+			CHECK(memcmp(sys_buffer, g_fixture.image.data() +
+			    g_fixture.systemos_offset + index * 8u *
+			    GTA4L_EMMC_BLOCK_BYTES,
+			    sizeof(sys_buffer)) == 0);
+		}
+	}
+	CHECK((g_owner_calls - calls_before) == 36u);
+	return 0;
+}
+
+static int
 scenario_completion_skipped(void)
 {
 	uint8_t buffer[GTA4L_EMMC_BLOCK_BYTES];
@@ -1332,6 +1531,7 @@ struct scenario {
 
 static const struct scenario g_scenarios[] = {
 	{ "load-and-read", scenario_load_and_read },
+	{ "copy-bounds-clobber", scenario_copy_bounds_clobber },
 	{ "load-short-read", scenario_load_short_read },
 	{ "load-error", scenario_load_error },
 	{ "load-table-tamper", scenario_load_table_tamper },
@@ -1347,6 +1547,7 @@ static const struct scenario g_scenarios[] = {
 	{ "root-no-policy", scenario_root_no_policy },
 	{ "s4-passthrough", scenario_s4_passthrough },
 	{ "lifetime-recover", scenario_lifetime_recover },
+	{ "lifetime-recover-clobber", scenario_lifetime_recover_clobber },
 	{ "lifetime-recover-fail", scenario_lifetime_recover_fail },
 	{ "lifetime-verify-fail", scenario_lifetime_verify_fail },
 	{ "lifetime-after-mount", scenario_lifetime_after_mount },
@@ -1357,6 +1558,8 @@ static const struct scenario g_scenarios[] = {
 	{ "vread-no-driver", scenario_vread_no_driver },
 	{ "vread-whole-writable", scenario_vread_whole_writable },
 	{ "bench", scenario_bench },
+	{ "run-cache", scenario_run_cache },
+	{ "run-cache-off", scenario_run_cache_off },
 	{ "completion-skipped", scenario_completion_skipped },
 	{ "owner-short", scenario_owner_short },
 	{ "owner-error", scenario_owner_error },

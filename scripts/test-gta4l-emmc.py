@@ -38,6 +38,7 @@ SCENARIOS = [
     'read-no-brr',
     'read-repeat',
     'read-ext-csd',
+    'read-pio-settle',
     'signaling-3v3',
     'pad-switch-off',
     'vendor-mclk-hs400',
@@ -119,6 +120,10 @@ SCENARIOS = [
     'cmd7-terminal-change',
     'cmd7-last-poll',
     'cmd7-delayed-release',
+    'cmd7-dat0-late-release',
+    'busy-release-idle',
+    'busy-release-polls',
+    'busy-release-stuck',
     'cmd7-late-tc',
     'cmd7-cc-only',
     'cmd7-neither',
@@ -442,6 +447,8 @@ def check_source() -> None:
                   'cmd2_normalized_layout', 'cmd3_no_cc', 'cmd3_late_cc',
                   'cmd3_stale_cc', 'cmd3_identify_status',
                   'cmd7_cc_immediate', 'cmd7_tc_immediate',
+                  'dat0_busy_reads', 'dat0_cmd7_busy_valid',
+                  'cmd_issue_time_us',
                   'cmd7_keep_response', 'cmd7_fresh_response',
                   'cmd7_toggle_status', 'cmd7_trace_overflow',
                   'enable_readback_wrong', 'cmd_issue_clear',
@@ -1061,8 +1068,10 @@ def main() -> int:
              '\t\t\t\t}\n'
              '\t\t\t}\n'
              '\t\t\tgta4l_emmc_clear_interrupts(host);\n'
+             '\t\t\tgta4l_emmc_low_clk_settle(host);\n'
              '\t\t\treturn GTA4L_EMMC_OK;\n',
              '\t\t\tgta4l_emmc_clear_interrupts(host);\n'
+             '\t\t\tgta4l_emmc_low_clk_settle(host);\n'
              '\t\t\treturn GTA4L_EMMC_OK;\n',
              'Gta4lEmmc.c', (), 'read-late-fifo-error'),
             ('nonbusy-final-error-sample-removed',
@@ -1511,6 +1520,11 @@ def main() -> int:
              '\t\t}\n'
              '\t\treturn GTA4L_EMMC_ERR_CARD_STATUS;\n'
              '\t}\n'
+             '\t/* CMD6 is R1, so CC can precede the card\'s DAT0 busy '
+             'indication. Give\n'
+             '\t * the card time to enter busy before the DAT0 wait. */\n'
+             '\tgta4l_emmc_delay(host, GTA4L_EMMC_CMD6_SETTLE_US);\n'
+             '\t(void)gta4l_emmc_wait_busy_release(host);\n'
              '\trc = gta4l_emmc_wait_tran(host);\n',
              '\tif (0) {\n'
              '\t\thost->card_status = response[0];\n'
@@ -1519,6 +1533,8 @@ def main() -> int:
              '\t\t}\n'
              '\t\treturn GTA4L_EMMC_ERR_CARD_STATUS;\n'
              '\t}\n'
+             '\tgta4l_emmc_delay(host, GTA4L_EMMC_CMD6_SETTLE_US);\n'
+             '\t(void)gta4l_emmc_wait_busy_release(host);\n'
              '\trc = gta4l_emmc_wait_tran(host);\n',
              'Gta4lEmmc.c', (), 'hs-timing-cmd6-error'),
             ('recover-skip-host-clear',
@@ -1571,10 +1587,16 @@ def main() -> int:
              '\t\t\treturn GTA4L_EMMC_ERR_DEADLINE;\n'
              '\t\t}\n'
              '\t\tstate = gta4l_emmc_read32(host, '
-             'GTA4L_EMMC_SPACE_SDHCI,\n',
+             'GTA4L_EMMC_SPACE_SDHCI,\n'
+             '\t\t    GTA4L_EMMC_REG_PRESENT_STATE);\n'
+             '\t\tif ((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |\n'
+             '\t\t    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) {\n',
              '\tfor (index = 0; index < iterations; index++) {\n'
              '\t\tstate = gta4l_emmc_read32(host, '
-             'GTA4L_EMMC_SPACE_SDHCI,\n',
+             'GTA4L_EMMC_SPACE_SDHCI,\n'
+             '\t\t    GTA4L_EMMC_REG_PRESENT_STATE);\n'
+             '\t\tif ((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |\n'
+             '\t\t    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) {\n',
              'Gta4lEmmc.c', (), 'recover-deadline-inhibit'),
             ('deadline-tran-wrong-code',
              '\tfor (index = 0; index < iterations; index++) {\n'
@@ -1795,6 +1817,59 @@ def main() -> int:
              '{\n'
              '\t/* active flag no longer cleared by mutation */\n',
              'Gta4lEmmc.c', (), 'deadline-api-expiry'),
+            ('busy-release-inverted',
+             '\t\tif (((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |\n'
+             '\t\t    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) &&\n'
+             '\t\t    ((state & GTA4L_EMMC_PRESENT_DAT0) != 0)) {\n',
+             '\t\tif (((state & (GTA4L_EMMC_PRESENT_CMD_INHIBIT |\n'
+             '\t\t    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) &&\n'
+             '\t\t    ((state & GTA4L_EMMC_PRESENT_DAT0) == 0)) {\n',
+             'Gta4lEmmc.c', (), 'busy-release-idle'),
+            ('busy-release-non-tolerant',
+             '\t\t/* The completion poll above already observed CC+TC. This\n'
+             '\t\t * settle is advisory: a timeout falls through to the '
+             'caller,\n'
+             '\t\t * which repeats the wait and then runs its CMD13 TRAN '
+             'poll, so\n'
+             '\t\t * the busy helper can never be the sole cause of an init\n'
+             '\t\t * failure. The call after CMD7 is deliberately tolerant '
+             'like\n'
+             '\t\t * the three after CMD6. */\n'
+             '\t\t(void)gta4l_emmc_wait_busy_release(host);\n',
+             '\t\tresult = gta4l_emmc_wait_busy_release(host);\n'
+             '\t\tif (result != GTA4L_EMMC_OK) {\n'
+             '\t\t\tgta4l_emmc_clear_interrupts(host);\n'
+             '\t\t\treturn result;\n'
+             '\t\t}\n',
+             'Gta4lEmmc.c', (), 'cmd7-dat0-late-release'),
+            ('low-clk-settle-removed',
+             'static void\n'
+             'gta4l_emmc_low_clk_settle(struct gta4l_emmc_host *host)\n'
+             '{\n'
+             '\tgta4l_emmc_delay(host, GTA4L_EMMC_LOW_CLK_SETTLE_US);\n'
+             '}\n',
+             'static void\n'
+             'gta4l_emmc_low_clk_settle(struct gta4l_emmc_host *host)\n'
+             '{\n'
+             '\t(void)host;\n'
+             '}\n',
+             'Gta4lEmmc.c', (), 'read-pio-settle'),
+            ('cmd6-settle-removed',
+             '\t/* CMD6 is R1, so CC can precede the card\'s DAT0 busy '
+             'indication. Give\n'
+             '\t * the card time to enter busy before the DAT0 wait. */\n'
+             '\tgta4l_emmc_delay(host, GTA4L_EMMC_CMD6_SETTLE_US);\n'
+             '\t(void)gta4l_emmc_wait_busy_release(host);\n'
+             '\trc = gta4l_emmc_wait_tran(host);\n'
+             '\tif (rc != GTA4L_EMMC_OK) {\n'
+             '\t\tif (result != 0) {\n'
+             '\t\t\tresult->switch_result = rc;\n',
+             '\t(void)gta4l_emmc_wait_busy_release(host);\n'
+             '\trc = gta4l_emmc_wait_tran(host);\n'
+             '\tif (rc != GTA4L_EMMC_OK) {\n'
+             '\t\tif (result != 0) {\n'
+             '\t\t\tresult->switch_result = rc;\n',
+             'Gta4lEmmc.c', (), 'hs-timing-enter'),
         ]
         mutation_reasons = {
             'cmd1-response-snapshot-missing':
@@ -1971,6 +2046,14 @@ def main() -> int:
                 'exported deadline check did not expire at equality',
             'deadline-api-clear-active':
                 'exported deadline clear left the deadline armed',
+            'busy-release-inverted':
+                'idle card was not released',
+            'busy-release-non-tolerant':
+                'init result -14',
+            'low-clk-settle-removed':
+                'back-to-back PIO reads lost the low-clock settle',
+            'cmd6-settle-removed':
+                'HS enter did not settle CMD6 before the busy check',
         }
         for name, old, new, filename, extra, scenario in mutations:
             core = mutate(directory, name, old, new, filename)

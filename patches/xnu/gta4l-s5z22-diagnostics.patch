@@ -1,0 +1,669 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -107,6 +107,7 @@
+ #include <sys/signal.h>
+ #include <sys/aio_kern.h>
+ #include <sys/sysproto.h>
++#include <sys/syscall.h>
+ #include <sys/sysctl.h>
+ #include <sys/persona.h>
+ #include <sys/reason.h>
+@@ -925,6 +926,12 @@
+ extern int use_panic_on_proc_spawn_fail;
+ #endif
+ 
++/* S5z22: the live lsd identity.  set_proc_name() publishes it at every exec
++ * and gta4l_note_exit() clears it, so the syscall observers can compare a
++ * plain pid field instead of resolving the process name per call. */
++volatile int gta4l_s5z22_lsd_pid;
++volatile int gta4l_s5z22_lsd_version;
++
+ void
+ set_proc_name(struct image_params *imgp, proc_t p)
+ {
+@@ -946,6 +953,16 @@
+ 	    (unsigned)imgp->ip_ndp->ni_cnd.cn_namelen);
+ 	p->p_comm[imgp->ip_ndp->ni_cnd.cn_namelen] = '\0';
+ 
++	if (strcmp(p->p_name, "lsd") == 0) {
++		gta4l_s5z22_lsd_version = proc_pidversion(p);
++		__atomic_store_n(&gta4l_s5z22_lsd_pid, proc_getpid(p),
++		    __ATOMIC_RELEASE);
++	} else if (__atomic_load_n(&gta4l_s5z22_lsd_pid,
++	    __ATOMIC_ACQUIRE) == proc_getpid(p)) {
++		/* In-place exec of the same pid: it is no longer lsd. */
++		__atomic_store_n(&gta4l_s5z22_lsd_pid, 0, __ATOMIC_RELEASE);
++	}
++
+ #if DEVELOPMENT || DEBUG
+ 	/*
+ 	 * This happens during image activation, so the crash behavior flags from
+@@ -5186,43 +5203,419 @@
+ static int gta4l_jetsam_pid = -1;
+ static uint64_t gta4l_jetsam_code;
+ /* Last OS_REASON_SIGNAL exit; osr_code carries the signal number. */
+-/* S5z19: last lsd exit and a bounded fault line for the deadline. */
++/* S5z19: lsd exit records for the deadline line.  S5z22 keeps the last four
++ * records instead of only the last, so an older generation's signal and time
++ * survive a restart. */
++#define GTA4L_LSD_EXIT_RING 4
++struct gta4l_lsd_exit_rec {
++	int pid;
++	int version;
++	int status;
++	int ns;
++	uint64_t code;
++	uint64_t uptime;
++};
+ static int gta4l_lsd_exit_used;
+-static int gta4l_lsd_exit_pid;
+-static int gta4l_lsd_exit_version;
+-static int gta4l_lsd_exit_status;
+-static int gta4l_lsd_exit_ns;
+-static uint64_t gta4l_lsd_exit_code;
+-static uint64_t gta4l_lsd_exit_uptime;
++static int gta4l_lsd_exit_next;
+ static uint64_t gta4l_lsd_exit_count;
++static struct gta4l_lsd_exit_rec gta4l_lsd_exit_ring[GTA4L_LSD_EXIT_RING];
+ 
+ void
+ gta4l_note_lsd_exit(int pid, int version, int status, int ns, uint64_t code,
+     uint64_t uptime)
+ {
++	struct gta4l_lsd_exit_rec *r =
++	    &gta4l_lsd_exit_ring[gta4l_lsd_exit_next];
++
++	r->pid = pid;
++	r->version = version;
++	r->status = status;
++	r->ns = ns;
++	r->code = code;
++	r->uptime = uptime;
++	gta4l_lsd_exit_next = (gta4l_lsd_exit_next + 1) % GTA4L_LSD_EXIT_RING;
+ 	gta4l_lsd_exit_used = 1;
+-	gta4l_lsd_exit_pid = pid;
+-	gta4l_lsd_exit_version = version;
+-	gta4l_lsd_exit_status = status;
+-	gta4l_lsd_exit_ns = ns;
+-	gta4l_lsd_exit_code = code;
+-	gta4l_lsd_exit_uptime = uptime;
+ 	__atomic_fetch_add(&gta4l_lsd_exit_count, 1, __ATOMIC_RELAXED);
++	if ((gta4l_s5z22_lsd_pid == pid) &&
++	    (gta4l_s5z22_lsd_version == version)) {
++		__atomic_store_n(&gta4l_s5z22_lsd_pid, 0, __ATOMIC_RELEASE);
++	}
+ }
+ 
+ void
+ gta4l_lsd_exit_summary(char *out, size_t size)
+ {
++	uint64_t count;
++	unsigned int i, kept;
++	size_t off = 0;
++
+ 	if (!gta4l_lsd_exit_used) {
+ 		snprintf(out, size, "-");
+ 		return;
+ 	}
+-	snprintf(out, size, "%llu:%d/%d@%llus:%d/%d/%llx",
+-	    (unsigned long long)__atomic_load_n(&gta4l_lsd_exit_count,
+-	    __ATOMIC_RELAXED), gta4l_lsd_exit_pid, gta4l_lsd_exit_version,
+-	    (unsigned long long)gta4l_lsd_exit_uptime, gta4l_lsd_exit_status,
+-	    gta4l_lsd_exit_ns,
+-	    (unsigned long long)(gta4l_lsd_exit_code & 0xffffffffULL));
++	count = __atomic_load_n(&gta4l_lsd_exit_count, __ATOMIC_RELAXED);
++	kept = (count < GTA4L_LSD_EXIT_RING) ? (unsigned int)count :
++	    GTA4L_LSD_EXIT_RING;
++	off += snprintf(out + off, (off < size) ? size - off : 0, "%llu:",
++	    (unsigned long long)count);
++	for (i = 0; (i < kept) && (off < size); i++) {
++		unsigned int slot = (gta4l_lsd_exit_next + GTA4L_LSD_EXIT_RING -
++		    kept + i) % GTA4L_LSD_EXIT_RING;
++		struct gta4l_lsd_exit_rec *r = &gta4l_lsd_exit_ring[slot];
++
++		off += snprintf(out + off, size - off,
++		    "%s%d/%d@%llus:%d/%d/%llx", i ? "," : "",
++		    r->pid, r->version, (unsigned long long)r->uptime,
++		    r->status, r->ns,
++		    (unsigned long long)(r->code & 0xffffffffULL));
++	}
++}
++
++/* S5z22: the database-save probe.  The dp record follows the live lsd's
++ * open_dprotected_np(O_CREAT) calls and the sv ring keeps its last failing
++ * mutating syscalls.  Both are ordinary diagnostic writes; the syscall result
++ * is never changed.  A path is copied only after a failed open, into a
++ * bounded tail that starts at a component boundary, and UUID-shaped
++ * components are replaced with "~" before the tail is stored. */
++#define GTA4L_DP_TAIL 48
++#define GTA4L_SV_RING 6
++
++struct gta4l_s5z22_dp {
++	int used;
++	int first_used;
++	int calls;
++	int fails;
++	uint64_t first_uptime;
++	int first_error;
++	int first_flags;
++	int first_class;
++	int first_dpflags;
++	int first_mode;
++	char first_tail[GTA4L_DP_TAIL + 1];
++	uint64_t last_uptime;
++	int last_error;
++	int last_flags;
++	int last_class;
++	int last_dpflags;
++	int last_mode;
++	int last_fd;
++	char last_tail[GTA4L_DP_TAIL + 1];
++};
++
++struct gta4l_s5z22_sv_slot {
++	unsigned int code;
++	int error;
++	uint64_t uptime;
++};
++
++struct gta4l_s5z22_sv {
++	int used;
++	unsigned int next;
++	unsigned int count;
++	struct gta4l_s5z22_sv_slot slot[GTA4L_SV_RING];
++};
++
++struct gta4l_s5z22_snap {
++	int used;
++	int pid;
++	int version;
++	uint64_t uptime;
++	struct gta4l_s5z22_dp dp;
++	struct gta4l_s5z22_sv sv;
++};
++
++static struct gta4l_s5z22_dp gta4l_s5z22_dp_live;
++static struct gta4l_s5z22_sv gta4l_s5z22_sv_live;
++static struct gta4l_s5z22_snap gta4l_s5z22_snap_first;
++static struct gta4l_s5z22_snap gta4l_s5z22_snap_last;
++/* S5z22: ENOSPC is counted for every process, not only lsd; the last name is
++ * read only when an ENOSPC return is seen.  cs_text_fixup_applied proves that
++ * the UAF bypass in the dyld cache reached the running kernel. */
++extern char *proc_best_name(struct proc *);
++extern uint32_t cs_text_fixup_applied;
++static uint64_t gta4l_s5z22_enospc_count;
++static char gta4l_s5z22_enospc_name[13] = "-";
++
++/* Replace every UUID-shaped run (8-4-4-4-12 hex) with a single "~". */
++void
++gta4l_s5z22_mask_tail(char *s)
++{
++	size_t i = 0;
++	size_t n = strlen(s);
++
++	while (i + 36 <= n) {
++		int match = 1;
++		size_t j;
++
++		for (j = 0; j < 36; j++) {
++			char c = s[i + j];
++			int hex = ((c >= '0') && (c <= '9')) ||
++			    ((c >= 'a') && (c <= 'f')) ||
++			    ((c >= 'A') && (c <= 'F'));
++
++			if ((j == 8) || (j == 13) || (j == 18) ||
++			    (j == 23)) {
++				if (c != '-') {
++					match = 0;
++					break;
++				}
++			} else if (!hex) {
++				match = 0;
++				break;
++			}
++		}
++		if (!match) {
++			i++;
++			continue;
++		}
++		s[i] = '~';
++		memmove(s + i + 1, s + i + 36, n - (i + 36) + 1);
++		n -= 35;
++		i++;
++	}
++}
++
++static void
++gta4l_s5z22_copy_tail(char *dst, const char *path)
++{
++	size_t len, off;
++
++	dst[0] = '\0';
++	if (path == NULL) {
++		return;
++	}
++	len = strlen(path);
++	off = (len > GTA4L_DP_TAIL) ? len - GTA4L_DP_TAIL : 0;
++	if (off > 0) {
++		size_t slash = off;
++
++		while ((slash < len) && (path[slash] != '/')) {
++			slash++;
++		}
++		if (slash < len) {
++			off = slash;
++		}
++	}
++	strlcpy(dst, path + off, GTA4L_DP_TAIL + 1);
++	gta4l_s5z22_mask_tail(dst);
++}
++
++void
++gta4l_s5z22_dp_open(int flags, int dpclass, int dpflags, int mode,
++    int error, int fd, const char *path)
++{
++	struct gta4l_s5z22_dp *d = &gta4l_s5z22_dp_live;
++	uint64_t ns = 0;
++	uint64_t up;
++
++	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++	up = ns / 1000000000ULL;
++	d->calls++;
++	d->last_uptime = up;
++	d->last_error = error;
++	d->last_flags = flags;
++	d->last_class = dpclass;
++	d->last_dpflags = dpflags;
++	d->last_mode = mode;
++	d->last_fd = (error == 0) ? fd : -1;
++	gta4l_s5z22_copy_tail(d->last_tail, (error != 0) ? path : NULL);
++	if (error != 0) {
++		d->fails++;
++		if (!d->first_used) {
++			d->first_used = 1;
++			d->first_uptime = up;
++			d->first_error = error;
++			d->first_flags = flags;
++			d->first_class = dpclass;
++			d->first_dpflags = dpflags;
++			d->first_mode = mode;
++			gta4l_s5z22_copy_tail(d->first_tail, path);
++		}
++	}
++	d->used = 1;
++}
++
++static int
++gta4l_s5z22_mutation(unsigned int code)
++{
++	switch (code) {
++	case SYS_write:
++	case SYS_write_nocancel:
++	case SYS_pwrite:
++	case SYS_pwrite_nocancel:
++	case SYS_rename:
++	case SYS_renameat:
++	case SYS_renameatx_np:
++	case SYS_mkdir:
++	case SYS_mkdirat:
++	case SYS_unlink:
++	case SYS_unlinkat:
++	case SYS_setattrlist:
++	case SYS_fsetattrlist:
++	case SYS_setattrlistat:
++	case SYS_fchmod:
++	case SYS_chmod:
++		return 1;
++	default:
++		return 0;
++	}
++}
++
++void
++gta4l_s5z22_mutation_return(unsigned int code, int error)
++{
++	struct gta4l_s5z22_sv *s = &gta4l_s5z22_sv_live;
++	struct proc *p;
++	uint64_t ns = 0;
++
++	if (error == 0) {
++		return;
++	}
++	if (error == ENOSPC) {
++		p = current_proc();
++		if (p != NULL) {
++			char *name = proc_best_name(p);
++
++			__atomic_fetch_add(&gta4l_s5z22_enospc_count, 1,
++			    __ATOMIC_RELAXED);
++			if (name != NULL) {
++				strlcpy(gta4l_s5z22_enospc_name, name,
++				    sizeof(gta4l_s5z22_enospc_name));
++			}
++		}
++	}
++	if (!gta4l_s5z22_mutation(code)) {
++		return;
++	}
++	if (__atomic_load_n(&gta4l_s5z22_lsd_pid, __ATOMIC_ACQUIRE) == 0) {
++		return;
++	}
++	p = current_proc();
++	if ((p == NULL) || (proc_getpid(p) != gta4l_s5z22_lsd_pid)) {
++		return;
++	}
++	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++	s->slot[s->next].code = code;
++	s->slot[s->next].error = error;
++	s->slot[s->next].uptime = ns / 1000000000ULL;
++	s->next = (s->next + 1) % GTA4L_SV_RING;
++	if (s->count < GTA4L_SV_RING) {
++		s->count++;
++	}
++	s->used = 1;
++}
++
++/* Called from the lsd fault path with interrupts disabled: copy only, no
++ * locks or allocation. */
++void
++gta4l_s5z22_snapshot(int which, int pid, int version, uint64_t uptime)
++{
++	struct gta4l_s5z22_snap *s = which ? &gta4l_s5z22_snap_last :
++	    &gta4l_s5z22_snap_first;
++
++	memcpy(&s->dp, &gta4l_s5z22_dp_live, sizeof(s->dp));
++	memcpy(&s->sv, &gta4l_s5z22_sv_live, sizeof(s->sv));
++	s->pid = pid;
++	s->version = version;
++	s->uptime = uptime;
++	s->used = 1;
++}
++
++static void
++gta4l_s5z22_dp_format(char *out, size_t size,
++    const struct gta4l_s5z22_snap *s)
++{
++	size_t off = 0;
++	unsigned int i;
++
++	if (!s->used) {
++		snprintf(out, size, "-");
++		return;
++	}
++	off += snprintf(out + off, (off < size) ? size - off : 0,
++	    "%d/%d@%llus:%d/%d", s->pid, s->version,
++	    (unsigned long long)s->uptime, s->dp.calls, s->dp.fails);
++	if (s->dp.first_used && (off < size)) {
++		off += snprintf(out + off, size - off,
++		    ":e%d:f%x/%d/%d/%o@%llus:%s", s->dp.first_error,
++		    s->dp.first_flags, s->dp.first_class,
++		    s->dp.first_dpflags, s->dp.first_mode,
++		    (unsigned long long)s->dp.first_uptime,
++		    s->dp.first_tail);
++	}
++	if (s->dp.used && (off < size)) {
++		off += snprintf(out + off, size - off,
++		    ";l@%llus:e%d:f%x/%d/%d/%o/fd%d",
++		    (unsigned long long)s->dp.last_uptime, s->dp.last_error,
++		    s->dp.last_flags, s->dp.last_class, s->dp.last_dpflags,
++		    s->dp.last_mode, s->dp.last_fd);
++		if ((s->dp.last_tail[0] != '\0') && (off < size)) {
++			off += snprintf(out + off, size - off, ":%s",
++			    s->dp.last_tail);
++		}
++	}
++	if (s->sv.used && (off < size)) {
++		off += snprintf(out + off, size - off, ";sv=%u:",
++		    s->sv.count);
++		for (i = 0; (i < s->sv.count) && (off < size); i++) {
++			unsigned int slot = (s->sv.next + GTA4L_SV_RING -
++			    s->sv.count + i) % GTA4L_SV_RING;
++
++			off += snprintf(out + off, size - off,
++			    "%s%u:%d@%llus", i ? "," : "",
++			    s->sv.slot[slot].code, s->sv.slot[slot].error,
++			    (unsigned long long)s->sv.slot[slot].uptime);
++		}
++	}
++}
++
++void
++gta4l_s5z22_probe_line(char *out, size_t size)
++{
++	char first[544] = "-", last[544] = "-";
++	uint64_t ns = 0;
++	uint64_t up;
++
++	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++	up = ns / 1000000000ULL;
++	if (gta4l_s5z22_snap_last.used) {
++		gta4l_s5z22_dp_format(first, sizeof(first),
++		    &gta4l_s5z22_snap_first);
++		gta4l_s5z22_dp_format(last, sizeof(last),
++		    &gta4l_s5z22_snap_last);
++		if ((gta4l_s5z22_snap_first.pid ==
++		    gta4l_s5z22_snap_last.pid) &&
++		    (gta4l_s5z22_snap_first.uptime ==
++		    gta4l_s5z22_snap_last.uptime)) {
++			snprintf(out, size,
++			    "gta4l s5z22: dp=%s;enospc=%llu:%.12s;tf=%u", last,
++			    (unsigned long long)__atomic_load_n(
++			    &gta4l_s5z22_enospc_count, __ATOMIC_RELAXED),
++			    gta4l_s5z22_enospc_name, cs_text_fixup_applied);
++		} else {
++			snprintf(out, size,
++			    "gta4l s5z22: dp1=%s dp2=%s;enospc=%llu:%.12s;tf=%u",
++			    first, last,
++			    (unsigned long long)__atomic_load_n(
++			    &gta4l_s5z22_enospc_count, __ATOMIC_RELAXED),
++			    gta4l_s5z22_enospc_name, cs_text_fixup_applied);
++		}
++	} else {
++		struct gta4l_s5z22_snap live = { .used = 1 };
++
++		live.pid = __atomic_load_n(&gta4l_s5z22_lsd_pid,
++		    __ATOMIC_ACQUIRE);
++		live.version = gta4l_s5z22_lsd_version;
++		live.uptime = up;
++		memcpy(&live.dp, &gta4l_s5z22_dp_live, sizeof(live.dp));
++		memcpy(&live.sv, &gta4l_s5z22_sv_live, sizeof(live.sv));
++		gta4l_s5z22_dp_format(last, sizeof(last), &live);
++		snprintf(out, size,
++		    "gta4l s5z22: dp=%s;enospc=%llu:%.12s;tf=%u", last,
++		    (unsigned long long)__atomic_load_n(
++		    &gta4l_s5z22_enospc_count, __ATOMIC_RELAXED),
++		    gta4l_s5z22_enospc_name, cs_text_fixup_applied);
++	}
+ }
+ 
+ void
+@@ -5232,14 +5625,14 @@
+ 	extern void gta4l_lsd_exit_summary(char *, size_t);
+ 	extern unsigned native_legacy_failure_detail(char *, unsigned)
+ 	    __attribute__((weak_import));
+-	char fa[288] = "-", xe[96] = "-", cf[96] = "-";
++	char fa[320] = "-", xe[224] = "-", cf[96] = "-";
+ 
+ 	gta4l_lsd_fault_summary(fa, sizeof(fa));
+ 	gta4l_lsd_exit_summary(xe, sizeof(xe));
+ 	if (native_legacy_failure_detail != NULL) {
+ 		native_legacy_failure_detail(cf, sizeof(cf));
+ 	}
+-	snprintf(out, size, "gta4l s5z21: fa=%s xe=%s cf=%s", fa, xe, cf);
++	snprintf(out, size, "gta4l s5z22: fa=%s xe=%s cf=%s", fa, xe, cf);
+ }
+ 
+ static char gta4l_sig_last_name[32] = "none";
+@@ -5399,6 +5792,11 @@
+ 		return;
+ 	}
+ 
++	if ((strcmp(name, "lsd") == 0) &&
++	    (__atomic_load_n(&gta4l_s5z22_lsd_pid, __ATOMIC_ACQUIRE) == pid)) {
++		__atomic_store_n(&gta4l_s5z22_lsd_pid, 0, __ATOMIC_RELEASE);
++	}
++
+ 	strlcpy(gta4l_exit_name, name, sizeof(gta4l_exit_name));
+ 	gta4l_exit_pid = pid;
+ 	gta4l_exit_status = status;
+@@ -9803,7 +10201,7 @@
+ 		snprintf(sbo, sizeof(sbo), "-/%s", sbo2);
+ 	}
+ 	snprintf(buffer, size,
+-	    "gta4l s5z21: %sup=%llu ready=%llu pid1=%s pb=%d "
++	    "gta4l s5z22: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+ 	    "sr=%d/%d/%d/%x/%d union=%d/%llx "
+ 	    "ex=%llu/%llu xh=%llu "
+@@ -9869,12 +10267,14 @@
+     thread_call_param_t p1 __unused)
+ {
+ 	char line[1280];
+-	char faults[576];
++	char faults[704];
++	char probe[1280];
+ 
+ 	gta4l_deadline_context = 1;
+ 	gta4l_build_summary(line, sizeof(line));
+ 	gta4l_fault_line(faults, sizeof(faults));
+-	panic("%s\n%s", line, faults);
++	gta4l_s5z22_probe_line(probe, sizeof(probe));
++	panic("%s\n%s\n%s", probe, line, faults);
+ }
+ #endif
+ 
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -39,6 +39,8 @@
+ #if CONFIG_DTRACE
+ extern int32_t dtrace_systrace_syscall(struct proc *, void *, int *);
+ extern void dtrace_systrace_syscall_return(unsigned short, int, int *);
++/* S5z22: failing mutating syscalls of the live lsd owner, for the deadline. */
++extern void gta4l_s5z22_mutation_return(unsigned int, int);
+ #endif  /* CONFIG_DTRACE */
+ 
+ extern void
+@@ -494,6 +496,8 @@
+ 		gta4l_bsd_completion_hook((unsigned int)uthread->syscall_code,
+ 		    error);
+ 	}
++	gta4l_s5z22_mutation_return((unsigned int)uthread->syscall_code,
++	    error);
+ 	if (is_saved_state32(state)) {
+ 		arm_prepare_u32_syscall_return(callp, state, uthread, error);
+ 	} else {
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -5003,6 +5003,50 @@
+  *
+  * int open_dprotected_np(user_addr_t path, int flags, int class, int dpflags, int mode)
+  */
++/* S5z22: record the live lsd's protected opens (O_CREAT only).  The syscall
++ * result is never changed; the path is copied only after a failure, into a
++ * kernel buffer that the formatter bounds and masks. */
++static void
++gta4l_s5z22_dp_record(vfs_context_t ctx, user_addr_t path, int flags,
++    int class, int dpflags, int mode, int error, int *retval)
++{
++	extern volatile int gta4l_s5z22_lsd_pid;
++	extern void gta4l_s5z22_dp_open(int, int, int, int, int, int,
++	    const char *);
++	proc_t p;
++	char *buf;
++
++	if (!(flags & O_CREAT) ||
++	    (__atomic_load_n(&gta4l_s5z22_lsd_pid, __ATOMIC_ACQUIRE) == 0)) {
++		return;
++	}
++	p = vfs_context_proc(ctx);
++	if ((p == PROC_NULL) || (proc_getpid(p) != gta4l_s5z22_lsd_pid)) {
++		return;
++	}
++	if (error == 0) {
++		gta4l_s5z22_dp_open(flags, class, dpflags, mode, 0,
++		    (retval != NULL) ? *retval : -1, NULL);
++		return;
++	}
++	buf = kalloc_data(MAXPATHLEN, Z_WAITOK);
++	if (buf != NULL) {
++		size_t got = 0;
++
++		buf[0] = '\0';
++		(void)copyinstr(path, buf, MAXPATHLEN, &got);
++		buf[MAXPATHLEN - 1] = '\0';
++		if (buf[0] != '\0') {
++			gta4l_s5z22_dp_open(flags, class, dpflags, mode,
++			    error, -1, buf);
++			kfree_data(buf, MAXPATHLEN);
++			return;
++		}
++		kfree_data(buf, MAXPATHLEN);
++	}
++	gta4l_s5z22_dp_open(flags, class, dpflags, mode, error, -1, NULL);
++}
++
+ static int
+ openat_dprotected_internal(vfs_context_t ctx, user_addr_t path, int flags, int mode,
+     int class, int dpflags, int fd, int authfd, enum uio_seg segflg, int *retval)
+@@ -5063,6 +5107,9 @@
+ 	error = open1at(vfs_context_current(), &nd, flags, &va,
+ 	    NULL, NULL, retval, fd, authfd);
+ 
++	gta4l_s5z22_dp_record(ctx, path, flags, class, dpflags, mode, error,
++	    retval);
++
+ 	return error;
+ }
+ 
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1425,6 +1425,7 @@
+ 	extern char *proc_best_name(struct proc *);
+ 	extern int proc_getpid(struct proc *);
+ 	extern int proc_pidversion(struct proc *);
++	extern void gta4l_s5z22_snapshot(int, int, int, uint64_t);
+ 	extern volatile uint64_t gta4l_brk_sr_base;
+ 	extern volatile uint64_t gta4l_brk_sr_size;
+ 	extern volatile uint64_t gta4l_brk_sr_slide;
+@@ -1434,6 +1435,7 @@
+ 	char *name;
+ 	uint64_t ns = 0;
+ 	int pid;
++	int first;
+ 
+ 	if ((p == NULL) || (state == NULL) || !is_saved_state64(state)) {
+ 		return;
+@@ -1444,6 +1446,7 @@
+ 	}
+ 	task = current_task();
+ 	pid = proc_getpid(p);
++	first = !f->used;
+ 	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+ 	f->sr_base = gta4l_brk_sr_base;
+ 	f->sr_size = gta4l_brk_sr_size;
+@@ -1493,6 +1496,8 @@
+ 			    f->mh);
+ 		}
+ 	}
++	gta4l_s5z22_snapshot(first ? 0 : 1, pid, proc_pidversion(p),
++	    ns / 1000000000ULL);
+ 	__atomic_fetch_add(&f->count, 1, __ATOMIC_RELAXED);
+ }
+ 
+@@ -1506,10 +1511,13 @@
+ 		return;
+ 	}
+ 	snprintf(out, size,
+-	    "%llu:%d/%d>%d/%d:%s/%s:%s:e:%08x:k:%llx:f:%s/%s:"
+-	    "x:%llx/%llx/%llx/%llx/%llx:c:%s",
++	    "%llu:%d/%d@%llus>%d/%d@%llus:%s/%s:%s:e:%08x:k:%llx:"
++	    "f:%s/%s:x:%llx/%llx/%llx/%llx/%llx:c:%s",
+ 	    (unsigned long long)__atomic_load_n(&f->count, __ATOMIC_RELAXED),
+-	    f->first_pid, f->first_version, f->last_pid, f->last_version,
++	    f->first_pid, f->first_version,
++	    (unsigned long long)(f->first_uptime / 1000000000ULL),
++	    f->last_pid, f->last_version,
++	    (unsigned long long)(f->last_uptime / 1000000000ULL),
+ 	    f->pc, f->lr, f->far, f->esr,
+ 	    (unsigned long long)(f->code & 0xffffffffULL),
+ 	    f->first_pc, f->first_lr,

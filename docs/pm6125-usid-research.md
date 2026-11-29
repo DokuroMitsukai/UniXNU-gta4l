@@ -16,9 +16,9 @@ Tags used throughout: **[S]** source/DT-established (file and line named),
 | --- | --- |
 | Mainline port | `https://github.com/limonabisi/linux-gta4l`, branch `gta4l-7.2`, commit `cf5f763f0ef8a5b4d8bb4163833cba1160c51894` |
 | Vendor device tree | `device-dump/private/gta4l-dump/live.dts` (decompiled capture; not authenticated stock) |
-| Local pinned copies | `/tmp/opencode/linux-verify/` (`pm6125.dtsi`, `pmi632.dtsi`, `sm6115.dtsi`, `board.dts`, `qcom_smd-regulator.c`) |
-| Pinned SPMI regulator | `/tmp/opencode/linux-verify/qcom_spmi-regulator.c` (SHA-256 `09436b87…`) |
-| Pinned SPMI PMIC | `/tmp/opencode/linux-verify/qcom-spmi-pmic.c` (SHA-256 `cba25036…`) |
+| Local pinned copies | `$CACHE/linux-verify/` (`pm6125.dtsi`, `pmi632.dtsi`, `sm6115.dtsi`, `board.dts`, `qcom_smd-regulator.c`) |
+| Pinned SPMI regulator | `$CACHE/linux-verify/qcom_spmi-regulator.c` (SHA-256 `09436b87…`) |
+| Pinned SPMI PMIC | `$CACHE/linux-verify/qcom-spmi-pmic.c` (SHA-256 `cba25036…`) |
 | Register map | `pm6125-register-map.md` (derived from `drivers/regulator/qcom_spmi-regulator.c` at the pin) |
 
 The two SPMI driver files were fetched at the pin and verified byte-for-byte

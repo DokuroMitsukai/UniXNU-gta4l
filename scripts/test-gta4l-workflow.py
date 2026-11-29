@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Host-only contract checks for .github/workflows/package-gta4l.yml.
+"""Host-only contract checks for .github/workflows/package.yml.
 
 The workflow is parsed with an available YAML backend (the Python ``yaml``
 module, then Ruby Psych).  Both are YAML 1.1 parsers that read the unquoted
@@ -11,10 +11,6 @@ and source pins, the exact OS profile, host tests before release construction,
 checkout paths, tool and interpreter assertions, seed handling, shell syntax
 and the intentional absence of artifact publication.  No network, runner,
 build or device operation is performed.
-
-``scripts/test-gta4l-inventory.py`` is not in the workflow's host-test step
-yet: the pinned UniXNU commit predates ``scripts/unixnu/inspection.py``.  Add
-it to both when the pin advances.
 """
 import json
 import subprocess
@@ -23,9 +19,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WORKFLOW = ROOT / '.github/workflows/package-gta4l.yml'
-UNIXNU_PIN = 'f50d5bd5093ede81f8c1897b8ce5c93473c0fb7b'
-MU_SILICIUM_PIN = 'e14626a3757007a2dbc902d3db323620d5568923'
+WORKFLOW = ROOT / '.github/workflows/package.yml'
+UNIXNU_PIN = '8a578e7edad4083a2be87a55e25cf4091d68b281'
+MU_SILICIUM_PIN = '4a6084d995c1f60f371ba621d592d864eb737b8a'
 PROFILE = 'ipados-17.7.11-21H461'
 ACTIONS = {
     'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
@@ -56,7 +52,11 @@ def parse_workflow():
     )
     problems = []
     for command in backends:
-        result = subprocess.run(command, text=True, capture_output=True)
+        try:
+            result = subprocess.run(command, text=True, capture_output=True)
+        except FileNotFoundError:
+            problems.append(f'{command[0]}: not installed')
+            continue
         if result.returncode == 0 and result.stdout.strip():
             data = json.loads(result.stdout)
             if 'true' in data and 'on' not in data:
@@ -83,11 +83,11 @@ class WorkflowTests(unittest.TestCase):
         return self.step(name).get('run', '')
 
     def test_manual_trigger_permissions_and_concurrency(self):
-        self.assertEqual(self.data['name'], 'package-gta4l')
+        self.assertEqual(self.data['name'], 'package')
         self.assertEqual(self.data['on'], {'workflow_dispatch': None})
         self.assertEqual(self.data['permissions'], {'contents': 'read'})
         self.assertEqual(self.data['concurrency'], {
-            'group': 'package-gta4l-${{ github.ref }}', 'cancel-in-progress': False})
+            'group': 'package-${{ github.ref }}', 'cancel-in-progress': False})
 
     def test_job_runner_timeout_and_environment(self):
         self.assertEqual(self.job['runs-on'], 'macos-26')
@@ -109,7 +109,7 @@ class WorkflowTests(unittest.TestCase):
         unixnu = self.step('Check out UniXNU')
         self.assertEqual(unixnu['uses'],
                          f'actions/checkout@{ACTIONS["actions/checkout"]}')
-        self.assertEqual(unixnu['with']['repository'], 'DokuroMitsukai/UniXNU')
+        self.assertEqual(unixnu['with']['repository'], 'gta4lunix/UniXNU')
         self.assertEqual(unixnu['with']['ref'], UNIXNU_PIN)
         self.assertEqual(unixnu['with']['path'], 'UniXNU')
         self.assertEqual(unixnu['with']['submodules'], 'recursive')
@@ -118,7 +118,7 @@ class WorkflowTests(unittest.TestCase):
         firmware = self.step('Check out Mu-Silicium')
         self.assertEqual(firmware['uses'],
                          f'actions/checkout@{ACTIONS["actions/checkout"]}')
-        self.assertEqual(firmware['with']['repository'], 'DokuroMitsukai/Mu-Silicium')
+        self.assertEqual(firmware['with']['repository'], 'gta4lunix/Mu-Silicium')
         self.assertEqual(firmware['with']['ref'], MU_SILICIUM_PIN)
         self.assertEqual(firmware['with']['path'], 'Mu-Silicium')
         self.assertIs(firmware['with']['persist-credentials'], False)
@@ -167,7 +167,8 @@ class WorkflowTests(unittest.TestCase):
         for script in ('scripts/test-gta4l-workflow.py',
                        'scripts/test-gta4l-packaging.py',
                        'scripts/test-gta4l-boot-image.py',
-                       'scripts/test-gta4l-diagnostic-payload.py'):
+                       'scripts/test-gta4l-diagnostic-payload.py',
+                       'scripts/test-gta4l-inventory.py'):
             self.assertIn(script, host)
         host_index = self.names.index(HOST_STEP)
         self.assertLess(self.names.index('Set up Python'), host_index)

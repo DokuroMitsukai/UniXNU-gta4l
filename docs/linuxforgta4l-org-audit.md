@@ -27,14 +27,14 @@ Retrieval and comparison method:
   no CI was dispatched, no firmware binary was downloaded and no device was
   accessed.
 - Files were retrieved as raw bytes into the host cache
-  `/tmp/opencode/lfg4l-audit/files/`; the retrieval inventory with repository,
+  `$CACHE/lfg4l-audit/files/`; the retrieval inventory with repository,
   SHA, path, blob hash, size, SHA-256, license note, variant and retrieval
   status is committed beside this document as
   `docs/linuxforgta4l-org-audit-manifest.tsv` (69 rows, 8 repositories).
 - For every manifest row the computed `git hash-object` value equals the API
   blob SHA. Comparisons below use byte-wise `cmp`/`diff` on those cached bytes,
   so they are file-level identities and deltas, not commit-ancestry claims.
-- The retained 2026-10-29 `/tmp/opencode/linux-verify/` snapshot was left
+- The retained 2026-10-29 `$CACHE/linux-verify/` snapshot was left
   unchanged. This audit adds a new dated source set instead of rewriting the
   old hashes.
 
@@ -83,7 +83,7 @@ per-file comparison recorded here. In particular:
 DTS and DTSI carry `Copyright (c) 2026 V6lhost <v6lhost@proton.me>` under
 `GPL-2.0+ OR BSD-3-Clause` `[S]`.
 
-The retained `/tmp/opencode/linux-verify/` board DTS is byte-identical to the
+The retained `$CACHE/linux-verify/` board DTS is byte-identical to the
 `limonabisi/linux-gta4l` `cf5f763f` board DTS `[S]`. Against the organization
 tree, the six inspected MMC files and `sm6115.dtsi` are byte-identical `[S]`:
 
@@ -392,7 +392,7 @@ diagnostic scope `[S]`.
 | `variant` | Applicable stack/variant, as far as the source establishes |
 | `retrieval` | Read-only GitHub raw API read on 2026-11-01 |
 
-The host cache path is `/tmp/opencode/lfg4l-audit/`; it is transient. The TSV
+The host cache path is `$CACHE/lfg4l-audit/`; it is transient. The TSV
 is the durable inventory. Counts: 69 files, 8 repositories. The files support
 the claims above; files retrieved only to resolve include roots or packaging
 metadata are included without being treated as hardware evidence `[S]`.

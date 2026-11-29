@@ -937,6 +937,15 @@ struct gta4l_emmc_block_part {
 #define GTA4L_EMMC_BLOCK_WINDOWS_PART_WAIT_MS 2000u
 #define GTA4L_EMMC_BLOCK_WINDOWS_PART_STEP_MS 50u
 
+/* S5z37 follow-up: the verified-read run cache is opt-in. On the device the
+ * cache made the window read slower (S5z37: first frame 349 -> 372 s, io
+ * 207 -> 250 s), so the S5z36 per-group read is the default and
+ * `gta4l-emmc-runcache=1` selects the four-slot run cache. A payload-only
+ * A/B can flip the argument without rebuilding the kernel. */
+#define GTA4L_EMMC_BLOCK_RUNCACHE_ARG "gta4l-emmc-runcache"
+#define GTA4L_EMMC_BLOCK_RUNCACHE_OFF 0
+#define GTA4L_EMMC_BLOCK_RUNCACHE_ON 1
+
 /* S5c verified-root rung. `gta4l-emmc-verify=1` requires the windows rung
  * and a version-2 manifest with the two table objects. The embedded policy
  * header and signature come from the generated

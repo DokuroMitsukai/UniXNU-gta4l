@@ -14,6 +14,9 @@
 
 #include "Gta4lEmmc.h"
 
+/* Test seam compiled into the core only with GTA4L_EMMC_HOST_TEST. */
+int gta4l_emmc_wait_busy_release_test(struct gta4l_emmc_host *host);
+
 #define SIM_SDHCI_SIZE 0x1000u
 #define SIM_GCC_WORDS  0x40u
 #define SIM_TLMM_WORDS 0x04u
@@ -327,6 +330,16 @@ struct sim {
 	int cmd7_access_latency_us;
 	int cmd7_stale_status;
 	int cmd7_stale_injected;
+	/* PRESENT_STATE DAT0 line model: the real controller reports DAT0 high
+	 * when the card is idle and low while it drives busy. dat0_busy_reads
+	 * is consumed by direct helper scenarios; dat0_never_release keeps a
+	 * direct helper run busy forever; dat0_cmd7_busy_* forces DAT0 low
+	 * after CMD7 until the modeled deadline so the in-send_command wait
+	 * can be tested through init. */
+	int dat0_busy_reads;
+	int dat0_never_release;
+	int dat0_cmd7_busy_valid;
+	uint64_t dat0_cmd7_busy_until_us;
 	uint64_t cmd7_release_time_us;
 	uint64_t cmd7_next_issue_time_us;
 	int cmd7_next_index;
@@ -339,6 +352,7 @@ struct sim {
 	uint32_t error_clear_count;
 	uint32_t cmd_clear_count;
 	uint32_t cmd_issue_clear[64];
+	uint64_t cmd_issue_time_us[64];
 	uint32_t response_read_count;
 	uint32_t response_read_cmd[SIM_MAX_RESPONSE_READS];
 	uint32_t response_read_clear[SIM_MAX_RESPONSE_READS];
@@ -910,11 +924,30 @@ sim_read32(void *context, uint32_t space, uint32_t offset)
 			    ((uint32_t)sim->sdhci[offset + 1u] << 8) |
 			    ((uint32_t)sim->sdhci[offset + 2u] << 16) |
 			    ((uint32_t)sim->sdhci[offset + 3u] << 24);
-
-			if ((sim->cmd7_busy != 0) ||
+			int busy = ((sim->cmd7_busy != 0) ||
 			    (sim->mb_dat_inhibit != 0) ||
-			    (sim->bus_test_dat_inhibit != 0)) {
+			    (sim->bus_test_dat_inhibit != 0));
+
+			if (sim->dat0_busy_reads > 0) {
+				/* Direct helper scenario: each PRESENT_STATE
+				 * read while busy consumes one poll budget. */
+				sim->dat0_busy_reads--;
+				busy = 1;
+			} else if (sim->dat0_never_release != 0) {
+				busy = 1;
+			}
+			if ((sim->dat0_cmd7_busy_valid != 0) &&
+			    (sim->last_cmd == GTA4L_EMMC_CMD7) &&
+			    (sim->time_us < sim->dat0_cmd7_busy_until_us)) {
+				/* The card keeps DAT0 low after a completed
+				 * CMD7 until the modeled programming time. */
+				busy = 1;
+			}
+			if (busy != 0) {
 				value |= GTA4L_EMMC_PRESENT_DAT_INHIBIT;
+				value &= ~GTA4L_EMMC_PRESENT_DAT0;
+			} else {
+				value |= GTA4L_EMMC_PRESENT_DAT0;
 			}
 			if (sim->cmd_inhibit != 0) {
 				value |= GTA4L_EMMC_PRESENT_CMD_INHIBIT;
@@ -1470,6 +1503,9 @@ sim_command(struct sim *sim, uint16_t command)
 	}
 	sim->cmd_clear_count = sim->error_clear_count;
 	sim->cmd_issue_clear[index] = sim->error_clear_count;
+	if (index < 64u) {
+		sim->cmd_issue_time_us[index] = sim->time_us;
+	}
 	sim->buffer_index = 0;
 	if (index == GTA4L_EMMC_CMD0) {
 		sim->cmd0_time_us = sim->time_us;
@@ -1617,6 +1653,13 @@ sim_command(struct sim *sim, uint16_t command)
 		sim->cmd7_command_readback = 0;
 		sim->response_read_before_cc = 0;
 		sim->cmd7_issue_time_us = sim->time_us;
+		if (sim->dat0_cmd7_busy_valid != 0) {
+			/* Arm the forced DAT0-low window from the real CMD7
+			 * issue time: one poll step past the helper bound. */
+			sim->dat0_cmd7_busy_until_us = sim->time_us +
+			    GTA4L_EMMC_CMD_TIMEOUT_US +
+			    GTA4L_EMMC_POLL_STEP_US;
+		}
 		sim->cmd7_cc_time_valid =
 		    ((sim->cmd7_cc_immediate != 0) ||
 		    (sim->cmd7_cc_delay >= 0)) ? 1 : 0;
@@ -2630,6 +2673,45 @@ check_adma_blocks(const uint8_t *buffer, uint32_t start, uint32_t count,
 	}
 }
 
+/* Direct DAT0 model checks: idle passes on the first sample, a busy card is
+ * released after the programmed number of reads, and a stuck card consumes
+ * the full command timeout and reports CARD_NOT_READY. */
+static void
+busy_release_scenario(struct sim *sim, struct gta4l_emmc_host *host,
+    const char *scenario)
+{
+	uint64_t start = sim->time_us;
+	int result;
+
+	if (scenario_is(scenario, "busy-release-polls")) {
+		sim->dat0_busy_reads = 3;
+	} else if (scenario_is(scenario, "busy-release-stuck")) {
+		sim->dat0_never_release = 1;
+	}
+
+	result = gta4l_emmc_wait_busy_release_test(host);
+
+	if (scenario_is(scenario, "busy-release-idle")) {
+		check(result == GTA4L_EMMC_OK,
+		    "idle card was not released");
+		check(sim->time_us == start,
+		    "idle card consumed a poll delay");
+	} else if (scenario_is(scenario, "busy-release-polls")) {
+		check(result == GTA4L_EMMC_OK,
+		    "busy card was not released after the modeled polls");
+		check(sim->dat0_busy_reads == 0,
+		    "the modeled busy reads were not consumed");
+		check(sim->time_us == start + 3u * GTA4L_EMMC_POLL_STEP_US,
+		    "the busy release did not poll the modeled interval");
+	} else {
+		check(result == GTA4L_EMMC_ERR_CARD_NOT_READY,
+		    "stuck DAT0 was not reported at the bound");
+		check(sim->time_us == start +
+		    (uint64_t)GTA4L_EMMC_CMD_TIMEOUT_US,
+		    "stuck DAT0 did not consume the command timeout");
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2660,6 +2742,17 @@ main(int argc, char **argv)
 	host.counter_hz = 1000000u;
 	host.fixed_1v8 = 1;
 	host.pad_pwr_switch = 1;
+
+	if (scenario_is(scenario, "busy-release-idle") ||
+	    scenario_is(scenario, "busy-release-polls") ||
+	    scenario_is(scenario, "busy-release-stuck")) {
+		busy_release_scenario(&sim, &host, scenario);
+		if (failures != 0) {
+			return 1;
+		}
+		printf("PASS %s\n", scenario);
+		return 0;
+	}
 
 	if (strcmp(scenario, "cmd3-timeline-store-boundary") == 0) {
 		timeline_store_boundary();
@@ -2941,6 +3034,13 @@ main(int argc, char **argv)
 		sim.cmd7_cc_immediate = 1;
 		sim.cmd7_tc_immediate = 0;
 		sim.cmd7_tc_delay = 200;
+	} else if (scenario_is(scenario, "cmd7-dat0-late-release")) {
+		/* CMD7 completes in budget (CC+TC), but the card keeps DAT0
+		 * low just past the busy helper's 1 s bound. The tolerant wait
+		 * must fall through and let the CMD13 poll finish init. */
+		sim.cmd7_cc_immediate = 1;
+		sim.cmd7_tc_immediate = 1;
+		sim.dat0_cmd7_busy_valid = 1;
 	} else if (scenario_is(scenario, "cmd7-late-tc")) {
 		/* TC first becomes due after the full in-budget window. */
 		sim.cmd7_cc_immediate = 1;
@@ -3235,6 +3335,7 @@ main(int argc, char **argv)
 	    scenario_is(scenario, "read-no-brr") ||
 	    scenario_is(scenario, "read-repeat") ||
 	    scenario_is(scenario, "read-ext-csd") ||
+	    scenario_is(scenario, "read-pio-settle") ||
 	    scenario_is(scenario, "read-out-of-range") ||
 	    scenario_is(scenario, "read-last-block") ||
 	    scenario_is(scenario, "multi-args") ||
@@ -3340,6 +3441,7 @@ main(int argc, char **argv)
 	    scenario_is(scenario, "cmd7-terminal-change") ||
 	    scenario_is(scenario, "cmd7-last-poll") ||
 	    scenario_is(scenario, "cmd7-delayed-release") ||
+	    scenario_is(scenario, "cmd7-dat0-late-release") ||
 	    scenario_is(scenario, "cmd7-stale-status") ||
 	    scenario_is(scenario, "cmd0-irrelevant-tc") ||
 	    scenario_is(scenario, "cmd2-irrelevant-tc") ||
@@ -3353,6 +3455,18 @@ main(int argc, char **argv)
 	}
 
 	if (scenario_is(scenario, "success")) {
+		check(sim.cmd_issue_time_us[GTA4L_EMMC_CMD3] -
+		    sim.cmd_issue_time_us[GTA4L_EMMC_CMD2] >=
+		    GTA4L_EMMC_LOW_CLK_SETTLE_US,
+		    "CMD2 did not keep the low-clock settle");
+		check(sim.cmd_issue_time_us[GTA4L_EMMC_CMD13] -
+		    sim.cmd_issue_time_us[GTA4L_EMMC_CMD3] >=
+		    GTA4L_EMMC_LOW_CLK_SETTLE_US,
+		    "CMD3 did not keep the low-clock settle");
+		check(sim.cmd_issue_time_us[GTA4L_EMMC_CMD7] -
+		    sim.cmd_issue_time_us[GTA4L_EMMC_CMD9] >=
+		    GTA4L_EMMC_LOW_CLK_SETTLE_US,
+		    "CMD9 did not keep the low-clock settle");
 		check(host.rca == GTA4L_EMMC_DEFAULT_RCA,
 		    "RCA is not the assigned value");
 		check(sim.cmd3_argument == (GTA4L_EMMC_DEFAULT_RCA << 16),
@@ -5143,6 +5257,10 @@ main(int argc, char **argv)
 		check(sim.cmd6_count == 1u &&
 		    sim.cmd6_argument == 0x03B90101u,
 		    "HS enter CMD6 argument mismatch");
+		check(sim.cmd_issue_time_us[GTA4L_EMMC_CMD13] -
+		    sim.cmd_issue_time_us[GTA4L_EMMC_CMD6] >=
+		    GTA4L_EMMC_CMD6_SETTLE_US,
+		    "HS enter did not settle CMD6 before the busy check");
 		check(sim.ext_csd[SIM_HS_TIMING_OFF] == 1u,
 		    "HS enter did not update byte 185");
 		check(sim.gcc[SIM_GCC_APPS_CFG / 4u] ==
@@ -5765,6 +5883,19 @@ main(int argc, char **argv)
 		check(result == GTA4L_EMMC_OK, "EXT_CSD read failed");
 		check(ext[GTA4L_EMMC_EXT_CSD_REV_OFF] == 8u,
 		    "EXT_CSD revision mismatch");
+	} else if (scenario_is(scenario, "read-pio-settle")) {
+		uint64_t first;
+
+		result = gta4l_emmc_read_ext_csd(&host, ext);
+		check(result == GTA4L_EMMC_OK,
+		    "first settled EXT_CSD read failed");
+		first = sim.cmd_issue_time_us[GTA4L_EMMC_CMD8];
+		result = gta4l_emmc_read_ext_csd(&host, ext);
+		check(result == GTA4L_EMMC_OK,
+		    "second settled EXT_CSD read failed");
+		check(sim.cmd_issue_time_us[GTA4L_EMMC_CMD8] - first >=
+		    GTA4L_EMMC_LOW_CLK_SETTLE_US,
+		    "back-to-back PIO reads lost the low-clock settle");
 	} else if (scenario_is(scenario, "cmd2-normalized") ||
 	    scenario_is(scenario, "cmd3-identify") ||
 	    scenario_is(scenario, "cmd3-stale-cc") ||
@@ -5921,6 +6052,7 @@ main(int argc, char **argv)
 	    scenario_is(scenario, "cmd7-terminal-change") ||
 	    scenario_is(scenario, "cmd7-last-poll") ||
 	    scenario_is(scenario, "cmd7-delayed-release") ||
+	    scenario_is(scenario, "cmd7-dat0-late-release") ||
 	    scenario_is(scenario, "cmd7-stale-status") ||
 	    scenario_is(scenario, "cmd0-irrelevant-tc") ||
 	    scenario_is(scenario, "cmd2-irrelevant-tc") ||
@@ -6042,6 +6174,21 @@ main(int argc, char **argv)
 			    "release");
 			check(sim.cmd7_next_index == GTA4L_EMMC_CMD13,
 			    "the command after CMD7 is not CMD13");
+		}
+		if (scenario_is(scenario, "cmd7-dat0-late-release")) {
+			check(sim.cmd7_next_index == GTA4L_EMMC_CMD13,
+			    "the command after the late DAT0 release is not "
+			    "CMD13");
+			check(sim.cmd7_next_issue_time_us >=
+			    sim.cmd7_issue_time_us +
+			    GTA4L_EMMC_CMD_TIMEOUT_US,
+			    "init issued CMD13 before the busy helper bound");
+			check(sim.cmd7_next_issue_time_us <
+			    sim.cmd7_issue_time_us +
+			    GTA4L_EMMC_CMD_TIMEOUT_US +
+			    (uint64_t)4u * GTA4L_EMMC_POLL_STEP_US,
+			    "init did not fall through promptly after the "
+			    "busy helper bound");
 		}
 		if (scenario_is(scenario, "cmd7-stale-status")) {
 			check(host.cmd7_pre_normal == 0u,

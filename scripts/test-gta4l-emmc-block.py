@@ -38,6 +38,29 @@ VERIFY_HARNESS = SIM / 'verify_harness.cpp'
 VERIFY_PROVIDER = SIM / 'verify_provider.c'
 VERIFIED_ROOT_KIT = UNIXNU / 'kits' / 'VerifiedRoot'
 
+def function_body(text, name):
+    marker = 'Gta4lEmmcBlock::' + name + '('
+    start = text.index(marker)
+    brace = text.index('{', start)
+    depth = 0
+    for index in range(brace, len(text)):
+        if text[index] == '{':
+            depth += 1
+        elif text[index] == '}':
+            depth -= 1
+            if depth == 0:
+                return text[brace:index + 1]
+    raise AssertionError('unterminated function ' + name)
+
+
+def dma_read_locked(text):
+    return function_body(text, 'dmaReadLocked')
+
+
+def verified_window_read(text):
+    return function_body(text, 'verifiedWindowRead')
+
+
 FORBIDDEN = [
     'gta4l_emmc_read_block',
     'sdhci',
@@ -1722,9 +1745,14 @@ ADAPTER_MUTATIONS = [
      'dma-success'),
     ('stack-dma-gate-dropped',
      [('\tIOLockLock(gate);\n'
-       '\tif (!online) {\n',
-       '\tif (!online) {\n')],
+       '\tif (!online) {\n'
+       '\t\tIOLockUnlock(gate);\n'
+       '\t\tcompletion->action(completion->target, completion->parameter,\n',
+       '\tif (!online) {\n'
+       '\t\tIOLockUnlock(gate);\n'
+       '\t\tcompletion->action(completion->target, completion->parameter,\n')],
      'dma-success'),
+
     ('stack-dma-counter-dropped',
      [('\t\tself->dmaRequests++;\n'
        '\t\tself->dmaBlocks += count;\n',
@@ -2338,26 +2366,57 @@ POLICY_MUTATIONS = [
 ]
 
 VERIFY_MUTATIONS = [
+    ('cache-always-on',
+     [('\t\tcacheHit = windowOwner->runCacheMode &&\n',
+       '\t\tcacheHit = true &&\n'),
+      ('\t\t} else if (windowOwner->runCacheMode) {', '\t\t} else {'),
+      ('\t\tif (!cacheHit && windowOwner->runCacheMode) {',
+       '\t\tif (!cacheHit) {')],
+     'run-cache-off'),
+    ('retry-clobber-not-recomputed',
+     [('\t\t\t\t\tuint32_t retryCount;\n\n', ''),
+      ('\t\t\t\t\tretryCount =\n'
+       '\t\t\t\t\t    gta4l_emmc_block_verify_spans(\n'
+       '\t\t\t\t\t    imageBytes, start, end,\n'
+       '\t\t\t\t\t    verifySpans,\n'
+       '\t\t\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);\n'
+       '\t\t\t\t\tif (retryCount != count) {\n'
+       '\t\t\t\t\t\tIOLockUnlock(verifyLock);\n'
+       '\t\t\t\t\t\t*status = kIOReturnBadArgument;\n'
+       '\t\t\t\t\t\treturn true;\n'
+       '\t\t\t\t\t}\n', '')],
+     'lifetime-recover-clobber'),
+    ('runtime-copy-bounds-guard-dropped',
+     [('\t\t\tif ((copyStart < start) ||\n'
+       '\t\t\t    (copyStart < verifySpans[index].start) ||\n'
+       '\t\t\t    (copyEnd <= copyStart) ||\n'
+       '\t\t\t    ((copyEnd - start) >\n'
+       '\t\t\t    (uint64_t)buffer->getLength())) {\n'
+       '\t\t\t\tIOLockUnlock(verifyLock);\n'
+       '\t\t\t\t*status = kIOReturnBadArgument;\n'
+       '\t\t\t\treturn true;\n'
+       '\t\t\t}\n', '')],
+     'copy-bounds-clobber'),
     ('group-one-span',
      [('\tgroupBytes = (uint32_t)(groupEnd - groupStart);\n',
        '\tgroupBytes = (uint32_t)(groupEnd - groupStart);\n'
-       '\tgroupBytes = spans[0].bytes;\n')],
+       '\tgroupBytes = verifySpans[0].bytes;\n')],
      'multi-span'),
     ('skip-verify',
      [('\t\t\tif (vr_verify_block(&state->view,\n'
-       '\t\t\t    spans[index].start /\n'
+       '\t\t\t    verifySpans[index].start /\n'
        '\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES,\n'
-       '\t\t\t    spanData, spans[index].bytes,\n'
+       '\t\t\t    spanData, verifySpans[index].bytes,\n'
        '\t\t\t    &vr_xnu_crypto) != VR_OK) {\n',
        '\t\t\tif (0) {\n')],
      'read-tamper'),
     ('wrong-block',
-     [('\t\t\t    spans[index].start /\n'
+     [('\t\t\t    verifySpans[index].start /\n'
        '\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES,\n'
-       '\t\t\t    spanData, spans[index].bytes,\n',
-       '\t\t\t    (spans[index].start / '
+       '\t\t\t    spanData, verifySpans[index].bytes,\n',
+       '\t\t\t    (verifySpans[index].start / '
        'GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES) + 1u,\n'
-       '\t\t\t    spanData, spans[index].bytes,\n')],
+       '\t\t\t    spanData, verifySpans[index].bytes,\n')],
      'load-and-read'),
     ('drop-offline-latch',
      [('\t\t\t\tstate->ready = 0u;\n'
@@ -2392,29 +2451,31 @@ VERIFY_MUTATIONS = [
        '\t\t\treturn kIOReturnNotWritable;\n'
        '\t\t}\n')],
      'write-refused'),
-    ('accept-missing-completion',
-     [('\t\t\tif ((result != kIOReturnSuccess) || !record.called ||\n'
-       '\t\t\t    (record.status != kIOReturnSuccess) ||\n'
-       '\t\t\t    (record.actual != groupBytes)) {\n',
+    ('accept-short-read',
+     [('\t\t\tif ((result != kIOReturnSuccess) ||\n'
+       '\t\t\t    (actual != runBytes)) {\n',
        '\t\t\tif (result != kIOReturnSuccess) {\n')],
      'completion-skipped'),
     ('copy-before-verify',
-     [('\t\t\tif (vr_verify_block(&state->view,\n'       '\t\t\t    spans[index].start /\n'
+     [('\t\t\tif (vr_verify_block(&state->view,\n'       '\t\t\t    verifySpans[index].start /\n'
        '\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES,\n'
-       '\t\t\t    spanData, spans[index].bytes,\n'
+       '\t\t\t    spanData, verifySpans[index].bytes,\n'
        '\t\t\t    &vr_xnu_crypto) != VR_OK) {\n',
-       '\t\t\tcopyStart = (start > spans[index].start) ?\n'
-       '\t\t\t    start : spans[index].start;\n'
-       '\t\t\tcopyEnd = (end < spans[index].start + '
-       'spans[index].bytes) ?\n'
-       '\t\t\t    end : spans[index].start + spans[index].bytes;\n'
-       '\t\t\t(void)buffer->writeBytes((IOByteCount)(copyStart - start),\n'
-       '\t\t\t    spanData + (copyStart - spans[index].start),\n'
-       '\t\t\t    (IOByteCount)(copyEnd - copyStart));\n'
+       '\t\t\tcopyStart = (start > verifySpans[index].start) ?\n'
+       '\t\t\t    start : verifySpans[index].start;\n'
+       '\t\t\tcopyEnd = (end < verifySpans[index].start + '
+       'verifySpans[index].bytes) ?\n'
+       '\t\t\t    end : verifySpans[index].start + verifySpans[index].bytes;\n'
+       '\t\t\tif (buffer->writeBytes((IOByteCount)(copyStart - start),\n'
+       '\t\t\t    spanData + (copyStart - verifySpans[index].start),\n'
+       '\t\t\t    (IOByteCount)(copyEnd - copyStart)) !=\n'
+       '\t\t\t    (IOByteCount)(copyEnd - copyStart)) {\n'
+       '\t\t\t\treturn true;\n'
+       '\t\t\t}\n'
        '\t\t\tif (vr_verify_block(&state->view,\n'
-       '\t\t\t    spans[index].start /\n'
+       '\t\t\t    verifySpans[index].start /\n'
        '\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES,\n'
-       '\t\t\t    spanData, spans[index].bytes,\n'
+       '\t\t\t    spanData, verifySpans[index].bytes,\n'
        '\t\t\t    &vr_xnu_crypto) != VR_OK) {\n')],
      'read-tamper'),
     ('lifetime-no-recovery',
@@ -2578,6 +2639,113 @@ def check_build_contract():
           'archive configuration')
 
 
+VERIFY_SPANS_LOCK_MUTATIONS = [
+    ('spans-before-lock',
+     '\t{\n'
+     '\t\tuint64_t wait_start = gta4l_verify_ticks();\n'
+     '\n'
+     '\t\tIOLockLock(verifyLock);\n'
+     '\t\t__atomic_fetch_add(&gta4l_emmc_verify_lock_ticks,\n'
+     '\t\t    gta4l_verify_ticks() - wait_start, __ATOMIC_RELAXED);\n'
+     '\t}\n'
+     '\t__atomic_fetch_add(&gta4l_emmc_verify_calls, 1, __ATOMIC_RELAXED);\n'
+     '\tif (state->ready == 0u) {\n'
+     '\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t*status = kIOReturnNoMedia;\n'
+     '\t\treturn true;\n'
+     '\t}\n'
+     '\tcount = gta4l_emmc_block_verify_spans(imageBytes, start, end,\n'
+     '\t    verifySpans, GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);\n'
+     '\tif (count == 0u) {\n'
+     '\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t*status = kIOReturnBadArgument;\n'
+     '\t\treturn true;\n'
+     '\t}\n',
+     '\tcount = gta4l_emmc_block_verify_spans(imageBytes, start, end,\n'
+     '\t    verifySpans, GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);\n'
+     '\tif (count == 0u) {\n'
+     '\t\t*status = kIOReturnBadArgument;\n'
+     '\t\treturn true;\n'
+     '\t}\n'
+     '\tIOLockLock(verifyLock);\n'
+     '\tif (state->ready == 0u) {\n'
+     '\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t*status = kIOReturnNoMedia;\n'
+     '\t\treturn true;\n'
+     '\t}\n',
+     'lock-order'),
+    ('drop-copy-bounds-guard',
+     '\t\t\tif ((copyStart < start) ||\n'
+     '\t\t\t    (copyStart < verifySpans[index].start) ||\n'
+     '\t\t\t    (copyEnd <= copyStart) ||\n'
+     '\t\t\t    ((copyEnd - start) >\n'
+     '\t\t\t    (uint64_t)buffer->getLength())) {\n'
+     '\t\t\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t\t\t*status = kIOReturnBadArgument;\n'
+     '\t\t\t\treturn true;\n'
+     '\t\t\t}\n',
+     '',
+     'copy-bounds'),
+    ('retry-no-recompute-spans',
+     '\t\t\t\t\tuint32_t retryCount;\n\n'
+     '\t\t\t\t\t{\n'
+     '\t\t\t\t\t\tuint64_t retry_start =\n'
+     '\t\t\t\t\t\t    gta4l_verify_ticks();\n'
+     '\n'
+     '\t\t\t\t\t\tIOLockLock(verifyLock);\n'
+     '\t\t\t\t\t\t__atomic_fetch_add(\n'
+     '\t\t\t\t\t\t    &gta4l_emmc_verify_lock_ticks,\n'
+     '\t\t\t\t\t\t    gta4l_verify_ticks() -\n'
+     '\t\t\t\t\t\t    retry_start,\n'
+     '\t\t\t\t\t\t    __ATOMIC_RELAXED);\n'
+     '\t\t\t\t\t}\n'
+     '\t\t\t\t\tif (state->ready == 0u) {\n'
+     '\t\t\t\t\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t\t\t\t\t*status = kIOReturnNoMedia;\n'
+     '\t\t\t\t\t\treturn true;\n'
+     '\t\t\t\t\t}\n'
+     '\t\t\t\t\tretryCount =\n'
+     '\t\t\t\t\t    gta4l_emmc_block_verify_spans(\n'
+     '\t\t\t\t\t    imageBytes, start, end,\n'
+     '\t\t\t\t\t    verifySpans,\n'
+     '\t\t\t\t\t    GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);\n'
+     '\t\t\t\t\tif (retryCount != count) {\n'
+     '\t\t\t\t\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t\t\t\t\t*status = kIOReturnBadArgument;\n'
+     '\t\t\t\t\t\treturn true;\n'
+     '\t\t\t\t\t}\n',
+     '\t\t\t\t\tIOLockLock(verifyLock);\n'
+     '\t\t\t\t\tif (state->ready == 0u) {\n'
+     '\t\t\t\t\t\tIOLockUnlock(verifyLock);\n'
+     '\t\t\t\t\t\t*status = kIOReturnNoMedia;\n'
+     '\t\t\t\t\t\treturn true;\n'
+     '\t\t\t\t\t}\n',
+     'retry-spans'),
+]
+
+
+def check_verified_window_mutations(adapter):
+    def predicate(text, kind):
+        body = verified_window_read(text)
+        if kind == 'lock-order':
+            return body.index('IOLockLock(verifyLock);') < \
+                body.index('gta4l_emmc_block_verify_spans(')
+        if kind == 'copy-bounds':
+            return '(copyEnd <= copyStart) ||' in body
+        return 'retryCount =' in body and 'if (retryCount != count)' in body
+
+    assert predicate(adapter, 'lock-order'), 'verifySpans lock order regressed'
+    assert predicate(adapter, 'copy-bounds'), 'copy bounds guard regressed'
+    assert predicate(adapter, 'retry-spans'), 'retry span recompute regressed'
+    for name, old, new, kind in VERIFY_SPANS_LOCK_MUTATIONS:
+        assert adapter.count(old) == 1, (
+            f'{name}: anchor count {adapter.count(old)}')
+        mutated = adapter.replace(old, new, 1)
+        assert not predicate(mutated, kind), (
+            f'{name}: source mutation was not rejected')
+        print(f'PASS source mutation {name} rejected ({kind})')
+
+
 def check_adapter_source():
     adapter = ADAPTER.read_text()
     policy = POLICY.read_text()
@@ -2627,8 +2795,14 @@ def check_adapter_source():
     assert 'dmaTableDescriptor->prepare(kIODirectionOut)' in adapter and \
         'dmaBufferDescriptor->prepare(kIODirectionIn)' in adapter and \
         'dmaTableDescriptor->complete(kIODirectionOut)' in adapter and \
-        'dmaBufferDescriptor->complete(kIODirectionIn)' in adapter, \
-        'DMA bounce descriptors must be prepared and completed'
+        'dmaBufferDescriptor->complete(kIODirectionIn)' in adapter and \
+        'dmaTablePrepared' in adapter and 'dmaBufferPrepared' in adapter, \
+        'DMA bounce descriptors must be prepared once and completed once'
+    assert 'dmaTableDescriptor->prepare' not in dma_read_locked(adapter) and \
+        'dmaBufferDescriptor->prepare' not in dma_read_locked(adapter) and \
+        'dmaTableDescriptor->complete' not in dma_read_locked(adapter) and \
+        'dmaBufferDescriptor->complete' not in dma_read_locked(adapter), \
+        'DMA descriptors must not be prepared or completed per read'
     assert 'kIOStorageAccessReaderWriter' not in adapter, \
         'report media must never request writer access'
     assert '->write(' not in adapter and 'IOStorage::write' not in adapter, \
@@ -2910,6 +3084,32 @@ def check_adapter_source():
         'a published window must verify every span and latch a mismatch'
     assert 'verifiedWindowRead(buffer, blockNumber, nblks' in adapter, \
         'the window role must route reads through the verified path'
+    verified = verified_window_read(adapter)
+    assert 'IOMemoryDescriptor::withAddress' not in verified and \
+        'descriptor->prepare' not in verified and \
+        'ownerReadInto(runBuffer' in verified, \
+        'verified read must use the internal kernel-buffer read'
+    assert 'spans[GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS]' not in verified and \
+        'verifySpans[' in verified, \
+        'verify spans must live on the object, not the stack'
+    assert verified.index('IOLockLock(verifyLock);') < \
+        verified.index('gta4l_emmc_block_verify_spans('), \
+        'verifySpans must be written only after verifyLock is held'
+    assert 'retryCount =\n\t\t\t\t\t    gta4l_emmc_block_verify_spans(' in \
+        verified and 'if (retryCount != count) {' in verified, \
+        'the lifetime failure retry must rebuild verifySpans under the lock'
+    assert '(copyEnd <= copyStart) ||' in verified and \
+        '(uint64_t)buffer->getLength()' in verified, \
+        'the verified copy must reject an inconsistent range before writeBytes'
+    check_verified_window_mutations(adapter)
+    assert 'requestKernelBytes - offset' in function_body(
+        adapter, 'copyOutCallback') and \
+        'memcpy(self->requestKernelBuffer + offset' in function_body(
+        adapter, 'copyOutCallback'), \
+        'kernel-buffer copy-out must reject an out-of-range offset or length'
+    assert 'gta4l_test_owner_read_into_hook' in ADAPTER_SUPPORT.read_text() and \
+        'gta4l_test_owner_read_into_hook' in VERIFY_HARNESS.read_text(), \
+        'the host seam must stand in for the internal owner read'
     assert 'GTA4L_EMMC_BLOCK_HOST_VERIFY' in adapter and \
         'Gta4lEmmcBlockHostSha384.h' in adapter and \
         'gta4l_test_owner_read_hook' in adapter, \
@@ -3556,8 +3756,8 @@ def check_verify_adapter(compiler, cxx, temp):
         'verified-read scenarios failed:\n' + run.stdout + run.stderr)
     assert 'PASS gta4l verified read adapter' in run.stdout, run.stdout
     passes = run.stdout.count('PASS ')
-    assert passes == 30, f'expected 30 verified-read PASS lines, got {passes}'
-    print('PASS verified-read adapter: 29 scenarios against real runVerify '
+    assert passes == 34, f'expected 34 verified-read PASS lines, got {passes}'
+    print('PASS verified-read adapter: 33 scenarios against real runVerify '
           'and verifiedWindowRead')
     for name, replacements, scenario in VERIFY_MUTATIONS:
         mirror = temp / f'verify-{name}'
@@ -3615,8 +3815,7 @@ def main():
         return 0
     check_source()
     check_build_contract()
-    with tempfile.TemporaryDirectory(prefix='gta4l-emmc-block-',
-                                     dir='/tmp/opencode') as raw:
+    with tempfile.TemporaryDirectory(prefix='gta4l-emmc-block-') as raw:
         temp = Path(raw)
         run, built = compile_and_run(compiler, CORE, temp / 'block-test')
         assert run is not None, \

@@ -75,9 +75,43 @@ extern "C" const struct vr_crypto vr_xnu_crypto;
 #include "Gta4lEmmcBlockCore.h"
 #include "Gta4lEmmcBlockSha.h"
 
+/* S5z37: verified-read run cache geometry. One run is the nine-span verify
+ * buffer (36 KiB on the board). Four direct-mapped slots cover the concurrent
+ * readers; the history ring keeps random access from paying for readahead. */
+#define GTA4L_EMMC_BLOCK_RUN_SLOTS 4u
+#define GTA4L_EMMC_BLOCK_RUN_HISTORY 16u
+#define GTA4L_EMMC_BLOCK_RUN_BYTES \
+	(GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS * \
+	GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES)
+
 /* S5i: successful verified 4 KiB spans and their bytes. */
 volatile uint64_t gta4l_emmc_verify_spans = 0;
 volatile uint64_t gta4l_emmc_verify_bytes = 0;
+
+/* S5z36: where the verified-read phase spends its time. One counter per
+ * phase, in 19.2 MHz CNTVCT ticks: the verifyLock wait, the transport read,
+ * the per-span SHA-384 verification and the copy into the caller's buffer.
+ * The three phases dominate verifiedWindowRead, so their sum is the phase
+ * total; calls counts the parent requests that entered it. */
+volatile uint64_t gta4l_emmc_verify_calls = 0;
+volatile uint64_t gta4l_emmc_verify_lock_ticks = 0;
+volatile uint64_t gta4l_emmc_verify_io_ticks = 0;
+volatile uint64_t gta4l_emmc_verify_hash_ticks = 0;
+volatile uint64_t gta4l_emmc_verify_copy_ticks = 0;
+
+/* Host tests run on a machine without CNTVCT; there the counters stay 0 and
+ * the adapters still compile unchanged. */
+static inline uint64_t
+gta4l_verify_ticks(void)
+{
+#ifdef GTA4L_EMMC_BLOCK_HOST_TEST
+	return 0;
+#else
+	uint64_t value;
+	__asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(value));
+	return value;
+#endif
+}
 
 /* S5j: parent (caller) read requests per window. Counts are cumulative and
  * approximate under concurrency; they store no content. */
@@ -188,6 +222,20 @@ native_gta4l_emmc_activity(uint64_t *requests, uint64_t *blocks)
 
 /* S5i: verify spans versus all core reads, plus the repeated-LBA sketch.
  * Lock-free reads; the sketch is approximate under concurrency. */
+/* S5z36: verified-read phase times in CNTVCT ticks. */
+extern "C" void
+native_gta4l_emmc_verify_times(uint64_t out[5])
+{
+	if (out == nullptr) {
+		return;
+	}
+	out[0] = gta4l_emmc_verify_calls;
+	out[1] = gta4l_emmc_verify_lock_ticks;
+	out[2] = gta4l_emmc_verify_io_ticks;
+	out[3] = gta4l_emmc_verify_hash_ticks;
+	out[4] = gta4l_emmc_verify_copy_ticks;
+}
+
 extern "C" void
 native_gta4l_emmc_activity2(uint64_t *verify_spans, uint64_t *verify_bytes,
     uint64_t *repeat, uint64_t *last_lba, uint64_t *hot_lba,
@@ -830,12 +878,16 @@ public:
 	void free() override;
 	const char *windowName(void) const { return windowLabel; }
 #if GTA4L_EMMC_BLOCK_VERIFY_BUILT
-	bool verifiedWindowRead(IOMemoryDescriptor *buffer, UInt64 blockNumber,
-	    UInt64 nblks, IOReturn *status, UInt64 *actual);
-	bool lifetimeRootFailure(bool verificationMismatch, uint64_t block,
+ 	bool verifiedWindowRead(IOMemoryDescriptor *buffer, UInt64 blockNumber,
+ 	    UInt64 nblks, IOReturn *status, UInt64 *actual);
+ 	bool ownerReadInto(uint8_t *dest, uint32_t destBytes,
+ 	    UInt64 blockNumber, uint32_t nblks, IOReturn *status,
+ 	    UInt64 *actual);
+ 	bool lifetimeRootFailure(bool verificationMismatch, uint64_t block,
 	    IOReturn status);
 	void lifetimeRootOffline(void);
 	void rootSummary(char *buffer, size_t size) const;
+	void speedSummary(uint64_t out[6]) const;
 #endif
 
 	IOReturn doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
@@ -913,7 +965,7 @@ private:
 	    uint32_t count, void *buffer,
 	    struct gta4l_emmc_block_multi_result *result);
 	static uint32_t copyOutCallback(void *context, uint32_t offset,
-	    const void *source, uint32_t length);
+ 	    const void *source, uint32_t length);
 
 	bool initializeHardware(void);
 	bool claimTerminal(void);
@@ -1077,6 +1129,8 @@ private:
 	struct gta4l_emmc_block block;
 	struct gta4l_emmc_block_io io;
 	IOMemoryDescriptor *requestBuffer = nullptr;
+	uint8_t *requestKernelBuffer = nullptr;
+	uint32_t requestKernelBytes = 0;
 	uint8_t *chunk = nullptr;
 	uint32_t capacityBlocks = 0;
 	bool chunkedMode = false;
@@ -1203,6 +1257,9 @@ private:
 	bool verifyMode = false;
 	bool rootMode = false;
 	bool vreadMode = false;
+	/* S5z37 follow-up: opt-in verified-read run cache; off is the S5z36
+	 * per-group read, which measured faster on the device. */
+	bool runCacheMode = false;
 	bool rootErrorLatched = false;
 	bool rootOfflineNotified = false;
 	uint32_t rootErrors = 0;
@@ -1224,6 +1281,13 @@ private:
 	uint32_t speedFailStage =
 	    GTA4L_EMMC_BLOCK_SPEED_STAGE_NONE;
 	int32_t speedFailStatus = 0;
+	/* First host failure tuple captured before speedRecover() clears it. */
+	uint32_t speedFailValid = 0;
+	uint32_t speedFailIndex = 0;
+	uint32_t speedFailError = 0;
+	uint32_t speedFailNormal = 0;
+	uint32_t speedFailPresent = 0;
+	uint32_t speedFailStep = 0;
 	bool speedGateTimedOut = false;
 	uint32_t speedClockHz = GTA4L_EMMC_BLOCK_CLOCK_HZ;
 	bool speedTimingActive = false;
@@ -1296,7 +1360,18 @@ private:
 	bool windowRole = false;
 	Gta4lEmmcBlock *windowOwner = nullptr;
 	IOLock *verifyLock = nullptr;
-	uint8_t *verifiedSpan = nullptr;
+	struct gta4l_emmc_block_verify_span verifySpans[
+	    GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS];
+	/* S5z37: direct-mapped run cache and run-history ring. A miss reads
+	 * the request's own spans; once a run has been seen twice (hot), a
+	 * miss reads the whole run so the next requests in it are served from
+	 * RAM. Random access never repeats a run, so it never pays for
+	 * readahead. */
+	uint8_t *runCache[GTA4L_EMMC_BLOCK_RUN_SLOTS] = {};
+	uint64_t runCacheStart[GTA4L_EMMC_BLOCK_RUN_SLOTS] = {};
+	uint32_t runCacheBytes[GTA4L_EMMC_BLOCK_RUN_SLOTS] = {};
+	uint64_t runHistory[GTA4L_EMMC_BLOCK_RUN_HISTORY] = {};
+	uint32_t runHistoryNext = 0;
 	uint64_t windowBaseBlock = 0;
 	char windowLabel[GTA4L_EMMC_BLOCK_WINDOWS_NAME_BYTES] = {};
 	uint64_t bulkReadStart = 0;
@@ -1313,6 +1388,8 @@ private:
 	uint32_t bulkObservedForeign = 0;
 	uint8_t *dmaTable = nullptr;
 	uint8_t *dmaBuffer = nullptr;
+	bool dmaTablePrepared = false;
+	bool dmaBufferPrepared = false;
 	uint8_t *dmaPio = nullptr;
 	IOMemoryDescriptor *dmaTableDescriptor = nullptr;
 	IOMemoryDescriptor *dmaBufferDescriptor = nullptr;
@@ -1564,6 +1641,9 @@ Gta4lEmmcBlock::copyOutCallback(void *context, uint32_t offset,
 	IOByteCount copied;
 	uint32_t widthCopied;
 
+	if ((self == nullptr) || (source == nullptr) || (length == 0u)) {
+		return 0;
+	}
 	if (self->widthCaptureActive) {
 		widthCopied = 0;
 		if ((source != nullptr) &&
@@ -1607,6 +1687,14 @@ Gta4lEmmcBlock::copyOutCallback(void *context, uint32_t offset,
 			}
 		}
 		self->qualCapture.copied += length;
+	}
+	if (self->requestKernelBuffer != nullptr) {
+		if ((offset >= self->requestKernelBytes) ||
+		    (length > self->requestKernelBytes - offset)) {
+			return 0;
+		}
+		memcpy(self->requestKernelBuffer + offset, source, length);
+		return length;
 	}
 	if (self->requestBuffer == nullptr) {
 		return 0;
@@ -1726,6 +1814,7 @@ Gta4lEmmcBlock::start(IOService *provider)
 	uint32_t verifyTokens;
 	uint32_t rootTokens;
 	uint32_t vreadTokens;
+	uint32_t runcacheTokens;
 	int value = 0;
 	int partValue = 0;
 	int partcmpValue = 0;
@@ -1768,6 +1857,9 @@ Gta4lEmmcBlock::start(IOService *provider)
 	int vreadValue = 0;
 	int vreadParsed;
 	int vread;
+	int runcacheValue = 0;
+	int runcacheParsed;
+	int runcache;
 	int mode;
 	int partobs;
 	int partcmp;
@@ -1833,6 +1925,8 @@ Gta4lEmmcBlock::start(IOService *provider)
 	    GTA4L_EMMC_BLOCK_ROOT_ARG);
 	vreadTokens = gta4l_emmc_block_token_count(arguments,
 	    GTA4L_EMMC_BLOCK_VREAD_ARG);
+	runcacheTokens = gta4l_emmc_block_token_count(arguments,
+	    GTA4L_EMMC_BLOCK_RUNCACHE_ARG);
 	conflictTokens = gta4l_emmc_block_token_count(arguments,
 	    "gta4l-sdhci-audit") +
 	    gta4l_emmc_block_token_count(arguments, "gta4l-sdhci-snapshot") +
@@ -1937,6 +2031,11 @@ Gta4lEmmcBlock::start(IOService *provider)
 	    &vreadValue, sizeof(vreadValue));
 	if ((vreadParsed == 0) && (vreadTokens != 0)) {
 		vreadValue = -1;
+	}
+	runcacheParsed = PE_parse_boot_argn(GTA4L_EMMC_BLOCK_RUNCACHE_ARG,
+	    &runcacheValue, sizeof(runcacheValue));
+	if ((runcacheParsed == 0) && (runcacheTokens != 0)) {
+		runcacheValue = -1;
 	}
 	mode = gta4l_emmc_block_mode_select(blockTokens != 0, value,
 	    probeTokens != 0, conflictTokens != 0, blockTokens > 1u);
@@ -2830,6 +2929,26 @@ Gta4lEmmcBlock::start(IOService *provider)
 		return false;
 	}
 	vreadMode = (vread == GTA4L_EMMC_BLOCK_VREAD_ON);
+	/* The run cache is a behaviour modifier, not a rung: it is accepted on
+	 * any rung and only changes verifiedWindowRead(). The default stays
+	 * off (the S5z36 read path), which measured faster on the device. */
+	runcache = GTA4L_EMMC_BLOCK_RUNCACHE_OFF;
+	if (runcacheTokens != 0) {
+		if (runcacheTokens > 1u) {
+			IOLog("GTA4L-EMMC P5 REFUSED: duplicate "
+			    "gta4l-emmc-runcache token\n");
+			return false;
+		}
+		if ((runcacheParsed == 0) ||
+		    ((runcacheValue != GTA4L_EMMC_BLOCK_RUNCACHE_OFF) &&
+		    (runcacheValue != GTA4L_EMMC_BLOCK_RUNCACHE_ON))) {
+			IOLog("GTA4L-EMMC P5 REFUSED: gta4l-emmc-runcache "
+			    "value must be 0 or 1\n");
+			return false;
+		}
+		runcache = runcacheValue;
+	}
+	runCacheMode = (runcache == GTA4L_EMMC_BLOCK_RUNCACHE_ON);
 	if (widthMode) {
 		/* The reference and observed copies never alias: the reference
 		 * is filled only by the pre-switch 1-bit read, the observed
@@ -3022,6 +3141,12 @@ Gta4lEmmcBlock::start(IOService *provider)
 		report.speed_fail_stage =
 		    GTA4L_EMMC_BLOCK_SPEED_STAGE_NONE;
 		report.speed_fail_status = 0;
+		speedFailValid = 0;
+		speedFailIndex = 0;
+		speedFailError = 0;
+		speedFailNormal = 0;
+		speedFailPresent = 0;
+		speedFailStep = 0;
 		IOLockUnlock(reportLock);
 
 		speedWindow = (uint8_t *)IOMallocContiguous(
@@ -3850,15 +3975,19 @@ Gta4lEmmcBlock::configureWindow(Gta4lEmmcBlock *owner, const char *name,
 	windowRole = true;
 #if GTA4L_EMMC_BLOCK_VERIFY_BUILT
 	verifyLock = IOLockAlloc();
-	verifiedSpan = (uint8_t *)IOMallocAligned(
-	    GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS *
-	    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES, PAGE_SIZE);
-	if ((verifyLock == nullptr) || (verifiedSpan == nullptr)) {
-		if (verifiedSpan != nullptr) {
-			IOFreeAligned(verifiedSpan,
-			    GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS *
-			    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES);
-			verifiedSpan = nullptr;
+	for (index = 0; index < GTA4L_EMMC_BLOCK_RUN_SLOTS; index++) {
+		runCache[index] = (uint8_t *)IOMallocAligned(
+		    GTA4L_EMMC_BLOCK_RUN_BYTES, PAGE_SIZE);
+	}
+	if ((verifyLock == nullptr) || (runCache[0] == nullptr) ||
+	    (runCache[1] == nullptr) || (runCache[2] == nullptr) ||
+	    (runCache[3] == nullptr)) {
+		for (index = 0; index < GTA4L_EMMC_BLOCK_RUN_SLOTS; index++) {
+			if (runCache[index] != nullptr) {
+				IOFreeAligned(runCache[index],
+				    GTA4L_EMMC_BLOCK_RUN_BYTES);
+				runCache[index] = nullptr;
+			}
 		}
 		if (verifyLock != nullptr) {
 			IOLockFree(verifyLock);
@@ -4004,11 +4133,12 @@ Gta4lEmmcBlock::free()
 {
 	windowOwner = nullptr;
 	windowRole = false;
-	if (verifiedSpan != nullptr) {
-		IOFreeAligned(verifiedSpan,
-		    GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS *
-		    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES);
-		verifiedSpan = nullptr;
+	for (uint32_t slot = 0; slot < GTA4L_EMMC_BLOCK_RUN_SLOTS; slot++) {
+		if (runCache[slot] != nullptr) {
+			IOFreeAligned(runCache[slot],
+			    GTA4L_EMMC_BLOCK_RUN_BYTES);
+			runCache[slot] = nullptr;
+		}
 	}
 	if (verifyLock != nullptr) {
 		IOLockFree(verifyLock);
@@ -9528,6 +9658,14 @@ Gta4lEmmcBlock::speedLatchFailure(uint32_t stage, int32_t status)
 	if (speedFailStage == GTA4L_EMMC_BLOCK_SPEED_STAGE_NONE) {
 		speedFailStage = stage;
 		speedFailStatus = status;
+		/* speedRecover() clears the core failure tuple; keep it for
+		 * the panic line before that happens. */
+		speedFailValid = host.fail_valid;
+		speedFailIndex = host.fail_index;
+		speedFailError = host.fail_error;
+		speedFailNormal = host.fail_normal;
+		speedFailPresent = host.fail_present;
+		speedFailStep = host.fail_step;
 	}
 	report.speed = 1u;
 	report.speed_fail_stage = speedFailStage;
@@ -10597,6 +10735,11 @@ Gta4lEmmcBlock::dmaAllocate()
 		dmaRelease();
 		return false;
 	}
+	if (dmaTableDescriptor->prepare(kIODirectionOut) != kIOReturnSuccess) {
+		dmaRelease();
+		return false;
+	}
+	dmaTablePrepared = true;
 	physical = dmaTableDescriptor->getPhysicalSegment(0, &segment,
 	    kIOMemoryMapperNone);
 	if ((physical == 0) || (segment < PAGE_SIZE) ||
@@ -10605,6 +10748,11 @@ Gta4lEmmcBlock::dmaAllocate()
 		return false;
 	}
 	dmaTablePhysical = (uint32_t)physical;
+	if (dmaBufferDescriptor->prepare(kIODirectionIn) != kIOReturnSuccess) {
+		dmaRelease();
+		return false;
+	}
+	dmaBufferPrepared = true;
 	physical = dmaBufferDescriptor->getPhysicalSegment(0, &segment,
 	    kIOMemoryMapperNone);
 	if ((physical == 0) ||
@@ -10622,10 +10770,18 @@ void
 Gta4lEmmcBlock::dmaRelease()
 {
 	if (dmaTableDescriptor != nullptr) {
+		if (dmaTablePrepared) {
+			(void)dmaTableDescriptor->complete(kIODirectionOut);
+			dmaTablePrepared = false;
+		}
 		dmaTableDescriptor->release();
 		dmaTableDescriptor = nullptr;
 	}
 	if (dmaBufferDescriptor != nullptr) {
+		if (dmaBufferPrepared) {
+			(void)dmaBufferDescriptor->complete(kIODirectionIn);
+			dmaBufferPrepared = false;
+		}
 		dmaBufferDescriptor->release();
 		dmaBufferDescriptor = nullptr;
 	}
@@ -10775,21 +10931,10 @@ Gta4lEmmcBlock::dmaReadLocked(uint32_t lba, uint32_t blocks, uint32_t bytes)
 #ifdef GTA4L_EMMC_BLOCK_HOST_TEST
 	gta4l_test_adma_set_buffer(dmaBuffer, bytes);
 #endif
-	if ((dmaTableDescriptor->prepare(kIODirectionOut) !=
-	    kIOReturnSuccess) ||
-	    (dmaBufferDescriptor->prepare(kIODirectionIn) !=
-	    kIOReturnSuccess)) {
-		(void)dmaTableDescriptor->complete(kIODirectionOut);
-		(void)dmaBufferDescriptor->complete(kIODirectionIn);
-		report.dma_stage = GTA4L_EMMC_BLOCK_DMA_STAGE_TABLE;
-		return false;
-	}
 	if (!dmaCacheStore(bytes)) {
 		dmaFails++;
 		report.dma_stage = GTA4L_EMMC_BLOCK_DMA_STAGE_CACHE;
 		dmaDiagCapture(nullptr);
-		(void)dmaTableDescriptor->complete(kIODirectionOut);
-		(void)dmaBufferDescriptor->complete(kIODirectionIn);
 		return false;
 	}
 	start = gta4l_emmc_platform_counter();
@@ -10801,13 +10946,9 @@ Gta4lEmmcBlock::dmaReadLocked(uint32_t lba, uint32_t blocks, uint32_t bytes)
 		dmaFails++;
 		report.dma_stage = GTA4L_EMMC_BLOCK_DMA_STAGE_CACHE;
 		dmaDiagCapture(&result);
-		(void)dmaTableDescriptor->complete(kIODirectionOut);
-		(void)dmaBufferDescriptor->complete(kIODirectionIn);
 		dmaDat += elapsed;
 		return false;
 	}
-	(void)dmaTableDescriptor->complete(kIODirectionOut);
-	(void)dmaBufferDescriptor->complete(kIODirectionIn);
 	dmaDat += elapsed;
 	if ((rc != GTA4L_EMMC_OK) ||
 	    (result.completed_blocks != blocks)) {
@@ -11930,6 +12071,54 @@ Gta4lEmmcBlock::rootSummary(char *buffer, size_t size) const
 	IOLockUnlock(reportLock);
 }
 
+void
+Gta4lEmmcBlock::speedSummary(uint64_t out[6]) const
+{
+	bool locked = false;
+
+	if (out == 0) {
+		return;
+	}
+	out[0] = 0;
+	out[1] = 0;
+	out[2] = 0;
+	out[3] = 0;
+	out[4] = 0;
+	out[5] = 0;
+	if (reportLock != nullptr) {
+		locked = IOLockTryLock(reportLock);
+	}
+	if (!locked) {
+		return;
+	}
+	out[0] = report.speed_wtry;
+	out[1] = report.speed_wid;
+	out[2] = report.speed_wfall;
+	out[3] = report.speed_verified;
+	out[4] = report.speed_hb;
+	out[5] = report.speed_ha;
+	IOLockUnlock(reportLock);
+}
+
+extern "C" void
+native_gta4l_emmc_speed(uint64_t out[6])
+{
+	Gta4lEmmcBlock *owner = gta4l_root_summary_owner;
+
+	if (out == 0) {
+		return;
+	}
+	out[0] = 0;
+	out[1] = 0;
+	out[2] = 0;
+	out[3] = 0;
+	out[4] = 0;
+	out[5] = 0;
+	if (owner != nullptr) {
+		owner->speedSummary(out);
+	}
+}
+
 extern "C" void
 native_owner_root_summary(char *buffer, size_t size)
 {
@@ -12072,11 +12261,125 @@ gta4l_verify_completion_action(void *target, void *parameter,
 }
 
 bool
+Gta4lEmmcBlock::ownerReadInto(uint8_t *dest, uint32_t destBytes,
+    UInt64 blockNumber, uint32_t nblks, IOReturn *status, UInt64 *actual)
+{
+	enum gta4l_emmc_block_request_result check;
+	uint64_t completed = 0;
+	int result;
+
+	if ((dest == nullptr) || (status == nullptr) || (actual == nullptr) ||
+	    (nblks == 0u) ||
+	    (destBytes < nblks * GTA4L_EMMC_BLOCK_BYTES)) {
+		return false;
+	}
+	if ((blockNumber >= (UInt64)capacityBlocks) ||
+	    (nblks > (UInt64)capacityBlocks - blockNumber)) {
+		return false;
+	}
+	if (gate == nullptr) {
+		return false;
+	}
+	check = gta4l_emmc_block_request_check(capacityBlocks, blockNumber,
+	    nblks, destBytes, GTA4L_EMMC_BLOCK_DIRECTION_READ,
+	    online ? 1 : 0);
+	if (check == GTA4L_EMMC_BLOCK_REQUEST_NOT_WRITABLE) {
+		*status = kIOReturnNotWritable;
+		*actual = 0;
+		return true;
+	}
+	if (check == GTA4L_EMMC_BLOCK_REQUEST_TOO_LARGE) {
+		*status = kIOReturnMessageTooLarge;
+		*actual = 0;
+		return true;
+	}
+	if (check == GTA4L_EMMC_BLOCK_REQUEST_BAD_ARGUMENT) {
+		*status = kIOReturnBadArgument;
+		*actual = 0;
+		return true;
+	}
+#ifdef GTA4L_EMMC_BLOCK_HOST_TEST
+	if (gta4l_test_owner_read_into_hook != nullptr) {
+		(void)gta4l_test_owner_read_into_hook(this, dest, destBytes,
+		    blockNumber, nblks, status, actual);
+		return true;
+	}
+#endif
+	IOLockLock(gate);
+	if (!online) {
+		IOLockUnlock(gate);
+		*status = kIOReturnNoMedia;
+		*actual = 0;
+		return true;
+	}
+	requestKernelBuffer = dest;
+	requestKernelBytes = destBytes;
+	if (qualCapture.pending &&
+	    (blockNumber == qualCapture.block) &&
+	    (nblks == qualCapture.nblks) &&
+	    (destBytes == qualCapture.bytes)) {
+		if (qualCapture.active || qualCapture.captured) {
+			qualCapture.ambiguous = true;
+		} else {
+			qualCapture.active = true;
+			qualCapture.copied = 0;
+			qualCapture.matches = 0;
+			qualCapture.mismatch_valid = 0;
+			qualCapture.mismatch_offset = 0;
+			qualCapture.cmd17 = 0;
+			qualCapture.cmd18 = 0;
+			qualCapture.cmd18_blocks = 0;
+			qualCapture.stops = 0;
+			qualCapture.stop_failures = 0;
+			qualCapture.last_stop_result = 0;
+		}
+	}
+	result = gta4l_emmc_block_read(&block, blockNumber, nblks, destBytes,
+	    GTA4L_EMMC_BLOCK_READ, &completed);
+	if (qualCapture.active) {
+		qualCapture.result = result;
+		qualCapture.completed = (completed > 0xffffffffu) ?
+		    0xffffffffu : (uint32_t)completed;
+		qualCapture.captured = true;
+		qualCapture.active = false;
+	}
+	requestKernelBuffer = nullptr;
+	requestKernelBytes = 0;
+	if (result != GTA4L_EMMC_BLOCK_OK) {
+		online = false;
+	}
+	IOLockUnlock(gate);
+	switch (result) {
+	case GTA4L_EMMC_BLOCK_OK:
+		*status = kIOReturnSuccess;
+		break;
+	case GTA4L_EMMC_BLOCK_NOT_WRITABLE:
+		*status = kIOReturnNotWritable;
+		break;
+	case GTA4L_EMMC_BLOCK_NO_MEDIA:
+		*status = kIOReturnNoMedia;
+		break;
+	case GTA4L_EMMC_BLOCK_TOO_LARGE:
+		*status = kIOReturnMessageTooLarge;
+		break;
+	case GTA4L_EMMC_BLOCK_SHORT_COPY:
+		*status = kIOReturnNoMemory;
+		break;
+	case GTA4L_EMMC_BLOCK_IO_ERROR:
+		*status = kIOReturnIOError;
+		break;
+	default:
+		*status = kIOReturnBadArgument;
+		break;
+	}
+	*actual = completed;
+	return true;
+}
+
+bool
 Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
     UInt64 blockNumber, UInt64 nblks, IOReturn *status, UInt64 *actual)
 {
-	struct gta4l_emmc_block_verify_span
-	    spans[GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS];
 	struct gta4l_verified_window_state *state;
 	uint64_t start;
 	uint64_t end;
@@ -12088,10 +12391,17 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 	uint32_t groupLast;
 	uint32_t count;
 	uint32_t index;
+	uint32_t runBytes;
+	uint32_t slot;
+	uint8_t hot;
+	uint8_t *runBuffer;
+	uint64_t readStart;
+	bool cacheHit;
 
 	if ((buffer == nullptr) || (status == nullptr) || (actual == nullptr) ||
 	    (windowOwner == nullptr) || (verifyLock == nullptr) ||
-	    (verifiedSpan == nullptr)) {
+	    (runCache[0] == nullptr) || (runCache[1] == nullptr) ||
+	    (runCache[2] == nullptr) || (runCache[3] == nullptr)) {
 		return false;
 	}
 	state = gta4l_verified_by_label(windowLabel);
@@ -12115,16 +12425,24 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 		*status = kIOReturnBadArgument;
 		return true;
 	}
-	count = gta4l_emmc_block_verify_spans(imageBytes, start, end,
-	    spans, GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);
-	if (count == 0u) {
-		*status = kIOReturnBadArgument;
-		return true;
+	{
+		uint64_t wait_start = gta4l_verify_ticks();
+
+		IOLockLock(verifyLock);
+		__atomic_fetch_add(&gta4l_emmc_verify_lock_ticks,
+		    gta4l_verify_ticks() - wait_start, __ATOMIC_RELAXED);
 	}
-	IOLockLock(verifyLock);
+	__atomic_fetch_add(&gta4l_emmc_verify_calls, 1, __ATOMIC_RELAXED);
 	if (state->ready == 0u) {
 		IOLockUnlock(verifyLock);
 		*status = kIOReturnNoMedia;
+		return true;
+	}
+	count = gta4l_emmc_block_verify_spans(imageBytes, start, end,
+	    verifySpans, GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);
+	if (count == 0u) {
+		IOLockUnlock(verifyLock);
+		*status = kIOReturnBadArgument;
 		return true;
 	}
 	/* The spans are contiguous and 4 KiB aligned. Read as many spans as
@@ -12133,12 +12451,12 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 	 * one per span. */
 	for (groupFirst = 0; groupFirst < count; ) {
 		groupLast = groupFirst;
-		groupStart = spans[groupFirst].start;
+		groupStart = verifySpans[groupFirst].start;
 		while (groupLast + 1u < count) {
-			uint64_t nextStart = spans[groupLast + 1u].start;
-			uint64_t nextEnd = nextStart + spans[groupLast + 1u].bytes;
-			uint64_t previousEnd = spans[groupLast].start +
-			    spans[groupLast].bytes;
+			uint64_t nextStart = verifySpans[groupLast + 1u].start;
+			uint64_t nextEnd = nextStart + verifySpans[groupLast + 1u].bytes;
+			uint64_t previousEnd = verifySpans[groupLast].start +
+			    verifySpans[groupLast].bytes;
 
 			if ((nextStart != previousEnd) ||
 			    ((nextEnd - groupStart) >
@@ -12147,7 +12465,7 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 			}
 			groupLast++;
 		}
-		groupEnd = spans[groupLast].start + spans[groupLast].bytes;
+		groupEnd = verifySpans[groupLast].start + verifySpans[groupLast].bytes;
 		groupBytes = (uint32_t)(groupEnd - groupStart);
 		if ((groupBytes == 0u) ||
 		    (groupBytes > GTA4L_EMMC_BLOCK_MAX_BYTES) ||
@@ -12156,50 +12474,134 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 			*status = kIOReturnBadArgument;
 			return true;
 		}
-		for (;;) {
-			struct gta4l_verify_completion record = {};
-			IOStorageCompletion completion;
-			IOMemoryDescriptor *descriptor;
-			IOReturn result;
+		/* S5z37 follow-up: direct-mapped run cache, opt-in through
+		 * gta4l-emmc-runcache=1. A hit needs the group inside the
+		 * slot's range. A miss reads the request itself; once the
+		 * run has been seen before (hot), a miss reads the whole run
+		 * so the requests that follow it are served from RAM.
+		 * Random access never repeats a run, so it never pays for
+		 * readahead. Every copied span is still verified against its
+		 * digest, so a cached run can only fail closed. With the
+		 * toggle off this is the S5z36 per-group read, which
+		 * measured faster on the device. */
+		slot = (uint32_t)((groupStart / GTA4L_EMMC_BLOCK_RUN_BYTES) &
+		    (GTA4L_EMMC_BLOCK_RUN_SLOTS - 1u));
+		cacheHit = windowOwner->runCacheMode &&
+		    (runCacheBytes[slot] != 0u) &&
+		    (groupStart >= runCacheStart[slot]) &&
+		    ((groupStart + groupBytes) <=
+		    (runCacheStart[slot] + (uint64_t)runCacheBytes[slot]));
+		readStart = groupStart;
+		runBytes = groupBytes;
+		if (cacheHit) {
+			readStart = runCacheStart[slot];
+			runBytes = runCacheBytes[slot];
+		} else if (windowOwner->runCacheMode) {
+			uint64_t runIndex =
+			    groupStart / GTA4L_EMMC_BLOCK_RUN_BYTES;
+			uint64_t runStart =
+			    runIndex * GTA4L_EMMC_BLOCK_RUN_BYTES;
+			uint64_t runEnd =
+			    runStart + GTA4L_EMMC_BLOCK_RUN_BYTES;
+			uint64_t coreMax =
+			    (uint64_t)GTA4L_EMMC_BLOCK_MAX_BLOCKS *
+			    GTA4L_EMMC_BLOCK_BYTES;
+			uint32_t history;
 
-			descriptor = IOMemoryDescriptor::withAddress(verifiedSpan,
-			    groupBytes, kIODirectionIn);
-			if (descriptor == nullptr) {
-				IOLockUnlock(verifyLock);
-				*status = kIOReturnNoMemory;
-				return true;
+			hot = 0u;
+			for (history = 0;
+			    history < GTA4L_EMMC_BLOCK_RUN_HISTORY;
+			    history++) {
+				if (runHistory[history] == (runIndex + 1u)) {
+					hot = 1u;
+					break;
+				}
 			}
-			completion.target = &record;
-			completion.action = gta4l_verify_completion_action;
-			completion.parameter = nullptr;
-			if (descriptor->prepare(kIODirectionIn) !=
-			    kIOReturnSuccess) {
-				descriptor->release();
-				IOLockUnlock(verifyLock);
-				*status = kIOReturnNoMemory;
-				return true;
+			runHistory[runHistoryNext %
+			    GTA4L_EMMC_BLOCK_RUN_HISTORY] = runIndex + 1u;
+			runHistoryNext++;
+			/* The core refuses a request above MAX_BLOCKS; on the
+			 * host's 512-byte test block that caps the run below
+			 * the nine verify spans the buffer holds. */
+			if (runEnd > runStart + coreMax) {
+				runEnd = runStart + coreMax;
 			}
-			result = windowOwner->doAsyncReadWrite(descriptor,
-			    windowBaseBlock + groupStart /
-			    GTA4L_EMMC_BLOCK_BYTES,
-			    groupBytes / GTA4L_EMMC_BLOCK_BYTES,
-			    nullptr, &completion);
-			(void)descriptor->complete(kIODirectionIn);
-			descriptor->release();
-			if ((result != kIOReturnSuccess) || !record.called ||
-			    (record.status != kIOReturnSuccess) ||
-			    (record.actual != groupBytes)) {
+			if (runEnd > imageBytes) {
+				runEnd = imageBytes;
+			}
+			if ((hot != 0u) &&
+			    ((groupStart + groupBytes) <= runEnd)) {
+				readStart = runStart;
+				runBytes = (uint32_t)(runEnd - runStart);
+			}
+		}
+		runBuffer = runCache[slot];
+		for (;;) {
+			IOReturn result;
+			UInt64 actual = 0;
+
+			/* S5z37: a cached run needs no transport at all. */
+			if (cacheHit) {
+				break;
+			}
+			{
+				uint64_t io_start = gta4l_verify_ticks();
+				bool io_done = windowOwner->ownerReadInto(runBuffer,
+				    runBytes, windowBaseBlock + readStart /
+				    GTA4L_EMMC_BLOCK_BYTES,
+				    runBytes / GTA4L_EMMC_BLOCK_BYTES,
+				    &result, &actual);
+
+				__atomic_fetch_add(
+				    &gta4l_emmc_verify_io_ticks,
+				    gta4l_verify_ticks() - io_start,
+				    __ATOMIC_RELAXED);
+				if (!io_done) {
+					IOLockUnlock(verifyLock);
+					*status = kIOReturnNoMemory;
+					return true;
+				}
+			}
+			if ((result != kIOReturnSuccess) ||
+			    (actual != runBytes)) {
 				IOLockUnlock(verifyLock);
 				*status = (result != kIOReturnSuccess) ? result :
-				    ((record.called &&
-				    (record.status != kIOReturnSuccess)) ?
-				    record.status : kIOReturnIOError);
+				    kIOReturnIOError;
+#ifdef GTA4L_EMMC_BLOCK_HOST_TEST
+				if (gta4l_test_spans_clobber_count != 0u) {
+					gta4l_test_spans_clobber_count--;
+					verifySpans[0].start = ~0ull;
+					verifySpans[0].bytes = GTA4L_EMMC_BLOCK_BYTES;
+				}
+#endif
 				if (lifetimeRootFailure(false, blockNumber,
 				    *status)) {
-					IOLockLock(verifyLock);
+					uint32_t retryCount;
+
+					{
+						uint64_t retry_start =
+						    gta4l_verify_ticks();
+
+						IOLockLock(verifyLock);
+						__atomic_fetch_add(
+						    &gta4l_emmc_verify_lock_ticks,
+						    gta4l_verify_ticks() -
+						    retry_start,
+						    __ATOMIC_RELAXED);
+					}
 					if (state->ready == 0u) {
 						IOLockUnlock(verifyLock);
 						*status = kIOReturnNoMedia;
+						return true;
+					}
+					retryCount =
+					    gta4l_emmc_block_verify_spans(
+					    imageBytes, start, end,
+					    verifySpans,
+					    GTA4L_EMMC_BLOCK_VERIFY_MAX_SPANS);
+					if (retryCount != count) {
+						IOLockUnlock(verifyLock);
+						*status = kIOReturnBadArgument;
 						return true;
 					}
 					continue;
@@ -12208,25 +12610,32 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 			}
 			break;
 		}
+		if (!cacheHit && windowOwner->runCacheMode) {
+			runCacheStart[slot] = readStart;
+			runCacheBytes[slot] = runBytes;
+		}
 		for (index = groupFirst; index <= groupLast; index++) {
 			uint64_t spanOffset;
 			uint64_t copyStart;
 			uint64_t copyEnd;
+			uint64_t phase_start;
 			uint8_t *spanData;
 
-			spanOffset = spans[index].start - groupStart;
+			spanOffset = verifySpans[index].start - groupStart;
 			if ((spanOffset > groupBytes) ||
-			    ((uint64_t)spans[index].bytes >
+			    ((uint64_t)verifySpans[index].bytes >
 			    (uint64_t)groupBytes - spanOffset)) {
 				IOLockUnlock(verifyLock);
 				*status = kIOReturnBadArgument;
 				return true;
 			}
-			spanData = verifiedSpan + spanOffset;
+			spanData = runBuffer +
+			    (verifySpans[index].start - readStart);
+			phase_start = gta4l_verify_ticks();
 			if (vr_verify_block(&state->view,
-			    spans[index].start /
+			    verifySpans[index].start /
 			    GTA4L_EMMC_BLOCK_VERIFY_BLOCK_BYTES,
-			    spanData, spans[index].bytes,
+			    spanData, verifySpans[index].bytes,
 			    &vr_xnu_crypto) != VR_OK) {
 				state->ready = 0u;
 				online = false;
@@ -12236,23 +12645,48 @@ Gta4lEmmcBlock::verifiedWindowRead(IOMemoryDescriptor *buffer,
 				    *status);
 				return true;
 			}
+			__atomic_fetch_add(&gta4l_emmc_verify_hash_ticks,
+			    gta4l_verify_ticks() - phase_start,
+			    __ATOMIC_RELAXED);
 			__atomic_fetch_add(&gta4l_emmc_verify_spans, 1,
 			    __ATOMIC_RELAXED);
 			__atomic_fetch_add(&gta4l_emmc_verify_bytes,
-			    spans[index].bytes, __ATOMIC_RELAXED);
-			copyStart = (start > spans[index].start) ?
-			    start : spans[index].start;
+			    verifySpans[index].bytes, __ATOMIC_RELAXED);
+#ifdef GTA4L_EMMC_BLOCK_HOST_TEST
+			if (gta4l_test_spans_copy_clobber_count != 0u) {
+				gta4l_test_spans_copy_clobber_count--;
+				verifySpans[index].start =
+				    end + GTA4L_EMMC_BLOCK_BYTES;
+				verifySpans[index].bytes =
+				    GTA4L_EMMC_BLOCK_BYTES;
+			}
+#endif
+			copyStart = (start > verifySpans[index].start) ?
+			    start : verifySpans[index].start;
 			copyEnd = (end <
-			    spans[index].start + spans[index].bytes) ?
-			    end : spans[index].start + spans[index].bytes;
+			    verifySpans[index].start + verifySpans[index].bytes) ?
+			    end : verifySpans[index].start + verifySpans[index].bytes;
+			if ((copyStart < start) ||
+			    (copyStart < verifySpans[index].start) ||
+			    (copyEnd <= copyStart) ||
+			    ((copyEnd - start) >
+			    (uint64_t)buffer->getLength())) {
+				IOLockUnlock(verifyLock);
+				*status = kIOReturnBadArgument;
+				return true;
+			}
+			phase_start = gta4l_verify_ticks();
 			if (buffer->writeBytes((IOByteCount)(copyStart - start),
-			    spanData + (copyStart - spans[index].start),
+			    spanData + (copyStart - verifySpans[index].start),
 			    (IOByteCount)(copyEnd - copyStart)) !=
 			    (IOByteCount)(copyEnd - copyStart)) {
 				IOLockUnlock(verifyLock);
 				*status = kIOReturnNoMemory;
 				return true;
 			}
+			__atomic_fetch_add(&gta4l_emmc_verify_copy_ticks,
+			    gta4l_verify_ticks() - phase_start,
+			    __ATOMIC_RELAXED);
 		}
 		groupFirst = groupLast + 1u;
 	}
@@ -13771,6 +14205,11 @@ Gta4lEmmcBlock::runPartitionComparison()
 	panicWithReport();
 }
 
+#if !defined(GTA4L_EMMC_BLOCK_HOST_TEST)
+extern "C" void gta4l_s5z26_probe_line(char *, size_t)
+    __attribute__((weak_import));
+#endif
+
 void
 Gta4lEmmcBlock::finishReport(bool wait)
 {
@@ -13800,7 +14239,28 @@ Gta4lEmmcBlock::finishReport(bool wait)
 		panic("GTA4L-EMMC P5 REPORT: format failed");
 		return;
 	}
+#if defined(GTA4L_EMMC_BLOCK_HOST_TEST)
 	panic("%s", reportBuffer);
+#else
+	{
+		/* S5z29: the timer/CPU line rides along with the eMMC report so
+		 * an early storage stop still shows ti=/n=/g=/tv=. */
+		char timer[320] = "-";
+		char speed[192] = "-";
+		if (gta4l_s5z26_probe_line != NULL) {
+			gta4l_s5z26_probe_line(timer, sizeof(timer));
+		}
+		snprintf(speed, sizeof(speed),
+		    "gta4l s5z29: fst=%u frc=%d hss=%x "
+		    "hf=%u/%u/%x/%x/%x/%u",
+		    report.speed_fail_stage, report.speed_fail_status,
+		    (unsigned int)speedHs.switch_status,
+		    speedFailValid, speedFailIndex,
+		    speedFailError, speedFailNormal, speedFailPresent,
+		    speedFailStep);
+		panic("%s\n%s\n%s", reportBuffer, speed, timer);
+	}
+#endif
 }
 
 void

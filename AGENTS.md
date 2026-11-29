@@ -43,6 +43,11 @@ The board uses the SM6115 SoC source pinned in `feeds.toml`. The firmware keeps
 TWRP on `RECOVERY`; never flash or wipe without the owner's approval and a
 verified EFS/CPEFS backup.
 
+Never reboot the tablet. The owner starts every boot; the agent may prepare,
+write and verify an image, then hand the device back. Do not issue
+`adb reboot`, `reboot`, `fastboot reboot` or an equivalent unless the owner
+explicitly asks for it in that turn.
+
 Run from UniXNU:
 
 ```sh
@@ -63,7 +68,7 @@ UniXNU `templates/package.sh`). It reads `[package]` and `[bootimg] dtb` from
 `scripts/prepare-gta4l-boot-dtb.py`. The default 192 MiB payload makes the
 release boot image exceed the 100,663,296-byte BOOT partition, so release
 verify fails by design; use the diagnostic builder for on-device images. See
-`docs/upstream-packaging.md`.
+`docs/building.md`.
 
 For the Mu-Silicium payload, include `UniXNURamDiskDxe`, DiskIoDxe and FAT
 support in the firmware DSC and FDF. Follow

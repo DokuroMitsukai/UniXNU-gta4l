@@ -82,3 +82,26 @@ code source. No code or image from the repository is vendored.
 ## 6. Reference
 
 `https://github.com/limonabisi/archlinux-on-gta4l` (reviewed 2026-10-31).
+
+## 7. Touch driver revision (2026-11-29)
+
+The kernel repository above carries the three SPI touch drivers the status
+table relies on. The Himax one is the reference for this unit's HX83102E:
+
+| Item | Value |
+| --- | --- |
+| Path | `drivers/input/touchscreen/himax-hx83102e-spi.c` |
+| Added by | commit `1c3f618e810ad893e6e5527e0cb8f1349d9be09c` |
+| Size | 1,442 lines |
+| sha256 | `6feee77a724be5b4783f449a74feeecf3e8a70ca5ee2d2f7f956beee939c67b0` |
+| License | `GPL-2.0-only` |
+
+It describes the zero-flash protocol, the HX83102E register map, the firmware
+load with a hardware CRC and the 56-byte event report. It is a behavioural
+reference only: the port's implementation is written from
+`docs/himax-hx83102e-protocol.md` and no GPL code enters this tree. Its README
+says only the Novatek panel was tested, and its assumptions differ from this
+unit on two points (SPI mode 3 versus TWRP's mode 1, software reset versus
+GPIO 31). Its partition parser also does not match the shipped
+`Himax_firmware_djn_jdi.bin`, so the blob format is verified on the chip in T1
+rather than trusted from the reference.

@@ -1,0 +1,428 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8360,16 +8360,18 @@
+ 	char n1_lr[12];
+ 	unsigned long long syscalls_unix;
+ 	unsigned long long syscalls_mach;
++	char sbo[24];
+ };
+ static struct gta4l_deadline_sample gta4l_first_sample;
+ static int gta4l_first_sample_valid = 0;
+ 
+-/* S5z16: exact BSD completion counts for the armed lsd owner. The hook runs
+- * in unix_syscall_return(), the one completion point for ARM BSD calls;
+- * blocked calls complete there through their continuation, so each call is
+- * counted once. Counts are bounded: 512 codes, 64 errno buckets. */
+-#define GTA4L_BSD_CODES 512
+-#define GTA4L_BSD_ERRNOS 64
++/* S5z17: BSD completion counts for the armed lsd owner. The S5z16 hook ran
++ * only in unix_syscall_return(), so ordinary returns from unix_syscall() were
++ * missed; both paths now call arm_prepare_syscall_return(), which observes
++ * each return attempt once. syscalls.master ends at 555 and errno.h at
++ * ELAST=106, so 600 code slots and 128 errno buckets cover them. */
++#define GTA4L_BSD_CODES 600
++#define GTA4L_BSD_ERRNOS 128
+ extern void (*gta4l_bsd_completion_hook)(unsigned int, int);
+ static void gta4l_bsd_arm(int, int);
+ static unsigned long long gta4l_bsd_done[GTA4L_BSD_CODES];
+@@ -8415,7 +8417,8 @@
+ }
+ 
+ static int gta4l_proc_wait_class(const char *, unsigned *, int *,
+-    unsigned *, unsigned *, char *, size_t, int *, int *);
++    unsigned *, unsigned *, char *, size_t, int *, int *, thread_t *);
++static int gta4l_proc_ident_named(const char *, int *, int *);
+ static int gta4l_task_census(int, int, char *, size_t);
+ static int gta4l_task_census_hints(int, int, char *, size_t, char *, size_t);
+ static int gta4l_owner_cpu_seconds(int, int, unsigned long long *);
+@@ -8432,6 +8435,45 @@
+     unsigned *, unsigned *, char *, size_t, int *, int *)
+     __attribute__((weak_import));
+ 
++/* S5z17: classify the turnstile behind the sampled SpringBoard wait. The
++ * caller passes its referenced thread; the inheritor is referenced by the
++ * helper and released here. No name is read under any lock. */
++static void
++gta4l_sb_lock_owner(thread_t t, unsigned int hint, int waiting, char *out,
++    size_t size)
++{
++	extern void gta4l_thread_wait_class(thread_t, unsigned *, int *,
++	    unsigned *, unsigned *, char *, size_t, int *, int *)
++	    __attribute__((weak_import));
++
++	if ((t == THREAD_NULL) || (waiting != 1) ||
++	    ((hint != 0x0a) && (hint != 0x10))) {
++		snprintf(out, size, "-");
++		return;
++	}
++	{
++		thread_t owner = THREAD_NULL;
++		int kind = gta4l_thread_turnstile_owner(t, hint, &owner);
++
++		if (kind == 1) {
++			unsigned int oh = 255, ocls = 0;
++			int ow = 9;
++			char oc = (get_threadtask(owner) == get_threadtask(t)) ?
++			    's' : 'f';
++
++			if (gta4l_thread_wait_class != NULL) {
++				gta4l_thread_wait_class(owner, &oh, &ow, &ocls,
++				    NULL, NULL, 0, NULL, NULL);
++			}
++			snprintf(out, size, "1>%c%02x%c", oc, oh & 0xff,
++			    (ow == 1) ? 'w' : 'n');
++			thread_deallocate(owner);
++		} else {
++			snprintf(out, size, "%d", kind);
++		}
++	}
++}
++
+ static void
+ gta4l_deadline_sample(thread_call_param_t p0 __unused,
+     thread_call_param_t p1 __unused)
+@@ -8447,13 +8489,24 @@
+ 	gta4l_first_sample.bb_hint = 255;
+ 	gta4l_first_sample.bb_wait = 9;
+ 	gta4l_first_sample.bb_class = 0;
+-	(void)gta4l_proc_wait_class("SpringBoard",
+-	    &gta4l_first_sample.sb_hint, &gta4l_first_sample.sb_wait,
+-	    &gta4l_first_sample.sb_class, &gta4l_first_sample.sb_link,
+-	    gta4l_first_sample.sb_service,
+-	    sizeof(gta4l_first_sample.sb_service),
+-	    &gta4l_first_sample.sb_owner_pid,
+-	    &gta4l_first_sample.sb_owner_version);
++	snprintf(gta4l_first_sample.sbo, sizeof(gta4l_first_sample.sbo), "-");
++	{
++		thread_t sb_thread = THREAD_NULL;
++
++		(void)gta4l_proc_wait_class("SpringBoard",
++		    &gta4l_first_sample.sb_hint, &gta4l_first_sample.sb_wait,
++		    &gta4l_first_sample.sb_class, &gta4l_first_sample.sb_link,
++		    gta4l_first_sample.sb_service,
++		    sizeof(gta4l_first_sample.sb_service),
++		    &gta4l_first_sample.sb_owner_pid,
++		    &gta4l_first_sample.sb_owner_version, &sb_thread);
++		gta4l_sb_lock_owner(sb_thread, gta4l_first_sample.sb_hint,
++		    gta4l_first_sample.sb_wait, gta4l_first_sample.sbo,
++		    sizeof(gta4l_first_sample.sbo));
++		if (sb_thread != THREAD_NULL) {
++			thread_deallocate(sb_thread);
++		}
++	}
+ 	gta4l_first_sample.cpu_ok = 0;
+ 	gta4l_first_sample.cpu_s = 0;
+ 	gta4l_first_sample.wr_ok = 0;
+@@ -8486,16 +8539,15 @@
+ 	}
+ 	(void)gta4l_proc_wait_class("backboardd",
+ 	    &gta4l_first_sample.bb_hint, &gta4l_first_sample.bb_wait,
+-	    &gta4l_first_sample.bb_class, NULL, NULL, 0, NULL, NULL);
++	    &gta4l_first_sample.bb_class, NULL, NULL, 0, NULL, NULL, NULL);
+ 	gta4l_first_sample_valid = 1;
+-	if (gta4l_first_sample.sb_owner_pid > 0) {
+-		char owner_name[17] = "";
++	{
++		int lsd_pid = 0, lsd_version = 0;
+ 
+-		proc_name(gta4l_first_sample.sb_owner_pid, owner_name,
+-		    sizeof(owner_name));
+-		if (strcmp(owner_name, "lsd") == 0) {
+-			gta4l_bsd_arm(gta4l_first_sample.sb_owner_pid,
+-			    gta4l_first_sample.sb_owner_version);
++		/* Independent of SpringBoard's wait: resolve lsd by name and
++		 * pidversion from one live process-list observation. */
++		if (gta4l_proc_ident_named("lsd", &lsd_pid, &lsd_version)) {
++			gta4l_bsd_arm(lsd_pid, lsd_version);
+ 		}
+ 	}
+ }
+@@ -8553,12 +8605,13 @@
+  * most frequent errno. Worst case is under 80 bytes. "-" means never armed,
+  * "g" means the owner identity no longer matches the armed one. */
+ static void
+-gta4l_bsd_format(char *out, size_t size, int pid, int version)
++gta4l_bsd_format(char *out, size_t size, int ok)
+ {
+ 	unsigned int i, j, k, best_i, err_top = 0;
+ 	unsigned int top[3] = { GTA4L_BSD_CODES, GTA4L_BSD_CODES,
+ 		GTA4L_BSD_CODES };
+-	unsigned long long v, best, err_best = 0;
++	unsigned long long v, best, err_best = 0, top_done[3] = { 0, 0, 0 };
++	unsigned long long top_fail[3] = { 0, 0, 0 };
+ 	char a[5], b[5], r[5], o[5];
+ 	size_t off = 0;
+ 
+@@ -8566,7 +8619,7 @@
+ 		snprintf(out, size, "-");
+ 		return;
+ 	}
+-	if ((pid != gta4l_bsd_pid) || (version != gta4l_bsd_version)) {
++	if (!ok) {
+ 		snprintf(out, size, "g");
+ 		return;
+ 	}
+@@ -8588,17 +8641,32 @@
+ 			}
+ 		}
+ 		top[k] = best_i;
++		if (best_i != GTA4L_BSD_CODES) {
++			/* Snapshot each ranked entry once, so a winner cannot
++			 * change between ranking and formatting. */
++			top_done[k] = best;
++			top_fail[k] = os_atomic_load(&gta4l_bsd_fail[best_i],
++			    relaxed);
++		}
+ 	}
+ 	for (k = 0; k < 3; k++) {
++		int n;
++
+ 		if (top[k] == GTA4L_BSD_CODES) {
+ 			break;
+ 		}
+-		gta4l_format_compact(os_atomic_load(&gta4l_bsd_done[top[k]],
+-		    relaxed), a, sizeof(a));
+-		gta4l_format_compact(os_atomic_load(&gta4l_bsd_fail[top[k]],
+-		    relaxed), b, sizeof(b));
+-		off += snprintf(out + off, (off < size) ? size - off : 0,
++		gta4l_format_compact(top_done[k], a, sizeof(a));
++		gta4l_format_compact(top_fail[k], b, sizeof(b));
++		n = snprintf(out + off, (off < size) ? size - off : 0,
+ 		    "%sc%u:%s/%s", (k != 0) ? "," : "", top[k], a, b);
++		if (n < 0) {
++			break;
++		}
++		off += (size_t)n;
++		if (off >= size) {
++			off = size - 1u;
++			break;
++		}
+ 	}
+ 	if (off == 0) {
+ 		off = snprintf(out, size, "none");
+@@ -8615,11 +8683,11 @@
+ 	gta4l_format_compact(os_atomic_load(&gta4l_bsd_unbucketed, relaxed),
+ 	    o, sizeof(o));
+ 	if (err_best == 0) {
+-		snprintf(out + off, (off < size) ? size - off : 0,
++		(void)snprintf(out + off, (off < size) ? size - off : 0,
+ 		    ";r=%s;o=%s;e=-", r, o);
+ 	} else {
+ 		gta4l_format_compact(err_best, a, sizeof(a));
+-		snprintf(out + off, (off < size) ? size - off : 0,
++		(void)snprintf(out + off, (off < size) ? size - off : 0,
+ 		    ";r=%s;o=%s;e=%u:%s", r, o, err_top, a);
+ 	}
+ }
+@@ -8658,10 +8726,15 @@
+ 	    (unsigned int)(ns / NSEC_PER_SEC);
+ 	if (gta4l_owner_n1_syscalls(gta4l_bsd_pid, gta4l_bsd_version,
+ 	    s->pc, sizeof(s->pc), lr, sizeof(lr), &u, &m)) {
+-		s->state = 1;
++		os_atomic_store(&s->state, 1, release);
+ 	} else {
+-		s->state = 2;
++		int lsd_pid = 0, lsd_version = 0;
++		int same = gta4l_proc_ident_named("lsd", &lsd_pid,
++		    &lsd_version) && (lsd_pid == gta4l_bsd_pid) &&
++		    (lsd_version == gta4l_bsd_version);
++
+ 		snprintf(s->pc, sizeof(s->pc), "-");
++		os_atomic_store(&s->state, same ? 3 : 2, release);
+ 	}
+ }
+ 
+@@ -8678,16 +8751,20 @@
+ 	out[0] = '\0';
+ 	for (k = 0; k < GTA4L_TL_SLOTS; k++) {
+ 		const struct gta4l_tl_sample *s = &gta4l_tl[k];
++		int state = os_atomic_load(&s->state, acquire);
++		const char *pc = (state == 1) ? s->pc :
++		    ((state == 2) ? "g" : ((state == 3) ? "?" : "-"));
++		int n = snprintf(out + off, (off < size) ? size - off : 0,
++		    "%s%u:%s", (k != 0u) ? "/" : "", s->up, pc);
+ 
+-		if (s->state == 0) {
+-			continue;
++		if (n < 0) {
++			break;
++		}
++		off += (size_t)n;
++		if (off >= size) {
++			off = size - 1u;
++			break;
+ 		}
+-		off += snprintf(out + off, (off < size) ? size - off : 0,
+-		    "%s%u:%s", (off != 0u) ? "/" : "", s->up,
+-		    (s->state == 1) ? s->pc : "g");
+-	}
+-	if (off == 0u) {
+-		snprintf(out, size, "-");
+ 	}
+ }
+ 
+@@ -8711,6 +8788,36 @@
+ 	return found;
+ }
+ 
++/* S5z17: resolve a process by name with its PID/generation from one live
++ * observation. Returns 0 for absent or an ambiguous duplicate name. */
++static int
++gta4l_proc_ident_named(const char *name, int *pid, int *version)
++{
++	proc_t p;
++	int found = 0;
++
++	*pid = 0;
++	*version = 0;
++	proc_list_lock();
++	ALLPROC_FOREACH(p) {
++		if (p->p_stat == SIDL || proc_is_shadow(p)) {
++			continue;
++		}
++		if (strcmp(p->p_name, name) != 0) {
++			continue;
++		}
++		if (found) {
++			found = -1;
++			break;
++		}
++		*pid = p->p_pid;
++		*version = proc_pidversion(p);
++		found = 1;
++	}
++	proc_list_unlock();
++	return found == 1;
++}
++
+ static int
+ gta4l_proc_pid_named(const char *name)
+ {
+@@ -8740,7 +8847,7 @@
+ static int
+ gta4l_proc_wait_class(const char *name, unsigned *hint, int *waiting,
+     unsigned *wclass, unsigned *link, char *service, size_t service_size,
+-    int *owner_pid, int *owner_version)
++    int *owner_pid, int *owner_version, thread_t *thread_out)
+ {
+ 	extern proc_t proc_find(int);
+ 	extern int proc_rele(proc_t);
+@@ -8760,6 +8867,9 @@
+ 	if (owner_version != NULL) {
+ 		*owner_version = 0;
+ 	}
++	if (thread_out != NULL) {
++		*thread_out = THREAD_NULL;
++	}
+ 	if (link != NULL) {
+ 		*link = 0;
+ 	}
+@@ -8792,6 +8902,10 @@
+ 		*waiting = 9;
+ 		*wclass = 0;
+ 	}
++	if ((thread_out != NULL) && (*thread_out == THREAD_NULL)) {
++		*thread_out = t;
++		thread_reference(t);
++	}
+ 	thread_deallocate(t);
+ 	proc_rele(p);
+ 	return 1;
+@@ -9356,6 +9470,8 @@
+ 	char ln[40] = "-", ls[20] = "-";
+ 	char bs[80] = "-";
+ 	char tl[64] = "-";
++	char sbo[52] = "-", sbo2[24] = "-";
++	int lsd_ok = 0;
+ 	char du_buf[5] = "-", dm_buf[5] = "-", de_buf[5] = "-";
+ 	char pc2[12] = "-", lr2[12] = "-";
+ 	unsigned long long du = 0, dm = 0, de = 0;
+@@ -9487,11 +9603,20 @@
+ 	mem_level = memorystatus_level;
+ 	jetsam_top = gta4l_jetsam_top_reason();
+ 	if (gta4l_deadline_context) {
++		thread_t sb_thread = THREAD_NULL;
++
+ 		sb_wait_valid = gta4l_proc_wait_class("SpringBoard",
+ 		    &sb_hint, &sb_wait, &sb_class, &sb_link, sb_service,
+-		    sizeof(sb_service), &sb_owner_pid, &sb_owner_version);
++		    sizeof(sb_service), &sb_owner_pid, &sb_owner_version,
++		    &sb_thread);
++		gta4l_sb_lock_owner(sb_thread, sb_hint, sb_wait, sbo2,
++		    sizeof(sbo2));
++		if (sb_thread != THREAD_NULL) {
++			thread_deallocate(sb_thread);
++		}
+ 		bb_wait_valid = gta4l_proc_wait_class("backboardd",
+-		    &bb_hint, &bb_wait, &bb_class, NULL, NULL, 0, NULL, NULL);
++		    &bb_hint, &bb_wait, &bb_class, NULL, NULL, 0, NULL, NULL,
++		    NULL);
+ 		if (gta4l_first_sample_valid) {
+ 			de = (now.emmc_requests >=
+ 			    gta4l_first_sample.emmc_requests) ?
+@@ -9606,8 +9731,21 @@
+ 		snprintf(ln, sizeof(ln), "g/%s/%s", pc2, lr2);
+ 		snprintf(ls, sizeof(ls), "g/g/%s", de_buf);
+ 	}
+-	gta4l_bsd_format(bs, sizeof(bs), sb_owner_pid, sb_owner_version);
++	{
++		int lsd_pid = 0, lsd_version = 0;
++
++		lsd_ok = gta4l_proc_ident_named("lsd", &lsd_pid, &lsd_version) &&
++		    (lsd_pid == gta4l_bsd_pid) &&
++		    (lsd_version == gta4l_bsd_version);
++	}
++	gta4l_bsd_format(bs, sizeof(bs), lsd_ok);
+ 	gta4l_timeline_format(tl, sizeof(tl));
++	if (gta4l_first_sample_valid) {
++		snprintf(sbo, sizeof(sbo), "%s/%s",
++		    gta4l_first_sample.sbo, sbo2);
++	} else {
++		snprintf(sbo, sizeof(sbo), "-/%s", sbo2);
++	}
+ 	snprintf(buffer, size,
+ 	    "gta4l s5z16: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+@@ -9623,7 +9761,7 @@
+ 	    "data=%llu/%llu/%llu "
+ 	    "%s "
+ 	    "abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu "
+-	    "ln=%s ls=%s bs=%s tl=%s brk=%s",
++	    "ln=%s ls=%s bs=%s tl=%s sbo=%s brk=%s",
+ 	    boot,
+ 	    (unsigned long long)(up_ns / 1000000000ULL),
+ 	    (unsigned long long)(ready_ns / 1000000000ULL), name, pbin,
+@@ -9661,7 +9799,7 @@
+ 	    summary,
+ 	    abn4, lc1, lc2, lw1, lw2, lo,
+ 	    (unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts),
+-	    ln, ls, bs, tl, brk);
++	    ln, ls, bs, tl, sbo, brk);
+ }
+ void gta4l_panic_suffix(char *, size_t);
+ void
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -249,9 +249,6 @@
+ 
+ 	regs = find_user_regs(thread_act);
+ 	code = uthread->syscall_code;
+-	if (gta4l_bsd_completion_hook != NULL) {
+-		gta4l_bsd_completion_hook((unsigned int)code, error);
+-	}
+ 	callp = (code >= nsysent) ? &sysent[SYS_invalid] : &sysent[code];
+ 
+ #if CONFIG_DTRACE
+@@ -491,6 +488,12 @@
+ static void
+ arm_prepare_syscall_return(const struct sysent *callp, struct arm_saved_state *state, uthread_t uthread, int error)
+ {
++	/* S5z17: single observer shared by unix_syscall() and
++	 * unix_syscall_return(); syscall_code is still set at both sites. */
++	if (gta4l_bsd_completion_hook != NULL) {
++		gta4l_bsd_completion_hook((unsigned int)uthread->syscall_code,
++		    error);
++	}
+ 	if (is_saved_state32(state)) {
+ 		arm_prepare_u32_syscall_return(callp, state, uthread, error);
+ 	} else {

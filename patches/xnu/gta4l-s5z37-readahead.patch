@@ -1,0 +1,50 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8794,6 +8794,8 @@
+     __attribute__((weak_import));
+ extern void native_gta4l_emmc_verify_times(uint64_t *)
+     __attribute__((weak_import));
++extern void native_gta4l_emmc_speed(uint64_t *)
++    __attribute__((weak_import));
+ extern unsigned int memorystatus_level;
+ extern unsigned int vm_page_free_count;
+ extern unsigned int vm_page_wire_count;
+@@ -10594,12 +10596,17 @@
+ 	if ((written > 0) && ((size_t)written < size)) {
+ 		void (*verify_times)(uint64_t *) =
+ 		    native_gta4l_emmc_verify_times;
++		void (*speed_report)(uint64_t *) = native_gta4l_emmc_speed;
+ 		uint64_t vr[5] = { 0, 0, 0, 0, 0 };
++		uint64_t bw[6] = { 0, 0, 0, 0, 0, 0 };
+ 		uint64_t cs_read_ns = 0, cs_hash_ns = 0;
+ 
+ 		if (verify_times != NULL) {
+ 			verify_times(vr);
+ 		}
++		if (speed_report != NULL) {
++			speed_report(bw);
++		}
+ 		absolutetime_to_nanoseconds(cs_native4k_read_ticks,
+ 		    &cs_read_ns);
+ 		absolutetime_to_nanoseconds(cs_native4k_hash_ticks,
+@@ -10608,7 +10615,7 @@
+ 		    "\ngta4l s5z36: mhz2=%u/%u/%u/%u/%u/%u/%u/%u "
+ 		    "cfw=%08x/%08x/%08x/%08x,%08x/%08x/%08x/%08x "
+ 		    "vr=%llu/%llu/%llu/%llu/%llu cs=%llu/%llu "
+-		    "t=%d/%d/%d",
++		    "t=%d/%d/%d bw=%llu/%llu/%llu/%llu/%llx/%llx",
+ 		    (unsigned int)armcpu_core_mhz2[0],
+ 		    (unsigned int)armcpu_core_mhz2[1],
+ 		    (unsigned int)armcpu_core_mhz2[2],
+@@ -10629,7 +10636,10 @@
+ 		    (unsigned long long)(cs_read_ns / 1000000ULL),
+ 		    (unsigned long long)(cs_hash_ns / 1000000ULL),
+ 		    gta4l_tsens_decic(12), gta4l_tsens_decic(10),
+-		    gta4l_tsens_decic(14));
++		    gta4l_tsens_decic(14),
++		    (unsigned long long)bw[0], (unsigned long long)bw[1],
++		    (unsigned long long)bw[2], (unsigned long long)bw[3],
++		    (unsigned long long)bw[4], (unsigned long long)bw[5]);
+ 	}
+ }
+ 

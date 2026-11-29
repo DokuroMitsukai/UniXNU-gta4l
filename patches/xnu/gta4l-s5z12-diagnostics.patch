@@ -1,0 +1,301 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8351,9 +8351,10 @@
+ 	char sb_service[16];
+ 	int sb_owner_pid;
+ 	int sb_owner_version;
+-	char census[48];
+ 	unsigned long long cpu_s;
+ 	int cpu_ok;
++	unsigned long long wr_mib;
++	int wr_ok;
+ };
+ static struct gta4l_deadline_sample gta4l_first_sample;
+ static int gta4l_first_sample_valid = 0;
+@@ -8396,6 +8397,7 @@
+ static int gta4l_task_census(int, int, char *, size_t);
+ static int gta4l_task_census_hints(int, int, char *, size_t, char *, size_t);
+ static int gta4l_owner_cpu_seconds(int, int, unsigned long long *);
++static int gta4l_owner_logical_mib(int, int, unsigned long long *);
+ extern int gta4l_thread_turnstile_owner(thread_t, unsigned int, thread_t *);
+ 
+ static void
+@@ -8410,7 +8412,6 @@
+ 	gta4l_first_sample.sb_service[0] = '\0';
+ 	gta4l_first_sample.sb_owner_pid = 0;
+ 	gta4l_first_sample.sb_owner_version = 0;
+-	gta4l_first_sample.census[0] = '\0';
+ 	gta4l_first_sample.bb_hint = 255;
+ 	gta4l_first_sample.bb_wait = 9;
+ 	gta4l_first_sample.bb_class = 0;
+@@ -8423,15 +8424,17 @@
+ 	    &gta4l_first_sample.sb_owner_version);
+ 	gta4l_first_sample.cpu_ok = 0;
+ 	gta4l_first_sample.cpu_s = 0;
++	gta4l_first_sample.wr_ok = 0;
++	gta4l_first_sample.wr_mib = 0;
+ 	if (gta4l_first_sample.sb_owner_pid > 0) {
+ 		gta4l_first_sample.cpu_ok = gta4l_owner_cpu_seconds(
+ 		    gta4l_first_sample.sb_owner_pid,
+ 		    gta4l_first_sample.sb_owner_version,
+ 		    &gta4l_first_sample.cpu_s);
+-		(void)gta4l_task_census_hints(gta4l_first_sample.sb_owner_pid,
++		gta4l_first_sample.wr_ok = gta4l_owner_logical_mib(
++		    gta4l_first_sample.sb_owner_pid,
+ 		    gta4l_first_sample.sb_owner_version,
+-		    gta4l_first_sample.census,
+-		    sizeof(gta4l_first_sample.census), NULL, 0);
++		    &gta4l_first_sample.wr_mib);
+ 	}
+ 	(void)gta4l_proc_wait_class("backboardd",
+ 	    &gta4l_first_sample.bb_hint, &gta4l_first_sample.bb_wait,
+@@ -8606,6 +8609,47 @@
+ }
+ 
+ /*
++ * Board diagnostic (S5z12): MiB logically written by the state-2 owner
++ * process, from the task ledger (get_task_logical_writes takes the task lock
++ * itself).  Same generation check and reference discipline as
++ * gta4l_owner_cpu_seconds(): the task is read before the process reference is
++ * released.  Saturates at 99999 MiB.
++ */
++static int
++gta4l_owner_logical_mib(int pid, int version, unsigned long long *mib)
++{
++	extern uint64_t get_task_logical_writes(task_t, bool);
++	uint64_t bytes = 0;
++	proc_t p;
++	task_t task;
++
++	*mib = 0;
++	if (pid <= 1) {
++		return 0;
++	}
++	p = proc_find(pid);
++	if (p == PROC_NULL) {
++		return 0;
++	}
++	if (proc_pidversion(p) != version) {
++		proc_rele(p);
++		return 0;
++	}
++	task = proc_task(p);
++	if (task == TASK_NULL) {
++		proc_rele(p);
++		return 0;
++	}
++	bytes = get_task_logical_writes(task, false);
++	proc_rele(p);
++	*mib = bytes / (1024ULL * 1024ULL);
++	if (*mib > 99999ULL) {
++		*mib = 99999ULL;
++	}
++	return 1;
++}
++
++/*
+  * Board diagnostic (S5z9): at the final deadline sample, report why the
+  * threads of the state-2 owner are waiting, using block_hint values that
+  * gta4l_thread_wait_class() already reads under the thread lock.  Uses the
+@@ -8629,7 +8673,6 @@
+ 	    unsigned int, unsigned int *);
+ 	thread_t threads[GTA4L_CENSUS_MAX];
+ 	unsigned int buckets[GTA4L_HINT_BUCKETS];
+-	int lo_done = 0;
+ 	unsigned int count, total = 0, i, emitted = 0, nonzero = 0;
+ 	size_t used;
+ 	int n;
+@@ -8665,37 +8708,42 @@
+ 	for (i = 0; i < GTA4L_HINT_BUCKETS; i++) {
+ 		buckets[i] = 0;
+ 	}
+-	for (i = 0; i < count; i++) {
+-		unsigned int hint = 255, wclass = 0, link = 0;
+-		int waiting = 9;
+-		char service[16];
+-
+-		service[0] = '\0';
+-		if (gta4l_thread_wait_class != NULL) {
+-			gta4l_thread_wait_class(threads[i], &hint, &waiting,
+-			    &wclass, &link, service, sizeof(service), NULL, NULL);
+-		}
+-		if (waiting == 0) {
+-			buckets[21]++;
+-		} else if ((waiting == 1) && (hint <= 0x14)) {
+-			buckets[hint]++;
+-		} else {
+-			buckets[22]++;
++	/*
++	 * Name the user-lock holder.  A 0x0a (UserLock) waiter is preferred; a
++	 * 0x10 (WorkloopSyncWait) waiter is used only when no user-lock waiter
++	 * exists.  The chosen thread's turnstile inheritor is read under the
++	 * rechecked helper, so a wait that changed during the read is "c".
++	 */
++	if ((lo != NULL) && (lo_size != 0) && (gta4l_thread_wait_class != NULL)) {
++		unsigned int pick = count, pick_hint = 255, pass;
++
++		for (pass = 0; pass < 2 && pick == count; pass++) {
++			unsigned int want = (pass == 0) ? 0x0a : 0x10;
++
++			for (i = 0; i < count; i++) {
++				unsigned int hint = 255, wclass = 0, link = 0;
++				int waiting = 9;
++
++				gta4l_thread_wait_class(threads[i], &hint, &waiting,
++				    &wclass, &link, NULL, 0, NULL, NULL);
++				if ((waiting == 1) && (hint == want)) {
++					pick = i;
++					pick_hint = hint;
++					break;
++				}
++			}
+ 		}
+-		if (!lo_done && (lo != NULL) && (lo_size != 0) && (waiting == 1) &&
+-		    ((hint == 0x0a) || (hint == 0x10)) &&
+-		    (gta4l_thread_wait_class != NULL)) {
++		if (pick < count) {
+ 			thread_t owner = THREAD_NULL;
+-			int kind = gta4l_thread_turnstile_owner(threads[i], hint, &owner);
++			int kind = gta4l_thread_turnstile_owner(threads[pick], pick_hint, &owner);
+ 
+-			lo_done = 1;
+ 			if (kind == 1) {
+ 				unsigned int oh = 255, ocls = 0;
+ 				int ow = 9;
+-				char oc = (get_threadtask(owner) == get_threadtask(threads[i])) ? 's' : 'f';
++				char oc = (get_threadtask(owner) == get_threadtask(threads[pick])) ? 's' : 'f';
+ 
+ 				gta4l_thread_wait_class(owner, &oh, &ow, &ocls, NULL, NULL, 0, NULL, NULL);
+-				snprintf(lo, lo_size, "%02x>%c%02x%c", hint, oc, oh & 0xff,
++				snprintf(lo, lo_size, "%02x>%c%02x%c", pick_hint, oc, oh & 0xff,
+ 				    (ow == 1) ? 'w' : 'n');
+ 				thread_deallocate(owner);
+ 			} else if (kind == 4) {
+@@ -8703,9 +8751,27 @@
+ 			} else {
+ 				char oc = (kind == 2) ? 'w' : ((kind == 3) ? 't' : ((kind == 5) ? 'n' : 'x'));
+ 
+-				snprintf(lo, lo_size, "%02x>%c", hint, oc);
++				snprintf(lo, lo_size, "%02x>%c", pick_hint, oc);
+ 			}
+ 		}
++	}
++	for (i = 0; i < count; i++) {
++		unsigned int hint = 255, wclass = 0, link = 0;
++		int waiting = 9;
++		char service[16];
++
++		service[0] = '\0';
++		if (gta4l_thread_wait_class != NULL) {
++			gta4l_thread_wait_class(threads[i], &hint, &waiting,
++			    &wclass, &link, service, sizeof(service), NULL, NULL);
++		}
++		if (waiting == 0) {
++			buckets[21]++;
++		} else if ((waiting == 1) && (hint <= 0x14)) {
++			buckets[hint]++;
++		} else {
++			buckets[22]++;
++		}
+ 		thread_deallocate(threads[i]);
+ 	}
+ 	n = snprintf(out, size, "%u:", total);
+@@ -8950,12 +9016,12 @@
+ 	char s2[40] = "none";
+ 	char sbw[48];
+ 	char m1[40] = "none";
+-	char l0[48] = "none";
+ 	char census[48] = "none";
+ 	char lo[24] = "-";
+ 	char lc1[12] = "-", lc2[12] = "-";
+-	unsigned long long cpu_now = 0;
+-	int cpu_now_ok = 0;
++	char lw1[12] = "-", lw2[12] = "-";
++	unsigned long long cpu_now = 0, wr_now = 0;
++	int cpu_now_ok = 0, wr_now_ok = 0;
+ 	int sb_owner_pid = 0;
+ 	int sb_owner_version = 0;
+ 	struct gta4l_deadline_sample now;
+@@ -8963,7 +9029,7 @@
+ 	uint64_t up_ns = 0, ready_ns = 0, first_ns = 0;
+ 	uint64_t ns_1, ns_2, ns_3, ns_7, ns_8, ns_9, ns_25, ns_other;
+ 	uint64_t ns_printed;
+-	uint64_t data_blocks = 0, data_bfree = 0;
++	uint64_t data_blocks = 0, data_bfree = 0, data_bavail = 0;
+ 	uint64_t jetsam_top = 0;
+ 	unsigned int mem_free = 0, mem_wire = 0;
+ 	unsigned int mem_active = 0, mem_inactive = 0, mem_spec = 0;
+@@ -9058,6 +9124,7 @@
+ 	if (sfs != NULL) {
+ 		data_blocks = (uint64_t)sfs->f_blocks;
+ 		data_bfree = (uint64_t)sfs->f_bfree;
++		data_bavail = (uint64_t)sfs->f_bavail;
+ 	}
+ 	mem_free = vm_page_free_count;
+ 	mem_wire = vm_page_wire_count;
+@@ -9078,6 +9145,8 @@
+ 			    census, sizeof(census), lo, sizeof(lo));
+ 			cpu_now_ok = gta4l_owner_cpu_seconds(sb_owner_pid,
+ 			    sb_owner_version, &cpu_now);
++			wr_now_ok = gta4l_owner_logical_mib(sb_owner_pid,
++			    sb_owner_version, &wr_now);
+ 		}
+ 	} else {
+ 		sb_wait_valid = 0;
+@@ -9103,10 +9172,6 @@
+ 		snprintf(sbw, sizeof(sbw), "%u/%d/%c", sb_hint, sb_wait,
+ 		    gta4l_wait_char(sb_class));
+ 	}
+-	if (gta4l_first_sample_valid &&
+-	    gta4l_first_sample.census[0] != '\0') {
+-		strlcpy(l0, gta4l_first_sample.census, sizeof(l0));
+-	}
+ 	if (gta4l_first_sample_valid) {
+ 		if (gta4l_first_sample.sb_class == 3) {
+ 			snprintf(m1, sizeof(m1), "%u/%d/%c/%u:%.12s",
+@@ -9139,6 +9204,14 @@
+ 	    (gta4l_first_sample.sb_owner_version != sb_owner_version))) {
+ 		snprintf(lc2, sizeof(lc2), "g");
+ 	}
++	gta4l_format_cpu(gta4l_first_sample.wr_ok, gta4l_first_sample.wr_mib,
++	    lw1, sizeof(lw1));
++	gta4l_format_cpu(wr_now_ok, wr_now, lw2, sizeof(lw2));
++	if (gta4l_first_sample.wr_ok && wr_now_ok &&
++	    ((gta4l_first_sample.sb_owner_pid != sb_owner_pid) ||
++	    (gta4l_first_sample.sb_owner_version != sb_owner_version))) {
++		snprintf(lw2, sizeof(lw2), "g");
++	}
+ 	snprintf(buffer, size,
+ 	    "gta4l s5z11: %sup=%llu ready=%llu pid1=%s pb=%d "
+ 	    "ram=%llu/%llu/%llu emmc=%llu vrfy=%llu np=%d bad=%lu "
+@@ -9149,11 +9222,11 @@
+ 	    "mem=%u/%u/%u ml=%u pg=%u/%u/%u "
+ 	    "m0=%llu/%u/%u/%u a=%d%d%d%d%d "
+ 	    "m1=%s "
+-	    "w=%s,%u/%d/%c l0=%s l=%s "
++	    "w=%s,%u/%d/%c l=%s "
+ 	    "dsp=%s pres=%s "
+-	    "data=%llu/%llu "
++	    "data=%llu/%llu/%llu "
+ 	    "%s "
+-	    "abn4=%s lc=%s/%s lo=%s tramp=%llu brk=%s",
++	    "abn4=%s lc=%s/%s lw=%s/%s lo=%s tramp=%llu brk=%s",
+ 	    boot,
+ 	    (unsigned long long)(up_ns / 1000000000ULL),
+ 	    (unsigned long long)(ready_ns / 1000000000ULL), name, pbin,
+@@ -9183,12 +9256,13 @@
+ 	    gta4l_first_sample.mem_compressed,
+ 	    alive_logd, alive_configd, alive_backboard, alive_spring,
+ 	    alive_media, m1,
+-	    sbw, bb_hint, bb_wait, gta4l_wait_char(bb_class), l0, census,
++	    sbw, bb_hint, bb_wait, gta4l_wait_char(bb_class), census,
+ 	    dsp, pres,
+ 	    (unsigned long long)data_blocks,
+ 	    (unsigned long long)data_bfree,
++	    (unsigned long long)data_bavail,
+ 	    summary,
+-	    abn4, lc1, lc2, lo,
++	    abn4, lc1, lc2, lw1, lw2, lo,
+ 	    (unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts), brk);
+ }
+ void gta4l_panic_suffix(char *, size_t);

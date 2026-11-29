@@ -1,0 +1,190 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8792,6 +8792,8 @@
+     __attribute__((weak_import));
+ extern void native_gta4l_emmc_window(unsigned, uint64_t *)
+     __attribute__((weak_import));
++extern void native_gta4l_emmc_verify_times(uint64_t *)
++    __attribute__((weak_import));
+ extern unsigned int memorystatus_level;
+ extern unsigned int vm_page_free_count;
+ extern unsigned int vm_page_wire_count;
+@@ -10290,6 +10292,7 @@
+ /* BSD does not include the arm64-internal prototype; declare the two entries
+  * this file uses. ml_io_map maps with VM_WIMG_IO (device memory). */
+ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
++extern volatile uint32_t armcpu_clock_rearm;
+ 
+ static const uint64_t gta4l_epss_phys[GTA4L_EPSS_DOMAINS] = {
+ 	0x0F521000ULL, 0x0F523000ULL,
+@@ -10297,6 +10300,44 @@
+ int gta4l_cpufreq_index[GTA4L_EPSS_DOMAINS] = { -1, -1 };
+ uint32_t gta4l_cpufreq_vote_mhz[GTA4L_EPSS_DOMAINS];
+ uint32_t gta4l_cpufreq_now_mhz;
++/* S5z36: the raw words behind the s5z34 cf= field. The low ten bits of 0x704
++ * are not a 19.2 MHz multiplier on this block (both domains reported the same
++ * impossible 2995), so the s5z36 line prints the control word, the chosen LUT
++ * row, the perf-state readback and the current vote as hex. */
++uint32_t gta4l_cpufreq_ctl[GTA4L_EPSS_DOMAINS];
++uint32_t gta4l_cpufreq_row[GTA4L_EPSS_DOMAINS];
++uint32_t gta4l_cpufreq_state[GTA4L_EPSS_DOMAINS];
++uint32_t gta4l_cpufreq_vote_raw[GTA4L_EPSS_DOMAINS];
++
++/* S5z36: TSENS v2 temperature monitor (ADT tsens0, TM at 0x04411000, SROT at
++ * 0x04410000). The boot firmware leaves the block enabled, so a read is one
++ * load: Sn_STATUS at 0xA0 + 4*n carries a 12-bit deci-Celsius value (bits
++ * 11:0) and the VALID bit (21). A sensor that is not valid prints as -1. */
++#define GTA4L_TSENS_TM_PHYS 0x04411000ULL
++#define GTA4L_TSENS_TM_SIZE 0x1000U
++static vm_offset_t gta4l_tsens_tm;
++
++static int
++gta4l_tsens_decic(uint32_t index)
++{
++	uint32_t value;
++
++	if (index >= 16U) {
++		return -1;
++	}
++	if (gta4l_tsens_tm == 0) {
++		gta4l_tsens_tm = ml_io_map((vm_offset_t)GTA4L_TSENS_TM_PHYS,
++		    GTA4L_TSENS_TM_SIZE);
++		if (gta4l_tsens_tm == 0) {
++			return -1;
++		}
++	}
++	value = *(volatile uint32_t *)(gta4l_tsens_tm + 0xA0U + 4U * index);
++	if ((value & (1U << 21)) == 0U) {
++		return -1;
++	}
++	return (int)(value << 20) >> 20;
++}
+ 
+ static uint32_t
+ gta4l_epss_read(vm_offset_t base, uint32_t offset)
+@@ -10374,6 +10415,7 @@
+ 			continue;
+ 		}
+ 		ctl = gta4l_epss_read(base, 0);
++		gta4l_cpufreq_ctl[d] = ctl;
+ 		if ((ctl & 1U) == 0U) {
+ 			gta4l_cpufreq_index[d] = -3;
+ 			continue;
+@@ -10383,7 +10425,11 @@
+ 			gta4l_cpufreq_index[d] = -4;
+ 			continue;
+ 		}
++		gta4l_cpufreq_row[d] = gta4l_epss_read(base,
++		    GTA4L_EPSS_LUT + (uint32_t)index * GTA4L_EPSS_LUT_ROW);
+ 		gta4l_epss_write(base, GTA4L_EPSS_PERF_STATE, (uint32_t)index);
++		gta4l_cpufreq_state[d] = gta4l_epss_read(base,
++		    GTA4L_EPSS_PERF_STATE);
+ 		if ((gta4l_epss_read(base, GTA4L_EPSS_DCVS_CTRL) & 1U) != 0U) {
+ 			for (uint32_t lane = 1; lane < 4U; lane++) {
+ 				gta4l_epss_write(base,
+@@ -10391,13 +10437,17 @@
+ 				    (uint32_t)index);
+ 			}
+ 		}
++		gta4l_cpufreq_vote_raw[d] =
++		    gta4l_epss_read(base, GTA4L_EPSS_CURRENT_VOTE);
+ 		gta4l_cpufreq_vote_mhz[d] = (uint32_t)
+-		    (((uint64_t)(gta4l_epss_read(base,
+-		    GTA4L_EPSS_CURRENT_VOTE) & 0x3ffU) * 19200000ULL) /
+-		    1000000ULL);
++		    (((uint64_t)(gta4l_cpufreq_vote_raw[d] & 0x3ffU) *
++		    19200000ULL) / 1000000ULL);
+ 		gta4l_cpufreq_index[d] = index;
+ 	}
+ 	gta4l_cpufreq_now_mhz = gta4l_clock_mhz();
++	/* S5z36: let every core take one post-write sample at its next timer
++	 * interrupt. Set last so no core measures before both writes landed. */
++	armcpu_clock_rearm = 1;
+ }
+ 
+ void
+@@ -10417,6 +10467,9 @@
+ 	extern volatile uint32_t armcpu_smp_step[8];
+ 	extern volatile uint32_t armcpu_smp_fail[8];
+ 	extern volatile uint32_t armcpu_core_timer[8];
++	extern volatile uint32_t armcpu_core_mhz2[8];
++	extern uint64_t cs_native4k_read_ticks;
++	extern uint64_t cs_native4k_hash_ticks;
+ 	extern volatile uint32_t armcpu_core_mhz[8];
+ 	extern volatile uint32_t armcpu_spi_ipi_base;
+ 	extern volatile uint32_t armcpu_sgi_probe_g1;
+@@ -10505,7 +10558,7 @@
+ 	 * from its PMU cycle counter (0 = the counter could not be enabled), so a
+ 	 * core that runs but never takes its timer is visible. Printing only. */
+ 	if ((written > 0) && ((size_t)written < size)) {
+-		(void)snprintf(out + written, size - (size_t)written,
++		int line1 = snprintf(out + written, size - (size_t)written,
+ 		    "\ngta4l s5z34: c=%u/%u/%u/%u/%u/%u/%u "
+ 		    "mhz=%u/%u/%u/%u/%u/%u/%u/%u "
+ 		    "cf=%d/%u,%d/%u now=%u",
+@@ -10527,6 +10580,56 @@
+ 		    gta4l_cpufreq_index[0], gta4l_cpufreq_vote_mhz[0],
+ 		    gta4l_cpufreq_index[1], gta4l_cpufreq_vote_mhz[1],
+ 		    gta4l_cpufreq_now_mhz);
++		if (line1 > 0) {
++			written += line1;
++		}
++	}
++	/* S5z36: post-write clocks, raw EPSS words, the verified-read phase
++	 * split, the code-signing hasher and three TSENS sensors. mhz2 is
++	 * sampled at each core's first timer interrupt after the frequency
++	 * write; vr is calls/lock/io/hash/copy in ms; cs is the native 4k
++	 * code-signing read/hash time in ms; t is deci-Celsius for the A53
++	 * cluster (sensor 12), the A73 pair (10) and the display (14). A 0 or
++	 * -1 means the measurement was unavailable. Printing only. */
++	if ((written > 0) && ((size_t)written < size)) {
++		void (*verify_times)(uint64_t *) =
++		    native_gta4l_emmc_verify_times;
++		uint64_t vr[5] = { 0, 0, 0, 0, 0 };
++		uint64_t cs_read_ns = 0, cs_hash_ns = 0;
++
++		if (verify_times != NULL) {
++			verify_times(vr);
++		}
++		absolutetime_to_nanoseconds(cs_native4k_read_ticks,
++		    &cs_read_ns);
++		absolutetime_to_nanoseconds(cs_native4k_hash_ticks,
++		    &cs_hash_ns);
++		(void)snprintf(out + written, size - (size_t)written,
++		    "\ngta4l s5z36: mhz2=%u/%u/%u/%u/%u/%u/%u/%u "
++		    "cfw=%08x/%08x/%08x/%08x,%08x/%08x/%08x/%08x "
++		    "vr=%llu/%llu/%llu/%llu/%llu cs=%llu/%llu "
++		    "t=%d/%d/%d",
++		    (unsigned int)armcpu_core_mhz2[0],
++		    (unsigned int)armcpu_core_mhz2[1],
++		    (unsigned int)armcpu_core_mhz2[2],
++		    (unsigned int)armcpu_core_mhz2[3],
++		    (unsigned int)armcpu_core_mhz2[4],
++		    (unsigned int)armcpu_core_mhz2[5],
++		    (unsigned int)armcpu_core_mhz2[6],
++		    (unsigned int)armcpu_core_mhz2[7],
++		    gta4l_cpufreq_ctl[0], gta4l_cpufreq_row[0],
++		    gta4l_cpufreq_state[0], gta4l_cpufreq_vote_raw[0],
++		    gta4l_cpufreq_ctl[1], gta4l_cpufreq_row[1],
++		    gta4l_cpufreq_state[1], gta4l_cpufreq_vote_raw[1],
++		    (unsigned long long)vr[0],
++		    (unsigned long long)(vr[1] / 19200ULL),
++		    (unsigned long long)(vr[2] / 19200ULL),
++		    (unsigned long long)(vr[3] / 19200ULL),
++		    (unsigned long long)(vr[4] / 19200ULL),
++		    (unsigned long long)(cs_read_ns / 1000000ULL),
++		    (unsigned long long)(cs_hash_ns / 1000000ULL),
++		    gta4l_tsens_decic(12), gta4l_tsens_decic(10),
++		    gta4l_tsens_decic(14));
+ 	}
+ }
+ 
+@@ -10544,7 +10647,7 @@
+ 	char line[1280];
+ 	char faults[704];
+ 	char probe[1280];
+-	char timer[640];
++	char timer[1024];
+ 
+ 	gta4l_deadline_context = 1;
+ 	gta4l_build_summary(line, sizeof(line));

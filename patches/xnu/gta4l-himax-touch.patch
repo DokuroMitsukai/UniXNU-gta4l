@@ -1,0 +1,42 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -804,6 +804,13 @@
+ 	extern void gta4l_emmc_probe_run(void);
+ 	gta4l_emmc_probe_run();
+ 
++	/* Board-only, boot-argument-gated Himax touch probe; returns when
++	 * disabled. It runs after the display is up and before launchd. */
++	extern void gta4l_himax_preflight(void);
++	gta4l_himax_preflight();
++	extern void gta4l_himax_start(void);
++	gta4l_himax_start();
++
+ 	/*
+ 	 * Initialize the calendar.
+ 	 */
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -10657,13 +10657,20 @@
+ 	char line[1280];
+ 	char faults[704];
+ 	char probe[1280];
+ 	char timer[1024];
++	char touch[1024];
+ 
+ 	gta4l_deadline_context = 1;
+ 	gta4l_build_summary(line, sizeof(line));
+ 	gta4l_fault_line(faults, sizeof(faults));
+ 	gta4l_s5z22_probe_line(probe, sizeof(probe));
+ 	gta4l_s5z26_probe_line(timer, sizeof(timer));
+-	panic("%s\n%s\n%s\n%s", probe, line, faults, timer);
++	touch[0] = '\0';
++	{
++		extern int gta4l_himax_report(char *out, size_t size);
++
++		(void)gta4l_himax_report(touch, sizeof(touch));
++	}
++	panic("%s\n%s\n%s\n%s%s", probe, line, faults, timer, touch);
+ }
+ #endif

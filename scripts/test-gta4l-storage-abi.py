@@ -64,8 +64,9 @@ def run_audit(snapshot: Path, candidate: Path, plan: Path, derive: Path,
 def main() -> int:
     global ARTIFACTS, DERIVE, SNAPSHOT, PROVENANCE
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--artifacts", type=Path, default=ARTIFACTS,
-                        help="storage-ABI artifact directory")
+    parser.add_argument("--artifacts", type=Path,
+                        help="storage-ABI artifact directory "
+                             "(default: out/gta4l/storage-abi)")
     parser.add_argument("--kernel", type=Path,
                         help="prelinked kernel matching the artifacts "
                              "(default: the canonical gta4l build)")
@@ -78,7 +79,7 @@ def main() -> int:
         PLAN = KERNEL.with_suffix('.json')
     if args.plan is not None:
         PLAN = args.plan.resolve()
-    ARTIFACTS = args.artifacts.resolve()
+    ARTIFACTS = (args.artifacts or ARTIFACTS).resolve()
     DERIVE = ARTIFACTS / "audit" / "derive.json"
     SNAPSHOT = ARTIFACTS / "gdb-stop.json"
     PROVENANCE = ARTIFACTS / "provenance.json"
@@ -86,6 +87,9 @@ def main() -> int:
               SNAPSHOT, PROVENANCE)
     missing = [path for path in inputs if not path.exists()]
     if missing:
+        if args.artifacts is not None or args.kernel is not None or args.plan is not None:
+            raise SystemExit('storage-ABI test inputs missing: '
+                             + ', '.join(str(path) for path in missing))
         print("SKIP: storage-ABI artifacts are not present; run "
               "scripts/audit-gta4l-storage-interface.py first")
         return 0
@@ -95,6 +99,10 @@ def main() -> int:
     provenance = json.loads(PROVENANCE.read_text())
     expect_pc = provenance["bsd_init"]
     derive = json.loads(DERIVE.read_text())
+    if args.artifacts is None and derive.get("candidate_sha256") != sha256(KERNEL):
+        print("SKIP: out/gta4l/storage-abi audits a different kernel; pass "
+              "--artifacts with the audit of the current kernel")
+        return 0
     meta_key = f"{int(derive['metaclass'], 16):x}:50"
     service_key = f"{int(derive['service_metaclass'], 16):x}:50"
     base = json.loads(SNAPSHOT.read_text())
@@ -103,7 +111,7 @@ def main() -> int:
             service_key in base.get("memory", {}),
             "base snapshot is missing the live metaclass memory")
 
-    with tempfile.TemporaryDirectory(prefix="storage-abi-test-", dir="/tmp/opencode") as raw:
+    with tempfile.TemporaryDirectory(prefix="storage-abi-test-") as raw:
         work = Path(raw)
         positive = work / "positive.json"
         result = run_audit(SNAPSHOT, KERNEL, PLAN, DERIVE, expect_pc, positive, work)

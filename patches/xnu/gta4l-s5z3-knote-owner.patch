@@ -1,0 +1,126 @@
+diff --git a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -2621,6 +2621,64 @@
+ 	waitinfo->context = kqwl->kqwl_dynamicid;
+ }
+ 
++int gta4l_knote_owner_locked(struct knote *, int *);
++void gta4l_knote_owner_string(int, char *, size_t);
++
++/*
++ * Board diagnostic: identify the process that owns the kqueue/workloop knote
++ * a special reply port is linked to (PORT_SYNC_LINK_WORKLOOP_KNOTE).
++ *
++ * Called with the special reply port's mq lock held, after the caller has
++ * checked the link state and the pointer.  While the link is present the
++ * knote cannot be freed: all three detach paths (filt_wldetach,
++ * filt_portdetach and filt_psetdetach) take this same port lock and clear
++ * the linkage before knote_drop can free the knote.  A kqueue cannot be
++ * destroyed while one of its knotes exists (kqueue_dealloc drops every matching knote first, and
++ * workloop knotes hold a workloop reference), and the owner process
++ * outlives its kqueue (teardown uses kq_p/kqwl_p and p_fd).  Only immutable
++ * fields are read: no lock is taken and no reference is acquired.  The PID
++ * is a label only; reuse after the port unlock can mislabel, not crash.
++ */
++int
++gta4l_knote_owner_locked(struct knote *kn, int *pid)
++{
++	struct kqueue *kq;
++
++	if ((kn == NULL) || (pid == NULL)) {
++		return 0;
++	}
++	kq = knote_get_kq(kn);
++	if ((kq == NULL) || (kq->kq_p == PROC_NULL)) {
++		return 0;
++	}
++	*pid = proc_getpid(kq->kq_p);
++	return (*pid > 0) ? 1 : 0;
++}
++
++/*
++ * Board diagnostic: render the state-2 owner as "<pid>:<name>" after the
++ * special reply port lock has been dropped.  proc_name() does its own
++ * proc_find/proc_rele.  Six name characters keep the result within the
++ * existing 12-character service field, so the summary format, arguments and
++ * buffers do not change.  Called from thread-call context with no locks.
++ */
++void
++gta4l_knote_owner_string(int pid, char *buffer, size_t size)
++{
++	char name[MAXCOMLEN + 1];
++
++	if ((buffer == NULL) || (size == 0)) {
++		return;
++	}
++	buffer[0] = '\0';
++	if (pid <= 0) {
++		return;
++	}
++	name[0] = '\0';
++	proc_name(pid, name, sizeof(name));
++	snprintf(buffer, size, "%d:%.6s", pid, name);
++}
++
+ static void
+ filt_wldetach(struct knote *kn)
+ {
+diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
+--- a/osfmk/kern/thread.c
++++ b/osfmk/kern/thread.c
+@@ -2043,15 +2043,24 @@
+  * port's mq lock, reads ip_sync_link_state, and takes references on that
+  * port and on the linked destination while the linkage is valid.  The
+  * destination's service label is copied under its mq lock, bounded by both
+- * the caller's buffer and the kernel's service-name maximum.  No stack, wait
+- * event, turnstile, owner or user address is touched.
++ * the caller's buffer and the kernel's service-name maximum.  For link state
++ * 2 the port points at the server's kqueue/workloop knote; the knote, its
++ * kqueue and the owner process are kept alive by that linkage until the same
++ * port lock clears it, so the owner PID is read under the lock and its name
++ * is resolved only after the unlock.  No stack, wait event, turnstile, user
++ * address or held process reference is touched.
+  */
++extern int gta4l_knote_owner_locked(struct knote *, int *);
++extern void gta4l_knote_owner_string(int, char *, size_t);
++
+ void
+ gta4l_thread_wait_class(thread_t thread, unsigned *hint, int *waiting,
+     unsigned *wclass, unsigned *link, char *service, size_t service_size)
+ {
+ 	ipc_port_t port = IPC_PORT_NULL;
+ 	ipc_port_t dest = IPC_PORT_NULL;
++	int owner_pid = 0;
++	int owner_valid = 0;
+ 	spl_t s;
+ 
+ 	*wclass = 0;
+@@ -2111,6 +2120,17 @@
+ 		if (link != NULL) {
+ 			*link = state;
+ 		}
++		if ((state == PORT_SYNC_LINK_WORKLOOP_KNOTE) &&
++		    (port->ip_sync_inheritor_knote != NULL)) {
++			/*
++			 * The linkage keeps the knote alive until all three
++			 * detach paths take this same port lock and clear it.  Read
++			 * the owner here, without another lock or a reference;
++			 * resolve the name only after the unlock.
++			 */
++			owner_valid = gta4l_knote_owner_locked(
++			    port->ip_sync_inheritor_knote, &owner_pid);
++		}
+ 		if ((state == PORT_SYNC_LINK_PORT) &&
+ 		    (port->ip_sync_inheritor_port != IPC_PORT_NULL)) {
+ 			dest = port->ip_sync_inheritor_port;
+@@ -2149,6 +2169,9 @@
+ 	if (dest != IPC_PORT_NULL) {
+ 		ip_release(dest);
+ 	}
++	if (owner_valid) {
++		gta4l_knote_owner_string(owner_pid, service, service_size);
++	}
+ }
+ 
+ kern_return_t

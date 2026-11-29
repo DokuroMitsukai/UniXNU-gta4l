@@ -9,7 +9,7 @@ description = "Samsung Galaxy Tab A7 10.4 (2020)"
 kit = "gta4l"
 
 [components]
-include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "RamBlock", "XnuPrelink", "DarwinBoot"]
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "AppleKeyStoreState", "QcomGeniSpi"]
 
 [kernel]
 defconfig = "gta4l_defconfig"
@@ -35,6 +35,25 @@ archives = [
   "build-gta4l-sdhci-snapshot.py",
   "build-gta4l-emmc-probe.py",
   "build-gta4l-emmc-block.py",
+  # T1: opt-in Himax HX83102E touch archive (protocol, board glue, GENI SPI
+  # and the hash-checked firmware). Inert unless gta4l-touch=1.
+  "build-gta4l-himax-touch.py",
+  # T2: the vendored ShengHidInput consumer and its board probe, force-loaded
+  # by gta4l_defconfig. Inert unless gta4l-touch-hid=1.
+  "build-gta4l-hid-input.py",
+  # S5s: owned backend on the unchanged original Legacy display lifecycle.
+  # The shared build force-loads build/native-legacy-display when
+  # CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y and re-verifies this report.
+  "build-gta4l-legacy-display.py",
+  # S5t: ephemeral-only AppleKeyStoreState behind the board gate.  It is
+  # inert unless offline-key-events=1 aks=1 and the handoff declares
+  # ephemeral storage; no SEP load, keys, keybag or secure storage.
+  "build-gta4l-key-store.py",
+  # The catalog recipe is listed so the kernel archive planner sees the
+  # component.  The board key-store archive above carries the late object
+  # with its automatic initializer removed; it is linked first, so the
+  # catalog archive's original initializer is not pulled into this kernel.
+  "component:AppleKeyStoreState",
 ]
 
 [device_tree]
@@ -124,10 +143,57 @@ size_mib = 192
 loader = "firmware"
 title = "gta4l first boot: source 4K XNU to console"
 dram_size = "0xC0000000"
+# S5z22: the board list replaces the OS profile's, so all five entries are
+# repeated. The last one turns the CoreServices save failure branch's
+# `cbz x23,#16` into an unconditional branch, keeping the freed NSError away
+# from the caller's objc_storeStrong. The kernel applies it only after the
+# page passed signature validation and only when the original bytes match.
+text_fixups = [
+    "dyld_shared_cache_arm64.15,421e8bc,28ad1bb0008544f9,c0035fd6008544f9",
+    "dyld_shared_cache_arm64.13,1b05bec,44008052,24008052",
+    "dyld_shared_cache_arm64.13,1b05b08,44008052,24008052",
+    "BTAudioHALPlugin,38bec,ffc300d1f44f01a9,000080d2c0035fd6",
+    "dyld_shared_cache_arm64.03,f91bd4,970000b4,04000014",
+]
 skip_setup_tool = "scripts/seed-data-skip-setup.py"
 panic_screen = true
 kernel_args = [
     "serial=3",
+    # S5z28-S5z33: SM6115 EL1 virtual timer PPI 3 (INTID 19; INTID 27 was the
+    # ~500 kHz storm). S5z32 proved 4-core SMP on the boot A53 cluster; S5z33
+    # enables all 8 cores (4x A53 + 4x A73) with self-IPI (clears SIGPdisabled)
+    # and Bengal SPI-IPI (INTIDs 536..543, above bengal.dtsi max INTID 461,
+    # clamped to GICD_TYPER).
+    "armcpu-timer-intid=19",
+    "sheng-smp=1",
+    "cpus=8",
+    "armcpu-self-ipi=1",
+    "armcpu-spi-ipi=1",
+    "armcpu-spi-ipi-base=536",
+    # S5z34: read the effective per-core clock from PMCCNTR_EL0 against the
+    # 19.2 MHz timebase at initCPU and print `gta4l s5z34: ... mhz=`.
+    # Opt-in so a core that cannot enable the cycle counter is one payload
+    # argument away, not a kernel rebuild.
+    "armcpu-clock-probe=1",
+    # S5z35: request the highest non-turbo performance state of both SM6115
+    # clusters through qcom,cpufreq-hw. The boot chain leaves the A73 cluster
+    # at its lowest step, so the port raises both before userland starts.
+    # One payload argument away if a boot ever needs the old behaviour.
+    "gta4l-cpufreq=1",
+    # S5z37 follow-up: the verified-read run cache measured slower on the
+    # device (first frame 349 -> 372 s). The driver defaults to off; this
+    # explicit argument keeps it off and a payload-only A/B can flip it to 1.
+    "gta4l-emmc-runcache=0",
+    # T1c: Himax HX83102E touch. The HID output stays off until T2. The GPIO 31
+    # reset is the last identification path, so the panel is only reset if the
+    # no-reset and software-reset paths fail. Polling is explicit: the GPIO 80
+    # interrupt and the GIC route stay masked while the board glue reads the
+    # level and drains the controller from its own thread.
+    "gta4l-touch=1",
+    "gta4l-touch-spimode=3",
+    "gta4l-touch-hid=0",
+    "gta4l-touch-poll=1",
+    "gta4l-touch-reset=1",
     "debug=0x14e",
     "keepsym=1",
     "-v",
@@ -136,6 +202,23 @@ kernel_args = [
     "fb-height=2000",
     "fb-stride=4800",
     "panel-rot=270",
+    # S5s: load the original IOMobileGraphicsFamily and publish the Legacy
+    # system display on the real GOP framebuffer with CPU presentation.
+    # unit-scale=1 matches the native 1200x2000 panel; the fixed 60 Hz work
+    # tick replaces the missing GOP vblank. No GPU hand-off is enabled.
+    "offline-mobile-graphics-load=1",
+    "offline-legacy-register=1",
+    "offline-legacy-phase=4",
+    "offline-legacy-gop=1",
+    "offline-legacy-unit-scale=1",
+    "offline-legacy-pm=1",
+    "offline-legacy-validate=1",
+    "offline-legacy-transfer=1",
+    "offline-legacy-cpu-present=1",
+    "sheng-vsync=60",
+    "sheng-vsync-fixed=1",
+    # S5z23: skip the DEVELOPMENT corpse map walk on the bring-up image.
+    "-no_corpses",
 ]
 
 [payload.adt]
@@ -157,8 +240,26 @@ unixnu = "../UniXNU"
 # BOOT partition size of the captured SM-T505N layout. The diagnostic images and
 # both partition snapshots are exactly this size. A standard release with the
 # board's 192 MiB packed payload is larger and verify refuses it; see
-# docs/upstream-packaging.md.
+# docs/building.md.
 boot_partition_bytes = 100663296
 
 [package.defconfig]
 "ipados-17.7.11-21H461" = "gta4l_defconfig"
+
+# S5z34: the Tab A7 has no mechanical Home button, so the ADT declares the
+# physical buttons it does have and tells MobileGestalt/SpringBoard that this
+# device uses gesture unlock. Without this node SpringBoard reads the iPad7,1
+# home-button identity and the Lock Screen waits for a Home press that cannot
+# happen ("Press Home to Open"). `hold` is power, `voldown`/`volup` are the
+# volume rocker; no `menu` entry is declared.
+[adt.buttons]
+
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+
+[adt.buttons.u32]
+home-button-type = 2
