@@ -77,6 +77,10 @@ struct gta4l_emmc_store_plan {
 int gta4l_emmc_store_plan_build(const struct gta4l_emmc_store_geometry *geometry,
     struct gta4l_emmc_store_plan *plan, uint32_t *reason);
 
+/* Invert RamBlock's windowBlocks(pages) = 1 + bitmap + pages. Returns 1 and
+ * the page count when `blocks` is exactly one such window, 0 otherwise. */
+int gta4l_emmc_store_pages(uint64_t blocks, uint64_t *pages);
+
 /* Convert one relative store request to an inclusive absolute sector range.
  * `mode` is the armed store mode: 1 read-only survey, 2 read-write. Zero or
  * an unknown value is refused before any arithmetic is used to authorize the

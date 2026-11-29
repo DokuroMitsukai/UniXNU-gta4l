@@ -155,6 +155,41 @@ gta4l_emmc_store_plan_build(const struct gta4l_emmc_store_geometry *geometry,
 }
 
 int
+gta4l_emmc_store_pages(uint64_t blocks, uint64_t *pages)
+{
+	uint64_t candidate;
+	uint64_t bitmap;
+	unsigned index;
+
+	if ((pages == 0) || (blocks <= 1u)) {
+		return 0;
+	}
+	candidate = blocks - 1u;
+	for (index = 0u; index < 4u; index++) {
+		bitmap = candidate / GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK +
+		    (((candidate % GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK) != 0u) ?
+		    1u : 0u);
+		if (blocks <= (1u + bitmap)) {
+			return 0;
+		}
+		candidate = blocks - 1u - bitmap;
+	}
+	if (candidate == 0u) {
+		return 0;
+	}
+	bitmap = candidate / GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK +
+	    (((candidate % GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK) != 0u) ?
+	    1u : 0u);
+	if ((bitmap > (blocks - 1u)) ||
+	    (((blocks - 1u) - bitmap) != candidate)) {
+		return 0;
+	}
+	*pages = candidate;
+	return 1;
+}
+
+
+int
 gta4l_emmc_store_extent(const struct gta4l_emmc_store_plan *plan,
     uint64_t relative_block, uint32_t block_count, uint32_t mode,
     uint64_t *first_lba, uint64_t *last_lba, uint32_t *reason)

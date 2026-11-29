@@ -12097,10 +12097,10 @@ Gta4lEmmcBlock::rootSummary(char *buffer, size_t size) const
 		return;
 	}
 	snprintf(buffer, size,
-	    "drv=online=%u win=%u errors=%u recov=%u offline=%u mount=%u",
-	    online ? 1u : 0u, report.windows_published, rootErrors,
+	    "drv=online=%u win=%u errors=%u recov=%u offline=%u mount=%u "
+	    "st=%u", online ? 1u : 0u, report.windows_published, rootErrors,
 	    rootRecoveries, rootOfflineNotified ? 1u : 0u,
-	    gta4l_root_mount_seen ? 1u : 0u);
+	    gta4l_root_mount_seen ? 1u : 0u, storeArmed);
 	IOLockUnlock(reportLock);
 }
 
@@ -12206,14 +12206,12 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	struct gta4l_emmc_store_geometry geometry;
 	uint8_t ext_csd[GTA4L_EMMC_EXT_CSD_BYTES];
 	uint64_t pages;
-	uint64_t bitmap;
 	uint64_t capacity;
 	uint64_t image = 0u;
 	uint32_t valid = 0u;
 	uint32_t published = 0u;
 	uint32_t reason = GTA4L_EMMC_STORE_OK;
 	unsigned mode = storeMode();
-	unsigned index;
 	int result;
 
 	if (why != nullptr) {
@@ -12285,21 +12283,7 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 			return 0;
 		}
 	}
-	/* RamBlock asks for windowBlocks(pages) = 1 + bitmap + pages. */
-	pages = (blocks > 1u) ? blocks - 1u : 0u;
-	for (index = 0u; index < 4u; index++) {
-		bitmap = (pages +
-		    GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK - 1u) /
-		    GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK;
-		if ((pages == 0u) || (blocks <= (1u + bitmap))) {
-			pages = 0u;
-			break;
-		}
-		pages = blocks - 1u - bitmap;
-	}
-	bitmap = (pages + GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK - 1u) /
-	    GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK;
-	if ((pages == 0u) || ((1u + bitmap + pages) != blocks)) {
+	if (gta4l_emmc_store_pages(blocks, &pages) == 0) {
 		if (why != nullptr) {
 			*why = "size";
 		}
@@ -12454,8 +12438,26 @@ extern "C" int
 native_ufs_store_open(uint64_t blocks, uint64_t *firstLba,
     const char **why)
 {
-	return (gta4l_store_owner != nullptr) ?
-	    gta4l_store_owner->storeOpen(blocks, firstLba, why) : 0;
+	int result;
+
+	if (gta4l_store_owner == nullptr) {
+		IOLog("GTA4L-EMMC STORE: open refused: no driver\n");
+		return 0;
+	}
+	result = gta4l_store_owner->storeOpen(blocks, firstLba, why);
+	if (result == 0) {
+		IOLog("GTA4L-EMMC STORE: mode=%u open refused: %s\n",
+		    gta4l_store_owner->storeMode(),
+		    ((why != nullptr) && (*why != nullptr) && (**why != 0)) ?
+		    *why : "unknown");
+	} else {
+		IOLog("GTA4L-EMMC STORE: mode=%u open=1 blocks=%llu lba=%llu\n",
+		    gta4l_store_owner->storeMode(),
+		    (unsigned long long)blocks,
+		    (unsigned long long)((firstLba != nullptr) ?
+		    *firstLba : 0u));
+	}
+	return result;
 }
 
 extern "C" int

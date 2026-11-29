@@ -87,7 +87,14 @@ survey; `gta4l-data-persist=2` also checks that `EXT_CSD` reports the card
 write cache disabled before any write. The default is `0`, so the Data volume
 stays volatile unless the argument is present. The store is not yet tested on
 hardware, and a failed write latches the store closed for the rest of the
-boot. Multi-block CMD25, discard, partition switching and DMA writes remain
+boot.
+
+A survey image adds `gta4l-data-persist=1` to the `emmc-block-3-root-data`
+personality and a deadline. It must log
+`GTA4L-EMMC STORE: mode=1 open=1 blocks=... lba=...` and report `st=1` in the
+root summary; a refusal names its reason (`off`, `no verified layout`,
+`geometry`, `size`, `cache enabled`). The survey opens the window read-only,
+so a failed or blank header leaves the Data volume volatile. Multi-block CMD25, discard, partition switching and DMA writes remain
 out of scope.
 
 ## Tests

@@ -167,6 +167,23 @@ def extent_cases(binary):
         expect(fields.get('reason'), reason, name + ' reason')
 
 
+def pages_cases(binary):
+    result = subprocess.run([str(binary), 'pages', str(STORE_BLOCKS)],
+                            text=True, capture_output=True)
+    expect(result.stdout.strip(), f'ok pages={DISK // 4096}',
+           'pages reference')
+    for blocks, pages in ((3, 1), (4, 2), (2 + 32768, 32768),
+                          (3 + 32770, 32770)):
+        result = subprocess.run([str(binary), 'pages', str(blocks)],
+                                text=True, capture_output=True)
+        expect(result.stdout.strip(), f'ok pages={pages}',
+               f'pages {blocks}')
+    for blocks in (0, 1, 2, 32771, 2**64 - 1):
+        result = subprocess.run([str(binary), 'pages', str(blocks)],
+                                text=True, capture_output=True)
+        expect(result.stdout.strip(), 'deny', f'pages invalid {blocks}')
+
+
 def sector_cases(binary):
     for name, args in (
             ('first sector', geometry(STORE_FIRST_LBA, 1, 2)),
@@ -271,6 +288,11 @@ MUTATIONS = [
      '((geometry->root_image_bytes %\n\t    GTA4L_EMMC_STORE_BLOCK_BYTES) != 0u)',
      '0',
      ('plan', None)),
+    ('pages exact window',
+     '\tif ((bitmap > (blocks - 1u)) ||\n'
+     '\t    (((blocks - 1u) - bitmap) != candidate)) {',
+     '\tif (0) {',
+     ('pages', 32771)),
     ('size check',
      '\tif (needed > usable) {\n\t\treturn gta4l_emmc_store_fail(reason, GTA4L_EMMC_STORE_SIZE);',
      '\tif (0) {\n\t\treturn gta4l_emmc_store_fail(reason, GTA4L_EMMC_STORE_SIZE);',
@@ -297,7 +319,9 @@ def mutation_cases(compiler, temp):
         mutated = temp / (name.replace(' ', '-') + '.c')
         mutated.write_text(text)
         binary = compile_harness(compiler, temp, mutated, relaxed=True)
-        if case[0] == 'plan-small':
+        if case[0] == 'pages':
+            args = ('pages', case[1])
+        elif case[0] == 'plan-small':
             args = ('plan', 8, 8 + 31 * 8, 16 * 4096, 16 * 4096, 8, GUARD)
         elif case[0] == 'plan':
             args = ('plan', FIRST, LAST, ROOT_BYTES + 512, DISK,
@@ -418,6 +442,7 @@ def main():
         extent_cases(binary)
         sector_cases(binary)
         reason_cases(binary)
+        pages_cases(binary)
         sweep(binary)
         mutation_cases(compiler, temp)
         backend(temp)

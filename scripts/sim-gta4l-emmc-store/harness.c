@@ -20,6 +20,7 @@ usage(void)
 	    "REL COUNT MODE\n"
 	    "       harness sector FIRST LAST ROOT DISK RESERVE GUARD "
 	    "LBA SECTORS MODE\n"
+	    "       harness pages BLOCKS\n"
 	    "       harness reason N\n");
 	return 2;
 }
@@ -54,6 +55,20 @@ main(int argc, char **argv)
 
 	if (argc < 2) {
 		return usage();
+	}
+	if (strcmp(argv[1], "pages") == 0) {
+		uint64_t pages = 0;
+
+		if (argc != 3) {
+			return usage();
+		}
+		if (gta4l_emmc_store_pages(arg(argv[2]), &pages) != 0) {
+			printf("ok pages=%llu\n",
+			    (unsigned long long)pages);
+		} else {
+			printf("deny\n");
+		}
+		return 0;
 	}
 	if (strcmp(argv[1], "reason") == 0) {
 		if (argc != 3) {
