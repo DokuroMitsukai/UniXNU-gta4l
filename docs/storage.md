@@ -63,4 +63,5 @@ media.
 - `scripts/test-gta4l-storage-abi.py`: storage-ABI audit and bindings.
 
 The bring-up records (stages B, D, H, N and S5, with every hardware result)
-are in `docs/emmc-driver.md` at the tag `archive/bringup-history-20261129`.
+are in `docs/emmc-driver.md` in the maintainer-local, unpublished tag
+`archive/bringup-history-20261129`.

@@ -5,7 +5,8 @@ series of single-purpose diagnostic images ("rungs"). Each rung changed one
 thing, was preflighted on the host, written once to BOOT and booted once; its
 result decided the next rung. The detailed records (every image hash, panic
 transcription and decision) are preserved at the git tag
-`archive/bringup-history-20261129`, mainly in `docs/emmc-driver.md`,
+`archive/bringup-history-20261129` in a maintainer's local checkout, which is not published, mainly
+in `docs/emmc-driver.md`,
 `docs/evidence-baseline.md`, `docs/s5*-build.md` and `docs/t1-touch-build.md`.
 Source comments and reference audits that cite a document not present in
 `docs/` refer to that tag; the kernel sources were deliberately left unedited

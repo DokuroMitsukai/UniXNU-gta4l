@@ -6,7 +6,7 @@ on the tablet and completed the host-local stages: the standard reset
 self-cleared, the internal clock became stable, and bus power, card clock and
 vendor power state were unchanged. This page is the write contract that
 `scripts/oracle-gta4l-sdhci-host-init.py` parses; the bring-up record is in
-the archived copy at tag `archive/bringup-history-20261129`.
+the maintainer-local archived copy at tag `archive/bringup-history-20261129` (not published).
 
 ## Purpose
 
@@ -67,7 +67,7 @@ state left by firmware, which it does not read back. The SDHCI
 `core_vendor_spec` pad-switch bits are not inherited: the probe's `0xa9c` write
 clears them and `caps == 0` prevents re-enable. That is a reference design, not
 proof of the XNU-time state. The archived `docs/rpm-power-interface.md` and
-`docs/linux-regulator-lifecycle.md` (tag `archive/bringup-history-20261129`)
+`docs/linux-regulator-lifecycle.md` (maintainer-local tag `archive/bringup-history-20261129`)
 give the `drivers/mmc/host/sdhci-msm.c` line ranges in the pinned
 `https://github.com/limonabisi/linux-gta4l` commit
 `cf5f763f0ef8a5b4d8bb4163833cba1160c51894`.

@@ -23,8 +23,8 @@ eMMC. Everything below was observed on the tablet unless marked otherwise.
 | Not done | GPU, Wi-Fi, Bluetooth, audio, cellular, battery/power management, brightness, eMMC writes |
 
 Details: [docs/hardware.md](docs/hardware.md). The bring-up history is
-summarized in [docs/history.md](docs/history.md); the full logs are at the
-tag `archive/bringup-history-20261129`.
+summarized in [docs/history.md](docs/history.md); the full logs are in a
+maintainer-local tag, not published.
 
 ## Checkouts
 
@@ -95,7 +95,8 @@ gates, and each image is booted once.
 Analyses of other ports, vendor sources and hardware that later work can
 reuse. They are dated snapshots: their status lines describe the port when
 they were written. A plain-text mention of a document that is not in `docs/`
-refers to the bring-up archive at the tag `archive/bringup-history-20261129`.
+refers to the maintainer-local bring-up archive tag `archive/bringup-history-20261129`, which is
+not published.
 
 | Document | Subject |
 | --- | --- |

@@ -83,4 +83,4 @@ gta4l t1: st=<stage>/<error> id=<4 bytes> r=<reset path>/<panel default>
 - A multi-touch acceptance test once the UI is responsive.
 
 The T1–T3a build and boot records are in `docs/t1-touch-build.md` at the tag
-`archive/bringup-history-20261129`.
+`archive/bringup-history-20261129` in a maintainer's local checkout; the tag is not published.
