@@ -24,7 +24,7 @@ did not adopt. It does not reproduce the supplied text or binaries.
 All 214 manifest-listed files match their recorded SHA-256 values `[S]`. That
 establishes internal consistency of the package, not authorship, authenticity
 or that every binary came from this tablet `[S]`. The archive was downloaded to
-`/tmp/opencode/` for inspection and is not vendored. The URL is temporary and
+`$CACHE/` for inspection and is not vendored. The URL is temporary and
 may expire.
 
 ## 2. XBL relationship and layout correction

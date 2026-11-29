@@ -112,7 +112,7 @@ has exactly one software reset, `RESET_ALL` during initialisation
 (`package/Gta4lEmmc.c:1480`), and no per-request data reset. Linux does the
 opposite: `__sdhci_finish_data_common()` calls
 `sdhci_reset_for(REQUEST_ERROR*)` on a data error
-(`/tmp/opencode/linux-pin/sdhci.c:1566-1600`), and the reset helpers reset
+(`$CACHE/linux-pin/sdhci.c:1566-1600`), and the reset helpers reset
 the data circuit (`sdhci.c:230-300`). The port's missing reset is a host-side
 recovery gap and a confound for later rungs; it is not the cause of the first
 write wedge.
@@ -123,7 +123,7 @@ SDHCI write completion is not the same as read completion:
 
 - In PIO the host fills the buffer port while `BufferWriteReady`
   (`SDHCI_SPACE_AVAILABLE`) is set
-  (`/tmp/opencode/linux-pin/sdhci.c:615-655`). The controller then sends the
+  (`$CACHE/linux-pin/sdhci.c:615-655`). The controller then sends the
   block and waits for the card's CRC status token before it declares the data
   transfer complete. Linux finishes the request on `SDHCI_INT_DATA_END`
   (`sdhci.c:3531-3541`), and on a data error it resets the data circuit
@@ -140,16 +140,16 @@ SDHCI write completion is not the same as read completion:
   generates none at this step, and that the controller signals Data Timeout;
   its guideline is to ignore the DTO, clear it, and proceed to CMD14. Linux
   goes further: `mmc_bus_test()` ignores errors from `BUS_TEST_W` and lets
-  `BUS_TEST_R` decide (`/tmp/opencode/linux-verify/mmc_ops-pinned.c:847-866`,
+  `BUS_TEST_R` decide (`$CACHE/linux-verify/mmc_ops-pinned.c:847-866`,
   "Ignore errors from BUS_TEST_W"), and `sdhci_data_irq()` excludes
   `MMC_BUS_TEST_R` from the data-CRC error path
-  (`/tmp/opencode/linux-pin/sdhci.c:3471-3477`).
+  (`$CACHE/linux-pin/sdhci.c:3471-3477`).
 
 The timeout arithmetic makes the observed silence expected even if the
 controller's counter works. The Qcom MSM driver documents the hardware data
 timeout as `4 * MCLK * 2^(count + 13)` and caps the *software* timeout at 22 s
 only when `host->clock > 400000`
-(`/tmp/opencode/linux-pin/sdhci-msm.c:2213-2227`); it sets
+(`$CACHE/linux-pin/sdhci-msm.c:2213-2227`); it sets
 `max_timeout_count = 0xF` (`sdhci-msm.c:2875-2876`). The port writes
 `TIMEOUT_CONTROL = 0x0E` at init (`package/Gta4lEmmc.c:1502`,
 `Gta4lEmmc.h:83`). At the identification clock of 400 kHz that is about
@@ -299,23 +299,23 @@ Driver and probe:
 
 Pinned Linux:
 
-- `/tmp/opencode/linux-pin/sdhci.c:615-655`: `sdhci_transfer_pio()` and the
+- `$CACHE/linux-pin/sdhci.c:615-655`: `sdhci_transfer_pio()` and the
   space-available mask.
-- `/tmp/opencode/linux-pin/sdhci.c:1057-1072`: `__sdhci_set_timeout()`.
-- `/tmp/opencode/linux-pin/sdhci.c:1172-1196`: `sdhci_set_transfer_mode()`.
-- `/tmp/opencode/linux-pin/sdhci.c:1566-1600`: data-error reset.
-- `/tmp/opencode/linux-pin/sdhci.c:230-300`: reset helpers.
-- `/tmp/opencode/linux-pin/sdhci.c:3420-3541`: `sdhci_data_irq()`,
+- `$CACHE/linux-pin/sdhci.c:1057-1072`: `__sdhci_set_timeout()`.
+- `$CACHE/linux-pin/sdhci.c:1172-1196`: `sdhci_set_transfer_mode()`.
+- `$CACHE/linux-pin/sdhci.c:1566-1600`: data-error reset.
+- `$CACHE/linux-pin/sdhci.c:230-300`: reset helpers.
+- `$CACHE/linux-pin/sdhci.c:3420-3541`: `sdhci_data_irq()`,
   `DATA_END`, and the `MMC_BUS_TEST_R` data-CRC exclusion.
-- `/tmp/opencode/linux-pin/sdhci-msm.c:2213-2227`: MSM timeout formula and
+- `$CACHE/linux-pin/sdhci-msm.c:2213-2227`: MSM timeout formula and
   22 s software cap.
-- `/tmp/opencode/linux-pin/sdhci-msm.c:2875-2876`: `max_timeout_count = 0xF`.
-- `/tmp/opencode/linux-verify/mmc_ops-pinned.c:770-866`:
+- `$CACHE/linux-pin/sdhci-msm.c:2875-2876`: `max_timeout_count = 0xF`.
+- `$CACHE/linux-verify/mmc_ops-pinned.c:770-866`:
   `mmc_send_bus_test()` and `mmc_bus_test()` ("Ignore errors from
   BUS_TEST_W").
-- `/tmp/opencode/linux-verify/mmc-mmc.c:1030-1085`: the bus-width caller.
+- `$CACHE/linux-verify/mmc-mmc.c:1030-1085`: the bus-width caller.
 
-JEDEC B1.51 (`/tmp/opencode/jedec-b51.pdf`):
+JEDEC B1.51 (`$CACHE/jedec-b51.pdf`):
 
 - §6.6.4, PDF page 70: CMD19/CMD14 pattern, two-bit rule, minimum two bytes,
   optional CRC16 ignored.

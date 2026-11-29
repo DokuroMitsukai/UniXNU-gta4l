@@ -68,7 +68,7 @@ UniXNU `templates/package.sh`). It reads `[package]` and `[bootimg] dtb` from
 `scripts/prepare-gta4l-boot-dtb.py`. The default 192 MiB payload makes the
 release boot image exceed the 100,663,296-byte BOOT partition, so release
 verify fails by design; use the diagnostic builder for on-device images. See
-`docs/upstream-packaging.md`.
+`docs/building.md`.
 
 For the Mu-Silicium payload, include `UniXNURamDiskDxe`, DiskIoDxe and FAT
 support in the firmware DSC and FDF. Follow

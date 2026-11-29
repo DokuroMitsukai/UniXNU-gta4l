@@ -1,0 +1,86 @@
+# Touch: Himax HX83102E
+
+Touch works end to end on iPadOS: the controller is identified, its
+zero-flash firmware is uploaded, contacts are decoded and published through a
+HID digitizer, and SpringBoard receives taps, drags and system gestures at the
+touched position. Multi-touch reports look right but have not been judged
+properly because the GPU-less UI is slow.
+
+## Hardware
+
+| Item | Value |
+| --- | --- |
+| Controller | Himax HX83102E TDDI, customer DJ-JDI, CID `0x3307`, panel `0x34`, firmware `0x8403` |
+| Bus | QUP SE0 SPI at `0x04a80000` (wrapper `0x04a00000`), 10 MHz, mode 3 |
+| Clocks | GCC `0x01400000`; votes `0x07900c` bits 6–10, `GCC_QUPV3_WRAP0_S0_CLK` RCG `0x1f148` |
+| Pins | GPIO 0–3 function `qup0` with pull-up; GPIO 31 reset (output); GPIO 80 interrupt (input, active low) |
+| Firmware | `Himax_firmware_djn_jdi.bin`, 131,072 bytes, SHA-256 `bb4ae5973d32dfffa26506aac0f415e457a4daa3a21eb49da7f6339e9975d286`, from the stock vendor partition; kept outside the repository and embedded at build time |
+| Geometry | 1200×2000 portrait panel; the framebuffer is rotated 270° |
+
+The SPI protocol, firmware layout and register sequences are transcribed in
+[himax-hx83102e-protocol.md](himax-hx83102e-protocol.md). The Arch Linux
+driver (GPL-2.0-only) was used as a behavioural reference only.
+
+## Driver
+
+| File | Role |
+| --- | --- |
+| `package/HimaxTddiTouch.c/.h` | Portable protocol: framing, identification, firmware descriptor parse, upload with the hardware CRC, event decode |
+| `package/Gta4lHimaxTouch.c/.h` | Board glue: GCC votes, TLMM pins, GENI SPI (via `QcomGeniSpi`), reset, the probe thread, polling and the diagnostic line |
+| `package/Gta4lHidProbe.cpp` | Loads IOHIDFamily/IOHIDEventDriver and starts the digitizer (adapted from OddlyLabs/unixnu-fuxi) |
+| `package/NativeHidInput.cpp` | ShengHidInput `71a40e76` consumer, unchanged copy |
+| `scripts/build-gta4l-himax-touch.py`, `scripts/build-gta4l-hid-input.py` | Archive builders; the HID builder binds the original `IOHIDDevice` methods (`scripts/gta4l_hid_abi.py`, IOHIDFamily-2031.120.4, 207 slots) |
+
+Probe sequence, run from a delayed kernel thread so it cannot block boot:
+
+1. Vote the QUP wrap0/SE0 clocks and wait for the halt bits to clear.
+2. Configure GPIO 0–3, 31 and 80; snapshot the pins first.
+3. Initialize GENI SPI in FIFO mode, mode 3, 10 MHz.
+4. Identify the chip (`00 2e 10 83`): first without a reset, then after a
+   software reset, then after a GPIO 31 pulse (`gta4l-touch-reset=1`). Each
+   write is one chip-select window; a `CONTI` dummy read wakes the interface.
+5. Parse the firmware descriptor (table at `0x10400`), check that the main
+   image CRC is zero, upload main (`0x10000` bytes to `0x20000000`) and config
+   (`0x410` bytes to `0x10007000`, CRC `0xEABE6523`) with the vendor 16 × 10 ms
+   detection timing.
+6. Read back firmware `8403`, CID `3307`, panel `34`.
+7. Poll for events. The interrupt line is read as a level through the TLMM
+   pad input bit and latched; the GIC route stays masked.
+
+The producer scans all ten physical slots and publishes a dense list of valid
+contacts, keeping the slot number as the contact ID. Coordinates are scaled to
+0..30479 × 0..20319 and the consumer is notified after the hardware lock is
+released. Arguments are listed in [boot-arguments.md](boot-arguments.md).
+
+## Diagnostic line
+
+When a diagnostic deadline or fault panics, the screen includes:
+
+```
+gta4l t1: st=<stage>/<error> id=<4 bytes> r=<reset path>/<panel default>
+  m=<spi mode>/<kHz> se=<proto>/<fw rev> rcg=<cfg>/<cmd> h=<halt mask>
+  blob=<parts> mc=<main crc> cc=<sw>/<hw> tr=<tries> fw=<version>/<cid>/<panel>
+  irq=<attached>/<count> poll=<count> ev=<events> dn=<downs> up=<ups>
+  ck=<checksum fails> raw=<raw events> last=<count>/<x>/<y> max=<max count>
+  hid=<requested>/<reports> hs=<step>/<fail>/<driver>/<reports>/<result>
+```
+
+- `st` below 4: clock, pin or SPI setup failed. `st=1/-10x` is a progress
+  marker inside the clock stage; `st=1/-6` with a nonzero `h` is a halt
+  timeout (`h` bits: 1 core 2x, 2 core, 4 M-AHB, 8 S-AHB, 16 SE0, 32 vote
+  readback missing).
+- `st=4` with an ID other than `00 2e 10 83`: framing or SPI mode.
+- `mc` not zero: wrong firmware layout; nothing was written.
+- `cc` mismatch: config addressing or chunking.
+- `fw` not `8403/3307/34`: the firmware reload did not take.
+- `ev`, `dn`, `up` rising with plausible `last` coordinates: the event path
+  works; `hid`/`hs` then show the HID side.
+
+## Next
+
+- The other panel variants. The current image embeds only the DJ-JDI
+  firmware; each variant needs its blob, panel name and a detection table.
+- A multi-touch acceptance test once the UI is responsive.
+
+The T1–T3a build and boot records are in `docs/t1-touch-build.md` at the tag
+`archive/bringup-history-20261129`.

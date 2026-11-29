@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Qualify the gta4l storage ABI on Linux/QEMU.
 
-This is the Linux/QEMU qualification path from
-``docs/gta4l-storage-publication-design.md`` section 2.2.1.  It does not link
+This is the Linux/QEMU qualification path from section 2.2.1 of
+``docs/gta4l-storage-publication-design.md`` (archived at the tag
+``archive/bringup-history-20261129``; usage in ``docs/building.md``).  It does not link
 or run the block driver.  It produces, for the actual prelinked gta4l
 candidate:
 

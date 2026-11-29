@@ -1,0 +1,66 @@
+# eMMC storage (read-only)
+
+The port reads iPadOS from the tablet's eMMC with a native SDHCI v5 driver.
+**The driver is read-only.** It never issues a media write command
+(CMD24/CMD25), the block device refuses writes, and Data lives in a RAM seed.
+A write path, persistence and TRIM are future work.
+
+## Stack
+
+| Layer | Files | Role |
+| --- | --- | --- |
+| Portable core | `package/Gta4lEmmc.c/.h` | Controller reset, GCC SDCC1 clocks, power handshake with the retained rails, identification (CMD0/1/2/3/9/7), EXT_CSD, bus-width switch with a verified fallback, CMD17/CMD18 reads by PIO or 32-bit ADMA2 |
+| Platform | `package/Gta4lEmmcPlatform.c/.h` | MMIO mapping, barriers and the 19.2 MHz counter delay for XNU |
+| Block policy | `package/Gta4lEmmcBlockCore.c/.h`, `package/Gta4lEmmcBlock.c/.h` | Boot-argument selection, geometry checks, request validation, SHNGROOT manifest parser, counters and the diagnostic line |
+| IOKit adapter | `package/Gta4lEmmcBlock.cpp` | Read-only `IOBlockStorageDevice` for the userdata windows, verified reads and the root hand-off |
+| Diagnostics | `package/Gta4lEmmcProbe.c`, `package/Gta4lSdhci{Snapshot,HandoffAudit,HostInit}.c` | Staged probe and SDHCI register captures used during bring-up |
+
+`scripts/build-gta4l-emmc-probe.py` and `scripts/build-gta4l-emmc-block.py`
+build the archives. The adapter's 190-slot vtable is bound to the original
+`IOBlockStorageDevice` ABI from a QEMU storage-ABI audit of the kernel
+(`scripts/audit-gta4l-storage-interface.py`; see
+[building.md](building.md#4-kernel)).
+
+The only data the core ever sends to the card is the JEDEC CMD19 bus-test
+pattern during a width switch. It goes to the card's test buffer, not to the
+media.
+
+## Root path
+
+1. `gta4l-emmc-block=3` starts the driver on SDHC1 and finds the userdata
+   partition by the exact LBA range in `board.toml`.
+2. `gta4l-emmc-windows=1` reads the 4 KiB SHNGROOT manifest and publishes the
+   `OS` and `SystemOS` windows as read-only block devices; APFS mounts them.
+3. `gta4l-emmc-verify=1` loads the `OS.vroot` and `SystemOS.vroot` tables
+   from userdata. Their header and signature are embedded in the kernel
+   (`out/gta4l/s5-policies/Gta4lEmmcBlockPolicies.h`, VerifiedRoot kit).
+   Every 4 KiB block is hashed and compared before it is returned.
+4. `gta4l-emmc-dma=1` moves bulk reads to ADMA2 after a fixed comparison
+   against PIO.
+5. `gta4l-emmc-root=1` hands the verified OS volume to the owner-root kernel
+   patches as the root device. A root read failure while the mount is being
+   established panics with the storage summary.
+
+## Performance and limits
+
+- The verified window read moves about 5.6 GB in 207 s (≈27 MB/s) through
+  about 425,000 requests. The cost is per request: at most nine 4 KiB spans
+  per call, about 0.49 ms each. Hashing takes about 11 s and copying 4 s.
+- A four-slot run cache (`gta4l-emmc-runcache=1`) served sequential requests
+  from RAM but measured slower on hardware (first frame 349 → 372 s); it is
+  off by default.
+- No HS200 tuning is implemented: the card sends no CRC status token for the
+  CMD19 tuning pattern, so the tuning completion rule is unresolved.
+- No write, flush, TRIM, RPMB, CQE, ICE or boot-partition access.
+
+## Tests
+
+- `scripts/test-gta4l-emmc-block.py`: block policy, adapter and request
+  simulators with mutation controls (slow).
+- `scripts/sim-gta4l-emmc/`, `scripts/sim-gta4l-emmc-probe/`,
+  `scripts/sim-gta4l-emmc-block/`: fake controller and card harnesses used by
+  the tests.
+- `scripts/test-gta4l-storage-abi.py`: storage-ABI audit and bindings.
+
+The bring-up records (stages B, D, H, N and S5, with every hardware result)
+are in `docs/emmc-driver.md` at the tag `archive/bringup-history-20261129`.

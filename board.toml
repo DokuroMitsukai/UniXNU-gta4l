@@ -240,7 +240,7 @@ unixnu = "../UniXNU"
 # BOOT partition size of the captured SM-T505N layout. The diagnostic images and
 # both partition snapshots are exactly this size. A standard release with the
 # board's 192 MiB packed payload is larger and verify refuses it; see
-# docs/upstream-packaging.md.
+# docs/building.md.
 boot_partition_bytes = 100663296
 
 [package.defconfig]

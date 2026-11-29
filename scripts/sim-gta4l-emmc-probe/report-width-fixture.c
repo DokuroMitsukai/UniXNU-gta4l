@@ -9,7 +9,8 @@
  * Every value below is a synthetic formatting bound, not an observed
  * controller or card state, and not a claim that the fields are jointly
  * reachable. The bounds are justified in
- * docs/emmc-cmd7-timeout-finding.md; narrow invariants stay narrow
+ * docs/emmc-cmd7-timeout-finding.md (tag archive/bringup-history-20261129);
+ * narrow invariants stay narrow
  * (validity flags, command indices, protocol steps, RCA, CMD1 attempts) and
  * only genuinely arbitrary 32-bit arguments use UINT32_MAX.
  */

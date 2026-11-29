@@ -15,7 +15,7 @@ by itself establish SM-T505N identity or compatibility `[S]/[U]`.
 
 ## 1. Retrieval and identity
 
-Retrieved on 2026-11-01 into the host cache `/tmp/opencode/pe-artifact/`. No
+Retrieved on 2026-11-01 into the host cache `$CACHE/pe-artifact/`. No
 installer, script, ROM or extracted binary was executed.
 
 | Item | Value |
@@ -431,12 +431,12 @@ and the DTBO table, then writes the selected outputs to a new directory. It
 refuses an existing output and never executes archive content.
 
 ```sh
-cd $HOME/slopcode/taba7unixnu/src/UniXNU-gta4l
-rm -rf /tmp/opencode/pe-extract-run
+cd UniXNU-gta4l
+rm -rf $CACHE/pe-extract-run
 python3.11 -B scripts/extract-gta4l-pe-artifact.py \
-  --archive /tmp/opencode/pe-artifact/PixelExperience_Plus_gta4l-11.0-20261007-1420-UNOFFICIAL.zip \
-  --output /tmp/opencode/pe-extract-run --pinned
-cat /tmp/opencode/pe-extract-run/extraction.json
+  --archive $CACHE/pe-artifact/PixelExperience_Plus_gta4l-11.0-20261007-1420-UNOFFICIAL.zip \
+  --output $CACHE/pe-extract-run --pinned
+cat $CACHE/pe-extract-run/extraction.json
 ```
 
 `--pinned` checks the archive SHA-256 and the selected output hashes recorded
@@ -459,12 +459,12 @@ The historical inline snippets that started from already-extracted files are
 superseded by the extractor. The merge and node comparison remain separate:
 
 ```sh
-cd /tmp/opencode/pe-extract-run
+cd $CACHE/pe-extract-run
 fdtoverlay -i dtbs/00.dtb -o merged.dtb dtbos/00-00000000-00000000.dtbo
 sha256sum dtbs/00.dtb dtbos/00-00000000-00000000.dtbo merged.dtb
-cmp merged.dtb /tmp/opencode/pe-artifact/merged.dtb
+cmp merged.dtb $CACHE/pe-artifact/merged.dtb
 
-LIVE=$HOME/slopcode/taba7unixnu/device-dump/private/gta4l-dump/live-fdt.dtb
+LIVE=<private live-fdt.dtb dump>
 fdtget -p merged.dtb /soc/sdhci@4744000 | sort > merged.props
 fdtget -p "$LIVE" /soc/sdhci@4744000 | sort > live.props
 diff merged.props live.props
@@ -475,7 +475,7 @@ done
 ```
 
 The merge is a comparison aid, not a bootable image. The caches are not part of
-the repository. If `/tmp/opencode/pe-artifact` or `/tmp/opencode/pe-ref` is
+the repository. If `$CACHE/pe-artifact` or `$CACHE/pe-ref` is
 lost, stop and record the result as unavailable: do not silently re-fetch the
 1.4 GB release or the shallow source clones. A new download needs an explicit
 scope, and a partial extraction must not be used `[S]/[U]`.
