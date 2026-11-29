@@ -18,10 +18,11 @@ import struct
 import sys
 from pathlib import Path
 
+from gta4l_firmware_fixture import firmware_volume
+
 ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE = (ROOT.parent / 'Mu-Silicium' / 'Binaries' / 'gta4l' / 'QcomPkg' /
             'Drivers' / 'SdccDxe' / 'SdccDxe.efi')
-VOLUME = ROOT / 'SILICIUM_UEFI.fd'
 EXTRACTOR = ROOT / 'scripts' / 'extract-gta4l-firmware.py'
 
 EXPECTED_SHA256 = '4084bbc745d66fd81eae0caf7eacb19f7204076d4ee88adc7cda45c949d5674b'
@@ -57,6 +58,9 @@ def load_extractor():
 def load_firmware():
     if FIRMWARE.is_file():
         return FIRMWARE.read_bytes(), str(FIRMWARE)
+    VOLUME = firmware_volume()
+    if VOLUME is None:
+        return None
     module = load_extractor()
     prefix, outer = module.load_outer(VOLUME)
     inner, _ = module.inner_fv(outer)
@@ -446,7 +450,11 @@ def check_pad_decode():
 
 
 def main():
-    data, source = load_firmware()
+    firmware = load_firmware()
+    if firmware is None:
+        print('SKIP: no vendor module or pinned GTA4L_FIRMWARE_FIXTURE')
+        return 0
+    data, source = firmware
     actual = sha256(data)
     check(actual == EXPECTED_SHA256,
           f'{source}: SHA-256 {actual} != {EXPECTED_SHA256}')

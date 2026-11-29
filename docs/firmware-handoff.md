@@ -50,7 +50,7 @@ booted image, and `UniXNURamDiskDxe` is `72fb8380...` in the build but
 `83bb854c...` in the booted image. The provenance claim is limited to the three
 analysed drivers.
 
-A separate committed copy, `src/UniXNU-gta4l/SILICIUM_UEFI.fd`, is a
+A separate local test fixture, `.cache/firmware/SILICIUM_UEFI.fd`, is a
 gzip-wrapped volume (outer FV `4a8ca2cd...`, inner FV `2443e52a...`). It also
 contains the same three driver PE images, but its `DxeCore` is `f37f7d2b...`, so
 it is not the booted image.
@@ -316,7 +316,7 @@ This pass reconciles the three traced drivers and performs a bounded scan of the
 locally available firmware inventory. An expanded pass now disassembles every
 `ExitBootServices` registration in the shipping set and follows each
 notification body. The scan covers the 90-module local volume
-`src/UniXNU-gta4l/SILICIUM_UEFI.fd` (file SHA-256 `3d5dbd6f...`; decompressed
+`.cache/firmware/SILICIUM_UEFI.fd` (file SHA-256 `3d5dbd6f...`; decompressed
 source `7c20a5b9...`, outer FV `4a8ca2cd...`, inner FV `2443e52a...`) `[S]`.
 That volume is not the booted image (outer `42f900a3...`, inner `3bb7847a...`),
 but its three driver PEs are byte-identical to the booted drivers `[S]`.

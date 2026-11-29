@@ -1,2 +1,3 @@
-# Required firmware inputs: relative path | source | SHA-256 | consumer
-# Fill each entry from this board's firmware package.
+# External firmware inputs: path | source | bytes | SHA-256 | consumer
+out/gta4l/firmware-hx83102e/Himax_firmware_djn_jdi.bin | stock vendor partition | 131072 | bb4ae5973d32dfffa26506aac0f415e457a4daa3a21eb49da7f6339e9975d286 | Himax archive builder
+.cache/firmware/SILICIUM_UEFI.fd | historical firmware volume, local test fixture only | 1267948 | 3d5dbd6ff28093e38a16c02af813fe7d2624d8e9b83ff407045e467e86904f5a | firmware extraction and vendor module tests

@@ -30,9 +30,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+from gta4l_firmware_fixture import firmware_volume
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'extract-gta4l-firmware.py'
-VOLUME = ROOT / 'SILICIUM_UEFI.fd'
 LZMA_GUID = bytes.fromhex('98584eee143959429d6edc7bd79403cf')
 DRIVERS = {
     'SPMIDxe': '50be2e1a0972843af5de67d4d0b80aba68634259849459897922716a25d3e254',
@@ -125,8 +126,11 @@ def run_cli(path, *args):
 
 
 def main():
+    VOLUME = firmware_volume()
+    if VOLUME is None:
+        print('SKIP: set GTA4L_FIRMWARE_FIXTURE to the pinned legacy firmware volume')
+        return 0
     module = load_module()
-    assert VOLUME.is_file(), f'missing {VOLUME}'
 
     result = module.extract(VOLUME, True)
     count = module.validate_result(result)

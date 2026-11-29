@@ -174,6 +174,9 @@ same script on a macOS runner, as described in UniXNU
 ## 8. Host tests
 
 Every `scripts/test-*.py` is a standalone host test; none touches a device.
+The historical firmware-volume tests use the optional local fixture in
+`proprietary-files.txt`. Set `GTA4L_FIRMWARE_FIXTURE` to override its location.
+The fixture contains build paths: keep it private and never publish it.
 
 ```sh
 for t in scripts/test-*.py; do python3 -B "$t" || echo "FAIL $t"; done
