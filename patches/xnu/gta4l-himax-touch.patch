@@ -18,19 +18,25 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -10641,6 +10641,15 @@
- 		    (unsigned long long)bw[2], (unsigned long long)bw[3],
- 		    (unsigned long long)bw[4], (unsigned long long)bw[5]);
- 	}
-+	if ((written > 0) && ((size_t)written < size)) {
-+		extern int gta4l_himax_report(char *out, size_t size);
-+		int touch = gta4l_himax_report(out + written,
-+		    size - (size_t)written);
-+
-+		if (touch > 0) {
-+			written += touch;
-+		}
-+	}
- }
+@@ -10657,13 +10657,20 @@
+ 	char line[1280];
+ 	char faults[704];
+ 	char probe[1280];
+ 	char timer[1024];
++	char touch[768];
  
- void gta4l_panic_suffix(char *, size_t);
+ 	gta4l_deadline_context = 1;
+ 	gta4l_build_summary(line, sizeof(line));
+ 	gta4l_fault_line(faults, sizeof(faults));
+ 	gta4l_s5z22_probe_line(probe, sizeof(probe));
+ 	gta4l_s5z26_probe_line(timer, sizeof(timer));
+-	panic("%s\n%s\n%s\n%s", probe, line, faults, timer);
++	touch[0] = '\0';
++	{
++		extern int gta4l_himax_report(char *out, size_t size);
++
++		(void)gta4l_himax_report(touch, sizeof(touch));
++	}
++	panic("%s\n%s\n%s\n%s%s", probe, line, faults, timer, touch);
+ }
+ #endif

@@ -114,6 +114,11 @@ static struct himax_bus gta4l_bus;
 static struct himax_upload_result gta4l_upload;
 static const struct gta4l_panel *gta4l_panel;
 static uint8_t gta4l_cfg[HIMAX_CFG_MAX];
+/* One chip-select window for every write: function, register, optional AHB
+ * address and payload. Only the probe/upload thread writes, so one frame is
+ * enough; the event thread is read-only. */
+#define GTA4L_HIMAX_FRAME_MAX (HIMAX_MAX_WRITE + 6u)
+static uint8_t gta4l_himax_frame[GTA4L_HIMAX_FRAME_MAX];
 static uint8_t gta4l_event[HIMAX_TOUCH_INFO_LEN];
 static uint8_t gta4l_event_drain[GTA4L_TOUCH_EVENT_DRAIN];
 static volatile uint32_t gta4l_events_lock;
@@ -231,6 +236,14 @@ gta4l_himax_geni_write(void *context, uint32_t reg, uint32_t value)
 	gta4l_himax_write32(gta4l_se0, reg, value);
 }
 
+static void
+gta4l_himax_record_geni_failure(void)
+{
+	gta4l_himax.geni_irq = gta4l_spi.snap_irq;
+	gta4l_himax.geni_status = gta4l_spi.snap_status;
+	gta4l_himax.geni_snap = (gta4l_spi.snap_valid != 0) ? 1u : 0u;
+}
+
 static int
 gta4l_himax_spi_transfer(const uint8_t *tx, uint8_t *rx, uint32_t len,
     int keep_cs)
@@ -240,9 +253,14 @@ gta4l_himax_spi_transfer(const uint8_t *tx, uint8_t *rx, uint32_t len,
 	if (gta4l_delay_fault != 0u) {
 		return GENI_ERR_TIMEOUT;
 	}
+	gta4l_spi.snap_valid = 0;
 	result = geni_spi_transfer(&gta4l_spi, tx, rx, len, keep_cs);
 	if (gta4l_delay_fault != 0u) {
+		gta4l_himax_record_geni_failure();
 		return GENI_ERR_TIMEOUT;
+	}
+	if (result != 0) {
+		gta4l_himax_record_geni_failure();
 	}
 	return result;
 }
@@ -251,18 +269,15 @@ static int
 gta4l_himax_write_reg(void *context, uint8_t reg, const uint8_t *data,
     uint32_t len)
 {
-	uint8_t header[2];
-
 	(void)context;
-	if (len == 0u) {
+	if ((data == NULL) || (len == 0u) || (len > HIMAX_MAX_WRITE)) {
 		return HIMAX_ERR_PARAM;
 	}
-	header[0] = HIMAX_SPI_WRITE;
-	header[1] = reg;
-	if (gta4l_himax_spi_transfer(header, NULL, sizeof(header), 1) != 0) {
-		return HIMAX_ERR_IO;
-	}
-	if (gta4l_himax_spi_transfer(data, NULL, len, 0) != 0) {
+	gta4l_himax_frame[0] = HIMAX_SPI_WRITE;
+	gta4l_himax_frame[1] = reg;
+	memcpy(&gta4l_himax_frame[2], data, len);
+	if (gta4l_himax_spi_transfer(gta4l_himax_frame, NULL, len + 2u,
+	    0) != 0) {
 		return HIMAX_ERR_IO;
 	}
 	return 0;
@@ -272,23 +287,20 @@ static int
 gta4l_himax_write_addr(void *context, uint8_t reg, uint32_t addr,
     const uint8_t *data, uint32_t len)
 {
-	uint8_t header[6];
-
 	(void)context;
-	header[0] = HIMAX_SPI_WRITE;
-	header[1] = reg;
-	header[2] = (uint8_t)addr;
-	header[3] = (uint8_t)(addr >> 8);
-	header[4] = (uint8_t)(addr >> 16);
-	header[5] = (uint8_t)(addr >> 24);
-	if (gta4l_himax_spi_transfer(header, NULL, sizeof(header), 1) != 0) {
-		return HIMAX_ERR_IO;
+	if ((len > HIMAX_MAX_WRITE) || ((len != 0u) && (data == NULL))) {
+		return HIMAX_ERR_PARAM;
 	}
+	gta4l_himax_frame[0] = HIMAX_SPI_WRITE;
+	gta4l_himax_frame[1] = reg;
+	gta4l_himax_frame[2] = (uint8_t)addr;
+	gta4l_himax_frame[3] = (uint8_t)(addr >> 8);
+	gta4l_himax_frame[4] = (uint8_t)(addr >> 16);
+	gta4l_himax_frame[5] = (uint8_t)(addr >> 24);
 	if (len != 0u) {
-		if (gta4l_himax_spi_transfer(data, NULL, len, 0) != 0) {
-			return HIMAX_ERR_IO;
-		}
-	} else if (gta4l_himax_spi_transfer(header, NULL, sizeof(header),
+		memcpy(&gta4l_himax_frame[6], data, len);
+	}
+	if (gta4l_himax_spi_transfer(gta4l_himax_frame, NULL, len + 6u,
 	    0) != 0) {
 		return HIMAX_ERR_IO;
 	}
@@ -577,7 +589,7 @@ static int
 gta4l_himax_identify(uint32_t *path)
 {
 	static const struct himax_safe_mode detect = {
-		20000u, 0u, 6u, 5000u, 0u, 0u
+		20000u, 0u, 16u, 10000u, 1u, 1u
 	};
 	uint8_t id[4];
 	int result;
@@ -1099,7 +1111,8 @@ gta4l_himax_report(char *out, size_t size)
 	    "\ngta4l t1: st=%u/%d id=%02x%02x%02x%02x r=%u/%u m=%u/%u "
 	    "se=%u/%u rcg=%08x/%08x h=%x blob=%u mc=%08x cc=%08x/%08x "
 	    "tr=%u/%u fw=%04x/%04x/%02x irq=%u/%u poll=%u ev=%u dn=%u "
-	    "up=%u ck=%u raw=%u last=%u/%u/%u max=%u hid=%u/%u",
+	    "up=%u ck=%u raw=%u last=%u/%u/%u max=%u hid=%u/%u "
+	    "ci=%02x/%02x sm=%08x/%08x/%u gs=%08x/%08x/%u",
 	    (unsigned int)gta4l_himax.stage,
 	    (int)gta4l_himax.error,
 	    (unsigned int)gta4l_himax.id[0],
@@ -1137,7 +1150,15 @@ gta4l_himax_report(char *out, size_t size)
 	    (unsigned int)gta4l_himax.last_y,
 	    (unsigned int)gta4l_himax.max_id,
 	    (unsigned int)gta4l_himax.hid_requested,
-	    (unsigned int)gta4l_himax.hid_reports);
+	    (unsigned int)gta4l_himax.hid_reports,
+	    (unsigned int)gta4l_bus.conti_readback,
+	    (unsigned int)gta4l_bus.incr4_readback,
+	    (unsigned int)gta4l_bus.safe_mode_first,
+	    (unsigned int)gta4l_bus.safe_mode_last,
+	    (unsigned int)gta4l_bus.safe_mode_tries,
+	    (unsigned int)gta4l_himax.geni_irq,
+	    (unsigned int)gta4l_himax.geni_status,
+	    (unsigned int)gta4l_himax.geni_snap);
 	if (written < 0) {
 		return 0;
 	}

@@ -53,6 +53,14 @@ of `0x08`, then `CONTI=0x31` and `INCR4=0x10` are written and read back, up to
 ten times with 1 ms between tries. A chip that does not retain them still
 proceeds.
 
+Implementation note (T1e): the board transport now builds
+`F2, register, [address], payload` in one buffer and issues one GENI command
+per write, including the 64 KiB main-image write. T1d sent the two-byte header
+and the payload as separate commands joined by GENI fragmentation; if chip
+select deasserted between them, every transfer still completed but the
+password and address bytes never reached the controller. Reads keep the
+two-phase `F3, register, 0x00` then receive shape.
+
 ## 3. Controller identification
 
 With a reset line available, pulse it low 20 ms then high 50 ms. Read one dummy

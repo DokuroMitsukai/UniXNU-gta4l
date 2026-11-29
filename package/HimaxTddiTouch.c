@@ -244,6 +244,8 @@ himax_interface_on(struct himax_bus *bus)
 		if (result != HIMAX_OK) {
 			return result;
 		}
+		bus->conti_readback = conti;
+		bus->incr4_readback = incr4;
 		if ((conti == HIMAX_CONTI_EN) &&
 		    (incr4 == (HIMAX_INCR4_EN | HIMAX_INCR4_AUTO))) {
 			return HIMAX_OK;
@@ -257,7 +259,35 @@ himax_interface_on(struct himax_bus *bus)
 int
 himax_id_read(struct himax_bus *bus, uint8_t id[4])
 {
-	return himax_reg_read(bus, HIMAX_ADDR_ICID, id, 4u);
+	uint32_t retry;
+	int result;
+
+	if ((bus == NULL) || (id == NULL)) {
+		return HIMAX_ERR_PARAM;
+	}
+	/* The vendor and the pinned Arch port read the ID up to five times
+	 * right after safe mode; a first read can still be stale. The family
+	 * prefix decides whether another read is worth it. */
+	for (retry = 0; retry < 5u; retry++) {
+		result = himax_reg_read(bus, HIMAX_ADDR_ICID, id, 4u);
+		if (result != HIMAX_OK) {
+			return result;
+		}
+		if ((id[3] == 0x83u) && (id[2] == 0x10u)) {
+			break;
+		}
+	}
+	return HIMAX_OK;
+}
+
+/* The Arch identify path reads one CONTI byte before it stops the firmware.
+ * It only wakes the interface; the value is not used. */
+static int
+himax_conti_wake(struct himax_bus *bus)
+{
+	uint8_t dummy;
+
+	return himax_bus_read(bus, HIMAX_REG_CONTI, &dummy, 1u);
 }
 
 int
@@ -271,6 +301,13 @@ himax_safe_mode(struct himax_bus *bus, const struct himax_safe_mode *cfg,
 	if ((bus == NULL) || (cfg == NULL) || (cfg->tries == 0u)) {
 		return HIMAX_ERR_PARAM;
 	}
+	bus->safe_mode_first = 0u;
+	bus->safe_mode_last = 0u;
+	bus->safe_mode_tries = 0u;
+	result = himax_conti_wake(bus);
+	if (result != HIMAX_OK) {
+		return result;
+	}
 	result = himax_reg_write32(bus, HIMAX_ADDR_CTRL_FW,
 	    HIMAX_DATA_FW_STOP);
 	if (result != HIMAX_OK) {
@@ -283,6 +320,7 @@ himax_safe_mode(struct himax_bus *bus, const struct himax_safe_mode *cfg,
 	if (result != HIMAX_OK) {
 		return result;
 	}
+	bus->safe_mode_first = state;
 	if (((state & 0xFFu) == HIMAX_STATE_FW_RUNNING) &&
 	    (cfg->running_delay_us != 0u)) {
 		bus->io.delay_us(bus->io.ctx, cfg->running_delay_us);
@@ -304,6 +342,8 @@ himax_safe_mode(struct himax_bus *bus, const struct himax_safe_mode *cfg,
 		if (result != HIMAX_OK) {
 			return result;
 		}
+		bus->safe_mode_last = state;
+		bus->safe_mode_tries = retry + 1u;
 		if ((state & 0xFFu) == HIMAX_STATE_SAFE_MODE) {
 			result = himax_reg_write32(bus, HIMAX_ADDR_TCON_RST, 0);
 			if (result != HIMAX_OK) {

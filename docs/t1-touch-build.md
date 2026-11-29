@@ -1,9 +1,12 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b and T1c are consumed. T1d is written once to p69 and its
-single boot is pending, started by the owner.** T1c passed the clock gate and
-GENI setup but stopped at `st=4/-1` because the Himax transport was never
-installed; T1d adds the missing `himax_bus_init()` call. T1 hung in the synchronous probe because it
+Status: **T1, T1b, T1c and T1d are consumed. T1e is being built and has no
+image yet.** T1c passed the clock gate and GENI setup but stopped at
+`st=4/-1` because the Himax transport was never installed; T1d installed it
+and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
+each write in one chip-select window, uses the vendor detection timing, wakes
+the interface with a `CONTI` dummy read and reports the interface, safe-mode
+and GENI state. T1 hung in the synchronous probe because it
 ran before the deadline was armed; T1b moved it to a delayed kernel thread.
 The probe maps the QUP SE0 clocks and pins, identifies the controller,
 parses the zero-flash image, uploads it with the hardware CRC, reads the
@@ -343,3 +346,70 @@ unmounted.
   agent never reboots the tablet. Do not boot T1, T1b or T1c again.**
 
 Report: `out/gta4l/t1d-touch-owner-read-evidence/flash-record.json`.
+
+## T1d boot result (2026-11-29): transport installed, safe mode timed out
+
+The owner booted T1d once. The Lock Screen appeared (SpringBoard marker
+`st=160/350/352`, first retired frame 352 s), storage reported
+`online=1 errors=0 recov=0 offline=0`, and the 480 s deadline panic fired.
+T1d is consumed; do not boot it again.
+
+```
+gta4l t1: st=4/-6 id=00000000 r=0/1 m=1/10000 se=1/2
+rcg=00100000/80000000 h=0 blob=0 mc=00000000 cc=00000000/00000000 tr=0/0
+fw=0000/0000/00 irq=0/0 poll=0 ev=0 dn=0 up=0 ck=0 raw=0 last=0/0/0 max=0
+hid=0/0 @kern_exec.c:10676
+```
+
+- The `himax_bus_init()` call worked: the error changed from `-1` (no
+  callbacks) to `-6` (`HIMAX_ERR_TIMEOUT`).
+- On the no-reset path the only `-6` before the ID read is
+  `himax_safe_mode()` exhausting its tries. A failed GENI transfer becomes
+  `-2`, so every SPI command in that loop reported success.
+- The driver discarded the state byte and the `CONTI`/`INCR4` readbacks, so
+  the line cannot distinguish an all-zero bus, an all-`0xFF` bus and a
+  controller that answers but refuses safe mode. `id=00000000` is still not a
+  chip answer because the ID read comes after safe mode.
+- Not reached: software reset, the opt-in GPIO 31 pulse, blob, upload,
+  events. The touch routine had no effect on the result.
+
+## T1e: single-window writes and captured state (2026-11-29)
+
+T1e keeps the payload, deadline, mode 1, poll-only path, HID-off default,
+reset order and clock gate unchanged. It changes only the write framing and
+the diagnostic capture:
+
+- Every `write_reg`/`write_addr` call builds `F2, register, [address], data`
+  in one buffer and issues one GENI command, matching the Arch port's
+  `spi_write()` shape. T1d sent the header and the payload as two commands
+  joined by `GENI_M_PARAM_FRAGMENTATION`; if chip select dropped between them,
+  the password and AHB-address writes never landed, which produces exactly
+  "every transfer succeeds, state never changes".
+- Detection uses 16 tries 10 ms apart, 20 ms after the stop, with TCON
+  release and ADC reset. The 6-try/5-ms timing stays on the upload path.
+- The interface is woken with the Arch 1-byte `CONTI` read before safe mode;
+  the last `CONTI`/`INCR4` readbacks are recorded instead of discarded.
+- Up to five ID reads follow a successful safe mode; the last value is kept.
+- The `gta4l t1:` line gains `ci=<conti>/<incr4>`,
+  `sm=<first state>/<last state>/<tries>` and
+  `gs=<irq>/<status>/<snapshot valid>`. All existing fields, the slot-345
+  guard and the S5z20 `cf=` capture are unchanged. The line is rendered into
+  its own 768-byte buffer in the deadline panic; its worst-case format width
+  is 597 characters, so it cannot truncate the S5z26 line or be truncated by
+  it.
+- Host gate: 68 needles and 20 structural controls (single-window writes,
+  detect timing, CONTI wake order, state capture, report budget and buffer).
+  The protocol simulator adds 12 scenarios, including a bus model that drops
+  chip select between the header and payload, 16 x 10 ms detect timing, the
+  interface readbacks and the ID retry.
+
+Reading the T1e line:
+
+| Observation | Meaning / next |
+| --- | --- |
+| `st` 4 with `id=..2e1083`, then 7+ | framing fixed; descriptor and upload next |
+| `st=4/-6`, `sm=` a plausible non-`0C` state | controller answers but refuses safe mode; try the software reset or the opt-in GPIO pulse before detect |
+| `st=4/-6`, `sm=00000000/00000000`, `ci=00/00` | MISO idle low: no response; check CS/pinmux/mode and the GPIO 0-3 function |
+| `st=4/-6`, `sm=ffffffff/ffffffff`, `ci=ff/ff` | MISO idle high: the chip is not driving; same checks, plus whether the touch block needs the reset pulse first |
+| `st=4/-2` with `gs=` valid | GENI transfer failure; decode the snapshot before looking at the SE0 clock |
+| `st=4/-3` | wrong ID read back; framing or mode |

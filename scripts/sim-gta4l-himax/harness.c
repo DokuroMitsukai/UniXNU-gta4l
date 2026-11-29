@@ -53,7 +53,15 @@ struct chip {
 	uint8_t bus_log[1024];
 	int corrupt_cfg;
 	int corrupt_main;
+	int split_writes;
+	int never_safe;
+	uint32_t id_reads;
+	uint32_t id_bad_reads;
 };
+
+static uint32_t delay_calls;
+static uint32_t delay_max_us;
+static uint32_t delay_total_us;
 
 static void
 log_byte(struct chip *chip, uint8_t value)
@@ -72,10 +80,15 @@ fake_write_reg(void *ctx, uint8_t reg, const uint8_t *data, uint32_t len)
 
 	log_byte(chip, HIMAX_SPI_WRITE);
 	log_byte(chip, reg);
+	chip->writes++;
+	if (chip->split_writes) {
+		/* The header arrived in its own chip-select window; the payload
+		 * that followed after a deassert is not part of this command. */
+		return 0;
+	}
 	for (index = 0; index < len; index++) {
 		log_byte(chip, data[index]);
 	}
-	chip->writes++;
 	switch (reg) {
 	case HIMAX_REG_AHB_ADDR:
 		if (len == 4u) {
@@ -93,7 +106,7 @@ fake_write_reg(void *ctx, uint8_t reg, const uint8_t *data, uint32_t len)
 		break;
 	case HIMAX_REG_PSW_LB:
 		chip->psw_lb = data[0];
-		if ((chip->psw_lb == HIMAX_PSW_LB_SAFE) &&
+		if (!chip->never_safe && (chip->psw_lb == HIMAX_PSW_LB_SAFE) &&
 		    (chip->psw_ub == HIMAX_PSW_UB_SAFE)) {
 			chip->state = HIMAX_STATE_SAFE_MODE;
 		}
@@ -104,7 +117,7 @@ fake_write_reg(void *ctx, uint8_t reg, const uint8_t *data, uint32_t len)
 		break;
 	case HIMAX_REG_PSW_UB:
 		chip->psw_ub = data[0];
-		if ((chip->psw_lb == HIMAX_PSW_LB_SAFE) &&
+		if (!chip->never_safe && (chip->psw_lb == HIMAX_PSW_LB_SAFE) &&
 		    (chip->psw_ub == HIMAX_PSW_UB_SAFE)) {
 			chip->state = HIMAX_STATE_SAFE_MODE;
 		}
@@ -152,6 +165,9 @@ fake_write_addr(void *ctx, uint8_t reg, uint32_t addr, const uint8_t *data,
 	log_byte(chip, (uint8_t)(addr >> 16));
 	log_byte(chip, (uint8_t)(addr >> 24));
 	chip->writes++;
+	if (chip->split_writes) {
+		return 0;
+	}
 	if ((addr == HIMAX_ADDR_SET_FRAME) ||
 	    (addr == HIMAX_ADDR_FLASH_RELOAD) ||
 	    (addr == HIMAX_ADDR_RELOAD_DONE)) {
@@ -247,6 +263,11 @@ read_reg32(struct chip *chip, uint32_t addr)
 {
 	switch (addr) {
 	case HIMAX_ADDR_ICID:
+		chip->id_reads++;
+		if (chip->id_bad_reads != 0u) {
+			chip->id_bad_reads--;
+			return 0u;
+		}
 		return (uint32_t)chip->id[0] | ((uint32_t)chip->id[1] << 8) |
 		    ((uint32_t)chip->id[2] << 16) |
 		    ((uint32_t)chip->id[3] << 24);
@@ -297,6 +318,16 @@ fake_write_read(void *ctx, const uint8_t *tx, uint32_t txlen, uint8_t *rx,
 		chip->event_pos += rxlen;
 		return 0;
 	}
+	if ((txlen >= 2u) && (tx[0] == HIMAX_SPI_READ) &&
+	    (tx[1] == HIMAX_REG_CONTI)) {
+		rx[0] = chip->conti;
+		return 0;
+	}
+	if ((txlen >= 2u) && (tx[0] == HIMAX_SPI_READ) &&
+	    (tx[1] == HIMAX_REG_INCR4)) {
+		rx[0] = chip->incr4;
+		return 0;
+	}
 	if ((txlen >= 2u) && (tx[1] == HIMAX_REG_AHB_RDATA)) {
 		uint32_t base = chip->ahb_addr;
 		uint32_t value = read_reg32(chip, base);
@@ -323,7 +354,11 @@ static void
 fake_delay(void *ctx, uint32_t us)
 {
 	(void)ctx;
-	(void)us;
+	delay_calls++;
+	if (us > delay_max_us) {
+		delay_max_us = us;
+	}
+	delay_total_us += us;
 }
 
 static void
@@ -386,12 +421,12 @@ static int
 prepare(struct chip *chip, struct himax_bus *bus)
 {
 	chip_init(chip);
+	memset(bus, 0, sizeof(*bus));
 	bus->io = io;
 	bus->io.ctx = chip;
-	bus->bus_writes = 0;
-	bus->bus_reads = 0;
-	bus->bus_errors = 0;
-	bus->burst = 0;
+	delay_calls = 0u;
+	delay_max_us = 0u;
+	delay_total_us = 0u;
 	return 0;
 }
 
@@ -458,6 +493,51 @@ main(int argc, char **argv)
 	CHECK(chip.bus_log[0] == HIMAX_SPI_READ);
 	CHECK(chip.bus_log[1] == HIMAX_REG_AHB_RDATA);
 	printf("PASS framing and ID\n");
+
+	/* T1e: detection uses the vendor 16 x 10 ms timing, and a write that
+	 * leaves as two chip-select windows loses its payload. The single-window
+	 * form is what the board glue now sends for every write. */
+	{
+		static const struct himax_safe_mode detect = {
+			20000u, 0u, 16u, 10000u, 1u, 1u
+		};
+
+		prepare(&chip, &bus);
+		chip.split_writes = 1;
+		CHECK(himax_safe_mode(&bus, &detect, 0) == HIMAX_ERR_TIMEOUT);
+		CHECK(chip.state == HIMAX_STATE_FW_RUNNING);
+		CHECK(bus.safe_mode_first == 0u);
+		CHECK(bus.safe_mode_last == 0u);
+		CHECK(bus.safe_mode_tries == 16u);
+		printf("PASS split writes lose the payload\n");
+
+		prepare(&chip, &bus);
+		chip.never_safe = 1;
+		CHECK(himax_safe_mode(&bus, &detect, 0) == HIMAX_ERR_TIMEOUT);
+		CHECK(bus.safe_mode_tries == 16u);
+		CHECK(delay_max_us == 20000u);
+		CHECK(delay_total_us >= 20000u + 16u * 10000u);
+		printf("PASS detect timing 16 x 10 ms\n");
+
+		prepare(&chip, &bus);
+		CHECK(himax_interface_on(&bus) == HIMAX_OK);
+		CHECK(himax_safe_mode(&bus, &detect, 0) == HIMAX_OK);
+		CHECK(bus.safe_mode_first == HIMAX_STATE_FW_RUNNING);
+		CHECK(bus.safe_mode_last == HIMAX_STATE_SAFE_MODE);
+		CHECK(bus.safe_mode_tries == 1u);
+		CHECK(bus.conti_readback == HIMAX_CONTI_EN);
+		CHECK(bus.incr4_readback ==
+		    (HIMAX_INCR4_EN | HIMAX_INCR4_AUTO));
+		printf("PASS single-window safe mode and readbacks\n");
+
+		prepare(&chip, &bus);
+		chip.id_bad_reads = 2u;
+		CHECK(himax_id_read(&bus, id) == HIMAX_OK);
+		CHECK(chip.id_reads == 3u);
+		CHECK((id[3] == 0x83u) && (id[2] == 0x10u) &&
+		    (id[1] == 0x2Eu));
+		printf("PASS ID read retried\n");
+	}
 
 	/* Blob parse against the real image. */
 	result = himax_blob_parse(data, size, &blob);

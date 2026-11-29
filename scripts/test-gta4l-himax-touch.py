@@ -6,7 +6,8 @@ The harness models the SPI bus registers, the AHB file, both SRAM windows, the
 hardware CRC and the report FIFO, then runs the production protocol code from
 package/HimaxTddiTouch.c. The scenarios cover the exact framing and ID, the
 descriptor/partition parse, the main and config CRCs, refusal before any write
-on a bad main CRC, a rejected config CRC, and the 56-byte report decode.
+on a bad main CRC, a rejected config CRC, the 56-byte report decode, the
+single-window write contract, the 16 x 10 ms detect timing and the ID retry.
 
 The firmware blob is proprietary and stays outside the repository. The test
 reads it from the gitignored out/ tree and checks its size and sha256; without
@@ -173,11 +174,12 @@ def main():
             raise SystemExit('protocol scenarios failed:\n' + run.stdout +
                              run.stderr)
         passes = run.stdout.count('PASS ')
-        if passes != 8:
-            raise SystemExit(f'expected 8 scenario PASS lines, got {passes}')
-        print('PASS Himax protocol: framing/ID, blob parse, main and config '
-              'CRC, refusal before writes, bad config CRC, event decode and '
-              'FIFO')
+        if passes != 12:
+            raise SystemExit(f'expected 12 scenario PASS lines, got {passes}')
+        print('PASS Himax protocol: framing/ID, single-window safe mode, '
+              '16 x 10 ms detect timing, CONTI/INCR4 readbacks, ID retry, '
+              'blob parse, main and config CRC, refusal before writes, bad '
+              'config CRC, event decode and FIFO')
 
         mutations = [
             ('main-crc-gate-dropped',

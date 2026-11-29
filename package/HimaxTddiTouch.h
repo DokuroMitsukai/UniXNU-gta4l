@@ -119,11 +119,22 @@ struct himax_bus {
 	uint32_t bus_reads;
 	uint32_t bus_errors;
 	uint8_t burst;
+	/* Last CONTI/INCR4 readback from himax_interface_on(), even when burst
+	 * mode did not stick. */
+	uint8_t conti_readback;
+	uint8_t incr4_readback;
+	/* Safe-mode entry diagnostics: the central state after the firmware
+	 * stop, the state from the final password attempt, and how many
+	 * attempts ran. Zero when the matching read did not happen. */
+	uint32_t safe_mode_first;
+	uint32_t safe_mode_last;
+	uint32_t safe_mode_tries;
 };
 
-/* Board timing for the safe-mode entry. HX83102E uses 6 tries 5 ms apart,
- * 1 ms after the stop write and 10 ms while the firmware still runs; the
- * detection path uses more tries and both TCON release and ADC reset. */
+/* Board timing for the safe-mode entry. The upload path uses 6 tries 5 ms
+ * apart, 1 ms after the stop write and 10 ms while the firmware still runs;
+ * detection uses the vendor 16 tries 10 ms apart with both TCON release and
+ * ADC reset, 20 ms after the stop. */
 struct himax_safe_mode {
 	uint32_t stop_delay_us;
 	uint32_t running_delay_us;

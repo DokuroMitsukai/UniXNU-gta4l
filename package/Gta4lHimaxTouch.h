@@ -100,6 +100,9 @@ struct gta4l_himax_state {
 	volatile uint32_t reads;
 	volatile uint32_t writes;
 	volatile uint32_t bus_errors;
+	volatile uint32_t geni_irq;
+	volatile uint32_t geni_status;
+	volatile uint32_t geni_snap;
 	volatile uint32_t event_ms;
 };
 
