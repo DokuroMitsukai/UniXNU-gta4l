@@ -1139,6 +1139,8 @@ private:
 	IOLock *reportLock = nullptr;
 	int32_t storeModeValue = -1;
 	uint32_t storeArmed = 0;
+	uint32_t storeCacheCtrl = 0xffffffffu;
+	uint32_t storeCacheSize = 0xffffffffu;
 	bool storeWriteFailed = false;
 	struct gta4l_emmc_store_plan storePlan = {};
 	struct gta4l_emmc_platform platform;
@@ -12099,9 +12101,10 @@ Gta4lEmmcBlock::rootSummary(char *buffer, size_t size) const
 	}
 	snprintf(buffer, size,
 	    "drv=online=%u win=%u errors=%u recov=%u offline=%u mount=%u "
-	    "st=%u", online ? 1u : 0u, report.windows_published, rootErrors,
-	    rootRecoveries, rootOfflineNotified ? 1u : 0u,
-	    gta4l_root_mount_seen ? 1u : 0u, storeArmed);
+	    "st=%u cc=%u", online ? 1u : 0u, report.windows_published,
+	    rootErrors, rootRecoveries, rootOfflineNotified ? 1u : 0u,
+	    gta4l_root_mount_seen ? 1u : 0u, storeArmed,
+	    (storeArmed != 0u) ? storeCacheCtrl : 0u);
 	IOLockUnlock(reportLock);
 }
 
@@ -12274,22 +12277,25 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 		IOLockUnlock(gate);
 		return 0;
 	}
-	if (mode == 2u) {
-		result = gta4l_emmc_read_ext_csd(&host, ext_csd);
-		if (result != GTA4L_EMMC_OK) {
-			if (why != nullptr) {
-				*why = "ext_csd";
-			}
-			IOLockUnlock(gate);
-			return 0;
+	result = gta4l_emmc_read_ext_csd(&host, ext_csd);
+	if (result != GTA4L_EMMC_OK) {
+		if (why != nullptr) {
+			*why = "ext_csd";
 		}
-		if ((ext_csd[GTA4L_EMMC_EXT_CSD_CACHE_CTRL_OFF] & 1u) != 0u) {
-			if (why != nullptr) {
-				*why = "cache enabled";
-			}
-			IOLockUnlock(gate);
-			return 0;
+		IOLockUnlock(gate);
+		return 0;
+	}
+	storeCacheCtrl = ext_csd[GTA4L_EMMC_EXT_CSD_CACHE_CTRL_OFF] & 1u;
+	storeCacheSize = (uint32_t)ext_csd[249] |
+	    ((uint32_t)ext_csd[250] << 8) |
+	    ((uint32_t)ext_csd[251] << 16) |
+	    ((uint32_t)ext_csd[252] << 24);
+	if ((mode == 2u) && (storeCacheCtrl != 0u)) {
+		if (why != nullptr) {
+			*why = "cache enabled";
 		}
+		IOLockUnlock(gate);
+		return 0;
 	}
 	if (gta4l_emmc_store_pages(blocks, &pages) == 0) {
 		if (why != nullptr) {
@@ -12324,6 +12330,10 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	storeArmed = mode;
 	storeWriteFailed = false;
 	*firstLba = storePlan.first_lba;
+	IOLog("GTA4L-EMMC STORE: mode=%u open=1 blocks=%llu lba=%llu "
+	    "cache=%u/%u\n", mode, (unsigned long long)blocks,
+	    (unsigned long long)storePlan.first_lba, storeCacheCtrl,
+	    storeCacheSize);
 	IOLockUnlock(gate);
 	return 1;
 }
@@ -12500,9 +12510,9 @@ Gta4lEmmcBlock::storeVerifyGpt(void)
 	}
 	for (index = 0u; index < gpt->used; index++) {
 		if ((gpt->entry[index].base ==
-		    GTA4L_EMMC_BLOCK_USERDATA_BASE_LBA) &&
+		    GTA4L_EMMC_BLOCK_USERDATA_BASE_BYTES) &&
 		    (gpt->entry[index].size ==
-		    GTA4L_EMMC_BLOCK_USERDATA_BLOCKS)) {
+		    GTA4L_EMMC_BLOCK_USERDATA_SIZE_BYTES)) {
 			found++;
 		}
 	}
@@ -12563,12 +12573,6 @@ native_ufs_store_open(uint64_t blocks, uint64_t *firstLba,
 		    gta4l_store_owner->storeMode(),
 		    ((why != nullptr) && (*why != nullptr) && (**why != 0)) ?
 		    *why : "unknown");
-	} else {
-		IOLog("GTA4L-EMMC STORE: mode=%u open=1 blocks=%llu lba=%llu\n",
-		    gta4l_store_owner->storeMode(),
-		    (unsigned long long)blocks,
-		    (unsigned long long)((firstLba != nullptr) ?
-		    *firstLba : 0u));
 	}
 	return result;
 }

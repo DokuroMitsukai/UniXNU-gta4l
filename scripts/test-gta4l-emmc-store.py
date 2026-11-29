@@ -265,6 +265,18 @@ def policy():
     check('media_command' not in source, 'policy: no media command')
     check('guard_blocks' in source and 'reserve_blocks' in source,
           'policy: guard and reserve are enforced')
+    adapter = ADAPTER.read_text()
+    start = adapter.index('Gta4lEmmcBlock::storeVerifyGpt(')
+    end = adapter.index('Gta4lEmmcBlock::storeGptCheck(', start)
+    body = adapter[start:end]
+    check('GTA4L_EMMC_BLOCK_USERDATA_BASE_BYTES' in body,
+          'policy: GPT gate compares the byte-form userdata base')
+    check('GTA4L_EMMC_BLOCK_USERDATA_SIZE_BYTES' in body,
+          'policy: GPT gate compares the byte-form userdata size')
+    check('GTA4L_EMMC_BLOCK_USERDATA_BASE_LBA' not in body,
+          'policy: GPT gate must not compare a byte base to LBAs')
+    check('GTA4L_EMMC_BLOCK_USERDATA_BLOCKS' not in body,
+          'policy: GPT gate must not compare a byte size to blocks')
     check(AUDIT.is_file(), 'policy: audit script exists')
 
 

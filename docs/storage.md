@@ -96,9 +96,10 @@ refuses with `gpt`.
 
 A survey image adds `gta4l-data-persist=1` to the `emmc-block-3-root-data`
 personality and a deadline. It must log
-`GTA4L-EMMC STORE: mode=1 open=1 blocks=... lba=...` and report `st=1` in the
-root summary; a refusal names its reason (`off`, `no verified layout`,
-`geometry`, `size`, `cache enabled`). The survey opens the window read-only,
+`GTA4L-EMMC STORE: mode=1 open=1 blocks=... lba=... cache=.../...` and report
+`st=1 cc=...` in the root summary; `cc` is the card cache-control bit and the
+size field follows it. A refusal names its reason (`off`, `no verified
+layout`, `geometry`, `gpt`, `size`, `ext_csd`, `cache enabled`). The survey opens the window read-only,
 so a failed or blank header leaves the Data volume volatile. Multi-block CMD25, discard, partition switching and DMA writes remain
 out of scope.
 
