@@ -72,9 +72,6 @@ gta4l-census-owner-identity.patch
 # Keep the fresh candidate distinguishable from consumed S5z6.
 gta4l-s5z7-label.patch
 
-# S5z8 (consumed) selected gta4l-census-second-hop.patch and
-# gta4l-s5z8-label.patch here; both are retained as files but deselected.
-
 # S5z9: final-sample block-hint histogram of the state-2 owner's threads.
 gta4l-census-hints.patch
 gta4l-s5z9-label.patch
@@ -83,7 +80,6 @@ gta4l-s5z9-label.patch
 # read (lo=) and per-owner CPU (lc=).  S5z11 revises both in place: the owner
 # read moves to turnstile.c and rechecks generation, waiter identity and hint;
 # lc= is comparable only for one owner generation; tramp= saturates at 99.
-# S5z10 label retained as a file, deselected.
 gta4l-census-owner-lock.patch
 gta4l-s5z11-label.patch
 
@@ -94,15 +90,13 @@ gta4l-s5z12-diagnostics.patch
 
 # S5z13 (in preparation): the S5z12 diagnostics remain selected; only the label
 # moves. The stack-overflow fix is in the package driver, not a kernel patch.
-# S5z12 label retained as a file, deselected.
 gta4l-s5z13-label.patch
 
 # S5z14 (consumed): keep the S5z13 eMMC stack fix and 256 MiB seed. Add ln= (the lsd
 # non-waiting thread's user pc/lr) and ls= (Unix/Mach syscall and eMMC read
 # deltas) to decide whether lsd is seeding slowly or spinning.
 # S5z14 booted once and panicked early in verifiedWindowRead (verifySpans race),
-# so ln=/ls= were never read. The S5z14 label patch is retained as a file but
-# deselected.
+# so ln=/ls= were never read.
 gta4l-s5z14-diagnostics.patch
 
 # S5z15: fix K1-K5 in the S5z14 diagnostics (empty and "-" pc/lr, local buffer

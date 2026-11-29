@@ -9,7 +9,7 @@ Verifies:
   in spiIpiConfigure/spiIpiSend/interrupt, and runs a Group-1-only boot SGI
   self-probe (no Group-0 EL3 register access).
 - kern_exec.c appends smp=/f=/ib=/gt=/c1= to gta4l_s5z26_probe_line.
-- board.toml enables sheng-smp=1, cpus=4 (or cpus=8 with --cpus-8),
+- board.toml enables sheng-smp=1, cpus=8 (or cpus=4 with --cpus 4),
   armcpu-self-ipi=1, armcpu-spi-ipi=1 and armcpu-spi-ipi-base=536.
 
 Every pinned needle is removed once as a control and must be reported.
@@ -86,7 +86,7 @@ def main():
     parser.add_argument('--device', type=Path, default=ROOT)
     parser.add_argument('--tree', type=Path, default=TREE)
     parser.add_argument('--armcpu', type=Path, default=ARMCPU)
-    parser.add_argument('--cpus', type=int, default=4, choices=(4, 8))
+    parser.add_argument('--cpus', type=int, default=8, choices=(4, 8))
     parser.add_argument('--require', action='store_true')
     args = parser.parse_args()
     for path in (args.device / 'board.toml',

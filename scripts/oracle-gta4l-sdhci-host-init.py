@@ -54,9 +54,7 @@ WRITE_PHASES = {
     0x2C: 'clock',
 }
 
-# Every synthetic trace that must be rejected. The consistency test in
-# scripts/test-gta4l-sdhci-evidence-counts.py reads this value and requires the
-# documents to match it.
+# Every synthetic trace that must be rejected.
 SYNTHETIC_CONTROLS = 41
 
 

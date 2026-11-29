@@ -98,7 +98,8 @@ def structural(texts):
         bad.append('cpu-literal-dispatch')
     if '(1U << 27)' in cpu:
         bad.append('cpu-literal-mask')
-    if 'panic("%s\\n%s\\n%s\\n%s", probe, line, faults, timer);' not in exec_c:
+    # T1 appends the touch line to the same panic.
+    if 'panic("%s\\n%s\\n%s\\n%s%s", probe, line, faults, timer, touch);' not in exec_c:
         bad.append('kernel-panic-arity')
     return bad
 

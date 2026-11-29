@@ -207,11 +207,6 @@ def main():
         if 'gta4l_task_census_hints(int pid' not in execute.read_text():
             if args.require:
                 raise SystemExit('candidate source lacks the block-hint census helper')
-            for name in ('gta4l-s5z8-label.patch', 'gta4l-census-second-hop.patch'):
-                patch = ROOT / 'patches/xnu' / name
-                if subprocess.run(['git', 'apply', '-R', '--check', str(patch)],
-                                  cwd=source, capture_output=True).returncode == 0:
-                    subprocess.run(['git', 'apply', '-R', str(patch)], cwd=source, check=True)
             patch = ROOT / 'patches/xnu/gta4l-census-hints.patch'
             subprocess.run(['git', 'apply', '--check', str(patch)], cwd=source, check=True)
             subprocess.run(['git', 'apply', str(patch)], cwd=source, check=True)

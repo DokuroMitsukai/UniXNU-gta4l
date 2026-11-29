@@ -266,13 +266,6 @@ if rung.startswith('s5z9'):
     gates.append(run('census-hints-runtime', [
         sys.executable, '-B', 'scripts/test-gta4l-census-hints.py',
         '--source', str(TREE / '.cache/xnu-work'), '--require']))
-if rung.startswith('s5z8'):
-    label_ok = b'gta4l s5z8:' in args.kernel.read_bytes()
-    print(('PASS' if label_ok else 'FAIL') + ' s5z8-kernel-label')
-    gates.append({'name': 's5z8-kernel-label', 'pass': label_ok, 'tail': []})
-    gates.append(run('census-second-hop-runtime', [
-        sys.executable, '-B', 'scripts/test-gta4l-census-second-hop.py',
-        '--source', str(TREE / '.cache/xnu-work'), '--require']))
 if seed_rung:
     skip_json = args.out.with_suffix('.skip-setup.json')
     if rung.startswith(('s5z23', 's5z24', 's5z25', 's5z26', 's5z27', 's5z28', 's5z29', 's5z30', 's5z31', 's5z32', 's5z33', 's5z34', 's5z35', 's5z36', 's5z37')):
