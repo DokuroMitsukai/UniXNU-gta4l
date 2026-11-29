@@ -17,9 +17,9 @@ usage(void)
 	fprintf(stderr,
 	    "usage: harness plan FIRST LAST ROOT DISK RESERVE GUARD\n"
 	    "       harness extent FIRST LAST ROOT DISK RESERVE GUARD "
-	    "REL COUNT WRITABLE\n"
+	    "REL COUNT MODE\n"
 	    "       harness sector FIRST LAST ROOT DISK RESERVE GUARD "
-	    "LBA SECTORS WRITABLE\n"
+	    "LBA SECTORS MODE\n"
 	    "       harness reason N\n");
 	return 2;
 }
@@ -99,7 +99,7 @@ main(int argc, char **argv)
 		}
 		ok = gta4l_emmc_store_extent(&plan,
 		    arg(argv[8]), (uint32_t)arg(argv[9]),
-		    (uint8_t)arg(argv[10]), &first, &last, &reason);
+		    (uint32_t)arg(argv[10]), &first, &last, &reason);
 		if (ok == 0) {
 			printf("deny reason=%u text=%s\n", reason,
 			    gta4l_emmc_store_reason_string(reason));
@@ -119,7 +119,7 @@ main(int argc, char **argv)
 			return 0;
 		}
 		ok = gta4l_emmc_store_sector(&plan, arg(argv[8]),
-		    (uint32_t)arg(argv[9]), (uint8_t)arg(argv[10]), &reason);
+		    (uint32_t)arg(argv[9]), (uint32_t)arg(argv[10]), &reason);
 		if (ok == 0) {
 			printf("deny reason=%u text=%s\n", reason,
 			    gta4l_emmc_store_reason_string(reason));

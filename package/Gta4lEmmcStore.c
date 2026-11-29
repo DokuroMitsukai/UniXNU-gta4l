@@ -156,7 +156,7 @@ gta4l_emmc_store_plan_build(const struct gta4l_emmc_store_geometry *geometry,
 
 int
 gta4l_emmc_store_extent(const struct gta4l_emmc_store_plan *plan,
-    uint64_t relative_block, uint32_t block_count, uint8_t writable,
+    uint64_t relative_block, uint32_t block_count, uint32_t mode,
     uint64_t *first_lba, uint64_t *last_lba, uint32_t *reason)
 {
 	uint64_t offset;
@@ -172,7 +172,7 @@ gta4l_emmc_store_extent(const struct gta4l_emmc_store_plan *plan,
 		return gta4l_emmc_store_fail(reason,
 		    GTA4L_EMMC_STORE_BAD_ARGUMENT);
 	}
-	if (writable != 1u) {
+	if ((mode != 1u) && (mode != 2u)) {
 		return gta4l_emmc_store_fail(reason,
 		    GTA4L_EMMC_STORE_NOT_WRITABLE);
 	}
@@ -205,7 +205,7 @@ gta4l_emmc_store_extent(const struct gta4l_emmc_store_plan *plan,
 
 int
 gta4l_emmc_store_sector(const struct gta4l_emmc_store_plan *plan,
-    uint64_t lba, uint32_t sectors, uint8_t writable, uint32_t *reason)
+    uint64_t lba, uint32_t sectors, uint32_t mode, uint32_t *reason)
 {
 	uint64_t last;
 
@@ -216,7 +216,7 @@ gta4l_emmc_store_sector(const struct gta4l_emmc_store_plan *plan,
 		return gta4l_emmc_store_fail(reason,
 		    GTA4L_EMMC_STORE_BAD_ARGUMENT);
 	}
-	if (writable != 1u) {
+	if ((mode != 1u) && (mode != 2u)) {
 		return gta4l_emmc_store_fail(reason,
 		    GTA4L_EMMC_STORE_NOT_WRITABLE);
 	}

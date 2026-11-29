@@ -49,6 +49,8 @@ The `emmc-block-3-root-data` personality adds:
 | `gta4l-emmc-probe=N`, `gta4l-emmc-partobs`, `-partcmp`, `-partread`, `-deblock`, `-breakup`, `-sweep`, `-consume`, `-width`, `-widthhold`, `-widthpub`, `-speed`, `-bulk`, `-live`, `-vread`, `-slow`, `-mb` | Historical eMMC measurement rungs, kept for regression diagnosis; see [storage.md](storage.md) |
 | `gta4l-sdhci-snapshot`, `gta4l-sdhci-audit`, `gta4l-sdhci-host-init` | SDHCI register snapshot, handoff audit and host-init diagnostics |
 | `gta4l-emmc-runcache=1` | Four-slot verified-read run cache (slower on hardware) |
+| `gta4l-data-persist=1` | Open the fixed Data store read-only for a survey (`0` off, default) |
+| `gta4l-data-persist=2` | Open it for writes after the card reports its write cache disabled; untested |
 
 `board.toml` keeps `gta4l-touch-hid=0` in the release argument list; the HID
 path is enabled only in the diagnostic image above.

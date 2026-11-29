@@ -23,6 +23,8 @@ HEADER = ROOT / 'package' / 'Gta4lEmmcStore.h'
 HARNESS = ROOT / 'scripts' / 'sim-gta4l-emmc-store' / 'harness.c'
 AUDIT = ROOT / 'scripts' / 'audit-gta4l-emmc-data-store.py'
 BOARD = ROOT / 'board.toml'
+ADAPTER = ROOT / 'package' / 'Gta4lEmmcBlock.cpp'
+SIM = ROOT / 'scripts' / 'sim-gta4l-emmc-block'
 
 FIRST = 0xE7FC00
 LAST = 0x3A3DFDE
@@ -120,6 +122,9 @@ def plan_cases(binary):
         expect(kind, 'deny', name)
         expect(fields.get('reason'), reason, name + ' reason')
 
+    kind, _ = run(binary, 'extent', *geometry(0, 1, 1))
+    expect(kind, 'ok', 'read-only survey')
+
     total = 16 + 4 + 18 + 8
     exact = (8, 8 + total * 8 - 1, 16 * 4096, 16 * 4096, 8, 4)
     kind, fields = run(binary, 'plan', *exact)
@@ -133,27 +138,28 @@ def plan_cases(binary):
 
 
 def extent_cases(binary):
-    kind, fields = run(binary, 'extent', *geometry(0, 1, 1))
+    kind, fields = run(binary, 'extent', *geometry(0, 1, 2))
     expect(kind, 'ok', 'extent first block')
     expect(fields.get('first'), str(STORE_FIRST_LBA), 'extent first lba')
     expect(fields.get('last'), str(STORE_FIRST_LBA + 7), 'extent first end')
 
-    kind, fields = run(binary, 'extent', *geometry(STORE_BLOCKS - 1, 1, 1))
+    kind, fields = run(binary, 'extent', *geometry(STORE_BLOCKS - 1, 1, 2))
     expect(kind, 'ok', 'extent last block')
     expect(fields.get('first'), str(STORE_LAST_LBA - 7), 'extent last start')
     expect(fields.get('last'), str(STORE_LAST_LBA), 'extent last lba')
 
-    kind, fields = run(binary, 'extent', *geometry(0, STORE_BLOCKS, 1))
+    kind, fields = run(binary, 'extent', *geometry(0, STORE_BLOCKS, 2))
     expect(kind, 'ok', 'extent whole store')
     expect(fields.get('last'), str(STORE_LAST_LBA), 'extent whole end')
 
     refuses = [
         ('closed store', geometry(0, 1, 0), '7'),
-        ('zero count', geometry(0, 0, 1), '1'),
-        ('past last block', geometry(STORE_BLOCKS, 1, 1), '8'),
-        ('crosses end', geometry(STORE_BLOCKS - 1, 2, 1), '8'),
-        ('huge relative', geometry(2**64 - 1, 1, 1), '8'),
-        ('huge count', geometry(0, 2**32 - 1, 1), '8'),
+        ('unknown mode', geometry(0, 1, 3), '7'),
+        ('zero count', geometry(0, 0, 2), '1'),
+        ('past last block', geometry(STORE_BLOCKS, 1, 2), '8'),
+        ('crosses end', geometry(STORE_BLOCKS - 1, 2, 2), '8'),
+        ('huge relative', geometry(2**64 - 1, 1, 2), '8'),
+        ('huge count', geometry(0, 2**32 - 1, 2), '8'),
     ]
     for name, args, reason in refuses:
         kind, fields = run(binary, 'extent', *args)
@@ -163,19 +169,19 @@ def extent_cases(binary):
 
 def sector_cases(binary):
     for name, args in (
-            ('first sector', geometry(STORE_FIRST_LBA, 1, 1)),
-            ('last sector', geometry(STORE_LAST_LBA, 1, 1)),
-            ('last block', geometry(STORE_LAST_LBA - 7, 8, 1))):
+            ('first sector', geometry(STORE_FIRST_LBA, 1, 2)),
+            ('last sector', geometry(STORE_LAST_LBA, 1, 2)),
+            ('last block', geometry(STORE_LAST_LBA - 7, 8, 2))):
         kind, _ = run(binary, 'sector', *args)
         expect(kind, 'ok', name)
 
     refuses = [
-        ('before store', geometry(STORE_FIRST_LBA - 1, 1, 1), '8'),
-        ('after store', geometry(STORE_LAST_LBA + 1, 1, 1), '8'),
-        ('crosses end', geometry(STORE_LAST_LBA, 2, 1), '8'),
+        ('before store', geometry(STORE_FIRST_LBA - 1, 1, 2), '8'),
+        ('after store', geometry(STORE_LAST_LBA + 1, 1, 2), '8'),
+        ('crosses end', geometry(STORE_LAST_LBA, 2, 2), '8'),
         ('closed store', geometry(STORE_FIRST_LBA, 1, 0), '7'),
-        ('zero sectors', geometry(STORE_FIRST_LBA, 0, 1), '1'),
-        ('sector overflow', geometry(2**64 - 1, 2, 1), '4'),
+        ('zero sectors', geometry(STORE_FIRST_LBA, 0, 2), '1'),
+        ('sector overflow', geometry(2**64 - 1, 2, 2), '4'),
     ]
     for name, args, reason in refuses:
         kind, fields = run(binary, 'sector', *args)
@@ -207,7 +213,7 @@ def sweep(binary):
     base = int(head['first_block'])
     for relative in (0, 1, blocks - 2, blocks - 1, blocks, blocks + 1):
         for count in (0, 1, 2, blocks - 1, blocks, blocks + 1):
-            kind, fields = run(binary, 'extent', *args, relative, count, 1)
+            kind, fields = run(binary, 'extent', *args, relative, count, 2)
             inside = 0 < count and relative < blocks and \
                 count <= blocks - relative
             if inside:
@@ -246,8 +252,8 @@ def policy():
 
 
 MUTATIONS = [
-    ('extent writable gate',
-     'if (writable != 1u) {\n\t\treturn gta4l_emmc_store_fail(reason,\n'
+    ('extent mode gate',
+     'if ((mode != 1u) && (mode != 2u)) {\n\t\treturn gta4l_emmc_store_fail(reason,\n'
      '\t\t    GTA4L_EMMC_STORE_NOT_WRITABLE);\n\t}\n\tif (relative_block',
      'if (0) {\n\t\treturn gta4l_emmc_store_fail(reason,\n'
      '\t\t    GTA4L_EMMC_STORE_NOT_WRITABLE);\n\t}\n\tif (relative_block',
@@ -304,6 +310,37 @@ def mutation_cases(compiler, temp):
             expect(fields.get('reason'), '6', f'mutation {name} reason')
         else:
             expect(kind, 'ok', f'mutation {name} detected')
+
+
+def backend(temp):
+    cxx = shutil.which('g++') or shutil.which('clang++')
+    nm = shutil.which('nm')
+    if cxx is None or nm is None:
+        print('SKIP: no C++ compiler or nm; backend not compiled')
+        return
+    obj = temp / 'block-store.o'
+    command = [cxx, '-std=c++17', '-Wall', '-Wextra', '-Werror',
+               '-DGTA4L_EMMC_BLOCK_HOST_TEST', '-DXNU_NATIVE_RAM_BLOCK=1',
+               '-DXNU_OWNER_ROOT_AUDIT=1', '-I', str(ROOT / 'package'),
+               '-I', str(SIM), '-c', str(ADAPTER), '-o', str(obj)]
+    built = subprocess.run(command, text=True, capture_output=True)
+    check(built.returncode == 0,
+          'backend compile: ' + built.stderr[-300:])
+    if built.returncode != 0:
+        return
+    defined = subprocess.run([nm, '--defined-only', '-C', str(obj)],
+                             text=True, capture_output=True).stdout
+    for name in ('native_ufs_store_mode', 'native_ufs_store_open',
+                 'native_ufs_store_read', 'native_ufs_store_write',
+                 'native_ufs_store_sync', 'native_ufs_store_gpt_check',
+                 'Gta4lEmmcBlock::storeWrite'):
+        check(name in defined, f'backend symbol {name}')
+    undefined = subprocess.run([nm, '-u', '-C', str(obj)], text=True,
+                               capture_output=True).stdout
+    check('gta4l_emmc_write_sector' in undefined,
+          'backend calls the CMD24 transport')
+    check('gta4l_emmc_read_ext_csd' in undefined,
+          'backend reads EXT_CSD for the cache gate')
 
 
 def audit_cases(temp):
@@ -383,12 +420,13 @@ def main():
         reason_cases(binary)
         sweep(binary)
         mutation_cases(compiler, temp)
+        backend(temp)
         audit_cases(temp)
     if FAILURES:
         for failure in FAILURES:
             print('FAIL: ' + failure)
         return 1
-    print('PASS: store policy, boundaries and layout audit')
+    print('PASS: store policy, boundaries, backend and layout audit')
     return 0
 
 

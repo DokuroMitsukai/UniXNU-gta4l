@@ -77,10 +77,18 @@ confirmation.
 
 `gta4l_emmc_write_sector()` adds one 512-byte CMD24/PIO media write with a
 clean R1 check and a CMD13 `TRAN` + `READY_FOR_DATA` confirmation. The CMD19
-bus-test timeout exception does not apply to it. The store stays closed by
-default: the RamBlock callbacks, the boot-argument gate and the card-cache
-check are still missing, so XNU issues no media write yet. Multi-block CMD25,
-discard, partition switching and DMA writes remain out of scope.
+bus-test timeout exception does not apply to it.
+
+The RamBlock persistence callbacks are implemented in the block adapter:
+`native_ufs_store_open` builds the same plan from the verified manifest and
+the requested window size, and the read/write/sync hooks run through the
+controller lock. `gta4l-data-persist=1` opens the window read-only for a
+survey; `gta4l-data-persist=2` also checks that `EXT_CSD` reports the card
+write cache disabled before any write. The default is `0`, so the Data volume
+stays volatile unless the argument is present. The store is not yet tested on
+hardware, and a failed write latches the store closed for the rest of the
+boot. Multi-block CMD25, discard, partition switching and DMA writes remain
+out of scope.
 
 ## Tests
 
