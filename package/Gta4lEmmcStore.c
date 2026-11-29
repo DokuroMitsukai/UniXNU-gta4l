@@ -45,7 +45,9 @@ gta4l_emmc_store_plan_build(const struct gta4l_emmc_store_geometry *geometry,
 	uint64_t sectors;
 	uint64_t usable;
 	uint64_t pages;
-	uint64_t bitmap;
+	uint64_t record_area;
+	uint64_t record_bytes;
+	uint64_t record_blocks;
 	uint64_t blocks;
 	uint64_t root_blocks;
 	uint64_t needed;
@@ -90,17 +92,24 @@ gta4l_emmc_store_plan_build(const struct gta4l_emmc_store_geometry *geometry,
 	}
 
 	pages = geometry->disk_bytes / GTA4L_EMMC_STORE_BLOCK_BYTES;
-	bitmap = 0u;
-	if (gta4l_emmc_store_add(pages,
-	    GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK - 1u, &bitmap) != 0) {
+	if ((gta4l_emmc_store_mul(pages,
+	    GTA4L_EMMC_STORE_RECORD_BYTES, &record_bytes) != 0) ||
+	    (gta4l_emmc_store_add(record_bytes,
+	    GTA4L_EMMC_STORE_BLOCK_BYTES - 1u, &record_bytes) != 0)) {
 		return gta4l_emmc_store_fail(reason,
 		    GTA4L_EMMC_STORE_OVERFLOW);
 	}
-	bitmap /= GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK;
+	record_area = record_bytes / GTA4L_EMMC_STORE_BLOCK_BYTES;
+	if (gta4l_emmc_store_mul(record_area, 2u,
+	    &record_blocks) != 0) {
+		return gta4l_emmc_store_fail(reason,
+		    GTA4L_EMMC_STORE_OVERFLOW);
+	}
 	blocks = 0u;
-	if ((gta4l_emmc_store_add(GTA4L_EMMC_STORE_HEADER_BLOCKS, bitmap,
-	    &blocks) != 0) ||
-	    (gta4l_emmc_store_add(blocks, pages, &blocks) != 0)) {
+	if ((gta4l_emmc_store_add(GTA4L_EMMC_STORE_HEADER_BLOCKS,
+	    record_blocks, &blocks) != 0) ||
+	    (gta4l_emmc_store_mul(pages, 2u, &record_blocks) != 0) ||
+	    (gta4l_emmc_store_add(blocks, record_blocks, &blocks) != 0)) {
 		return gta4l_emmc_store_fail(reason,
 		    GTA4L_EMMC_STORE_OVERFLOW);
 	}
@@ -158,30 +167,44 @@ int
 gta4l_emmc_store_pages(uint64_t blocks, uint64_t *pages)
 {
 	uint64_t candidate;
-	uint64_t bitmap;
+	uint64_t area;
+	uint64_t bytes;
+	uint64_t used;
 	unsigned index;
 
 	if ((pages == 0) || (blocks <= 1u)) {
 		return 0;
 	}
-	candidate = blocks - 1u;
-	for (index = 0u; index < 4u; index++) {
-		bitmap = candidate / GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK +
-		    (((candidate % GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK) != 0u) ?
-		    1u : 0u);
-		if (blocks <= (1u + bitmap)) {
+	candidate = (blocks - 1u) / 2u;
+	for (index = 0u; index < 5u; index++) {
+		if ((gta4l_emmc_store_mul(candidate,
+		    GTA4L_EMMC_STORE_RECORD_BYTES, &bytes) != 0) ||
+		    (gta4l_emmc_store_add(bytes,
+		    GTA4L_EMMC_STORE_BLOCK_BYTES - 1u, &bytes) != 0)) {
 			return 0;
 		}
-		candidate = blocks - 1u - bitmap;
+		area = bytes / GTA4L_EMMC_STORE_BLOCK_BYTES;
+		if (gta4l_emmc_store_mul(area, 2u, &used) != 0 ||
+		    blocks <= (1u + used)) {
+			return 0;
+		}
+		candidate = (blocks - 1u - used) / 2u;
 	}
 	if (candidate == 0u) {
 		return 0;
 	}
-	bitmap = candidate / GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK +
-	    (((candidate % GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK) != 0u) ?
-	    1u : 0u);
-	if ((bitmap > (blocks - 1u)) ||
-	    (((blocks - 1u) - bitmap) != candidate)) {
+	if ((gta4l_emmc_store_mul(candidate,
+	    GTA4L_EMMC_STORE_RECORD_BYTES, &bytes) != 0) ||
+	    (gta4l_emmc_store_add(bytes,
+	    GTA4L_EMMC_STORE_BLOCK_BYTES - 1u, &bytes) != 0)) {
+		return 0;
+	}
+	area = bytes / GTA4L_EMMC_STORE_BLOCK_BYTES;
+	if ((gta4l_emmc_store_mul(area, 2u, &used) != 0) ||
+	    (gta4l_emmc_store_add(used, 1u, &used) != 0) ||
+	    (gta4l_emmc_store_mul(candidate, 2u, &bytes) != 0) ||
+	    (gta4l_emmc_store_add(used, bytes, &used) != 0) ||
+	    (used != blocks)) {
 		return 0;
 	}
 	*pages = candidate;

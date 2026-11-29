@@ -33,8 +33,8 @@ DISK = 1 << 30
 RESERVE = 262_144
 GUARD = 1_024
 PARTITION = (LAST - FIRST + 1) * 512
-STORE_BLOCKS = 1 + 8 + (DISK // 4096)
-STORE_FIRST_LBA = 56_876_944
+STORE_BLOCKS = 1 + 2 * (((DISK // 4096) * 16 + 4095) // 4096) + 2 * (DISK // 4096)
+STORE_FIRST_LBA = 54_763_472
 STORE_LAST_LBA = 58_974_167
 
 GEOMETRY = (FIRST, LAST, ROOT_BYTES, DISK, RESERVE, GUARD)
@@ -87,12 +87,12 @@ def geometry(*extra):
 
 def plan_cases(binary):
     _, fields = run(binary, 'plan', *GEOMETRY)
-    expect(fields.get('first_block'), str(5_209_202), 'plan first_block')
+    expect(fields.get('first_block'), str(4_945_018), 'plan first_block')
     expect(fields.get('blocks'), str(STORE_BLOCKS), 'plan blocks')
     expect(fields.get('first_lba'), str(STORE_FIRST_LBA), 'plan first_lba')
     expect(fields.get('last_lba'), str(STORE_LAST_LBA), 'plan last_lba')
     expect(fields.get('usable'), str(5_733_499), 'plan usable blocks')
-    check(STORE_BLOCKS * 4096 == 1_073_778_688, 'store size constant')
+    check(STORE_BLOCKS * 4096 == 2_155_876_352, 'store size constant')
 
     refuses = [
         ('empty partition', (FIRST, FIRST, ROOT_BYTES, DISK, RESERVE, GUARD),
@@ -125,7 +125,7 @@ def plan_cases(binary):
     kind, _ = run(binary, 'extent', *geometry(0, 1, 1))
     expect(kind, 'ok', 'read-only survey')
 
-    total = 16 + 4 + 18 + 8
+    total = 16 + 4 + 35 + 8
     exact = (8, 8 + total * 8 - 1, 16 * 4096, 16 * 4096, 8, 4)
     kind, fields = run(binary, 'plan', *exact)
     expect(kind, 'ok', 'exact-fit plan')
@@ -172,13 +172,14 @@ def pages_cases(binary):
                             text=True, capture_output=True)
     expect(result.stdout.strip(), f'ok pages={DISK // 4096}',
            'pages reference')
-    for blocks, pages in ((3, 1), (4, 2), (2 + 32768, 32768),
-                          (3 + 32770, 32770)):
+    for blocks, pages in ((5, 1), (7, 2),
+                          (1 + 32 + 8192, 4096),
+                          (1 + 34 + 8194, 4097)):
         result = subprocess.run([str(binary), 'pages', str(blocks)],
                                 text=True, capture_output=True)
         expect(result.stdout.strip(), f'ok pages={pages}',
                f'pages {blocks}')
-    for blocks in (0, 1, 2, 32771, 2**64 - 1):
+    for blocks in (0, 1, 2, 3, 4, 6, 8228, 2**64 - 1):
         result = subprocess.run([str(binary), 'pages', str(blocks)],
                                 text=True, capture_output=True)
         expect(result.stdout.strip(), 'deny', f'pages invalid {blocks}')
@@ -239,7 +240,7 @@ def reason_cases(binary):
 
 def sweep(binary):
     pages = 16
-    blocks = 2 + pages
+    blocks = 1 + 2 * ((pages * 16 + 4095) // 4096) + 2 * pages
     guard = 4
     reserve = 8
     first = 8
@@ -300,7 +301,7 @@ def policy():
     header = (ROOT / 'package' / 'Gta4lEmmcBlock.h').read_text()
     scratch = 0x03000000
     check(scratch % 8 == 0, 'policy: scratch page is 4 KiB aligned')
-    check(FIRST <= scratch < 56_876_944,
+    check(FIRST <= scratch < STORE_FIRST_LBA,
           'policy: scratch page is in the userdata gap')
     check(scratch >= (FIRST * 512 + ROOT_BYTES) // 512,
           'policy: scratch page is beyond the padded root image')
@@ -358,10 +359,9 @@ MUTATIONS = [
      '0',
      ('plan', None)),
     ('pages exact window',
-     '\tif ((bitmap > (blocks - 1u)) ||\n'
-     '\t    (((blocks - 1u) - bitmap) != candidate)) {',
-     '\tif (0) {',
-     ('pages', 32771)),
+     '\t    (used != blocks)) {',
+     '\t    (0)) {',
+     ('pages', 8228)),
     ('size check',
      '\tif (needed > usable) {\n\t\treturn gta4l_emmc_store_fail(reason, GTA4L_EMMC_STORE_SIZE);',
      '\tif (0) {\n\t\treturn gta4l_emmc_store_fail(reason, GTA4L_EMMC_STORE_SIZE);',
@@ -429,7 +429,7 @@ def mutation_cases(compiler, temp):
         elif case[0] == 'header':
             args = ('header', case[1], case[2])
         elif case[0] == 'plan-small':
-            args = ('plan', 8, 8 + 31 * 8, 16 * 4096, 16 * 4096, 8, GUARD)
+            args = ('plan', 8, 8 + 44 * 8 - 1, 16 * 4096, 16 * 4096, 8, 4)
         elif case[0] == 'plan':
             args = ('plan', FIRST, LAST, ROOT_BYTES + 512, DISK,
                     RESERVE, GUARD)

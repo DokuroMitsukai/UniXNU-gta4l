@@ -74,7 +74,7 @@ encode_header(uint8_t *block, uint64_t pages, const uint8_t seed[32])
 {
 	memset(block, 0, GTA4L_EMMC_STORE_BLOCK_BYTES);
 	memcpy(block, "SHNGDATA", 8);
-	put32(block + 8, 1u);
+	put32(block + 8, 2u);
 	put32(block + 12, GTA4L_EMMC_STORE_HEADER_BYTES);
 	put64(block + 16, pages);
 	memcpy(block + 24, seed, 32);

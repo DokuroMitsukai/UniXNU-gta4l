@@ -62,12 +62,14 @@ windows, the SHNGROOT manifest, both VerifiedRoot objects and the whole padded
 root image stay read-only.
 
 `package/Gta4lEmmcStore.c` owns the layout and authorization policy. It is a
-pure helper with no controller access: it places one 4096-byte header, the
-RamBlock presence bitmap and the seed pages immediately below a 1024 MiB tail
-reserve, keeps a 4 MiB guard after the root image, and converts a relative
-store request into absolute sectors only when the complete request is inside
-the plan and the store is explicitly open. For the reference geometry and the
-1 GiB seed the interval is 262,153 4 KiB blocks at LBA 56,876,944–58,974,167.
+pure helper with no controller access: it places one 4096-byte v2 header, two
+16-byte commit records per page in separate halves of a record area, and two
+4 KiB page slots per page immediately below a 1024 MiB tail reserve, keeps a
+4 MiB guard after the root image, and converts a relative store request into
+absolute sectors only when the complete request is inside the plan and the
+store is explicitly open. For the reference geometry and the 1 GiB seed the
+interval is 526,337 4 KiB blocks at LBA 54,763,472–58,974,167 (about
+2.008 GiB). The scratch page at LBA `0x03000000` stays below the store.
 
 `scripts/audit-gta4l-emmc-data-store.py` checks `board.toml [userdata]` and a
 `userdata-root.json` report, prints the interval and refuses inconsistent
@@ -158,25 +160,24 @@ three CMD13 timeouts (`t13a=19`, `t13t=3`) without replaying CMD24. This
 qualifies the one-page transport only; persistent Data, 4 KiB atomicity and
 power-loss durability remain open.
 
-### Torn overwrite limit
+### Torn overwrite status
 
-The pinned RamBlock overlay writes a page's sectors before its bitmap bit and
-never names an unwritten new page. For an **already-present** page the bit is
-already set, so an interrupted overwrite leaves a mixed page that resume will
-load. A host simulation of the exact `PersistOverlay.h` contract, allowed four
-of eight sectors for an overwrite and reopened read-only, loaded the first
-half of the new data and the second half of the old data with the bit still
-set (`torn=1`). The format has no per-page commit record or checksum, so it
-cannot detect or recover this case.
+The pinned v1 RamBlock overlay could not detect a torn overwrite: a host
+simulation allowed four of eight sectors, reopened read-only and loaded a
+half-new/half-old page with the presence bit still set.
 
-Therefore persistent Data is **not power-loss atomic** and must not be
-initialized for general use until either:
-- the overlay gains a per-page commit/journal or double-buffered update, or
-- the owner explicitly limits the claim to orderly reboots with no crash or
-  panic during a write.
+The v2 overlay in the `gta4lunix/RamBlock` fork `persist/v2-double-buffer`
+(at `ce85921`) replaces the bitmap with two 16-byte commit records per page in
+separate halves of a record area and two 4 KiB page slots. A write goes to the
+alternate slot, then the record copy that does not hold the current record; a
+new page gets both copies. Host tests pass for torn page writes, torn record
+blocks and cross-page record rollback; no case reloads a mixed page.
 
-This is separate from the scratch transport result and from APFS's own
-recovery behavior, which has not been qualified here.
+The v2 format is **not yet hardware-qualified**, and the larger store extent
+has not been owner-approved for initialization. The shared `components.toml`
+pin in this workspace points to the fork at `ce85921`; no PR to UniXNU was
+opened, so an external clean build needs that pin kept or the branch merged. Persistent Data remains off. The scratch transport result
+and APFS recovery behavior are separate qualifications.
 
 Multi-block CMD25, discard, partition switching and DMA writes remain out of
 scope.

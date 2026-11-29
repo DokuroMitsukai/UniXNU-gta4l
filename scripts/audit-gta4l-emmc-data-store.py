@@ -6,7 +6,7 @@ The audit is read-only and host-only. It reads `board.toml [userdata]` and,
 when given, the `userdata-root.json` report of an installed SHNGROOT image.
 It checks the partition capacity, the manifest extents and the padded root
 image, then computes the store interval the kernel policy would use: one
-4096-byte header, the RamBlock presence bitmap and the Data seed pages,
+4096-byte header, two commit records per page, two page slots and the Data seed pages,
 placed below a fixed reserve at the end of the partition, clear of the root
 image by a fixed guard.
 
@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BLOCK = 4096
 SECTOR = 512
 SECTORS_PER_BLOCK = BLOCK // SECTOR
-BITMAP_BITS_PER_BLOCK = 8 * BLOCK
+RECORD_BYTES = 16
 WINDOWS = {'OS', 'SystemOS'}
 OBJECTS = {'OS.vroot', 'SystemOS.vroot'}
 
@@ -96,8 +96,8 @@ def plan(first, last, image, disk, reserve_blocks, guard_blocks):
     sectors = last - first + 1
     usable = sectors // SECTORS_PER_BLOCK
     pages = disk // BLOCK
-    bitmap = math.ceil(pages / BITMAP_BITS_PER_BLOCK)
-    blocks = 1 + bitmap + pages
+    record_area = math.ceil(pages * RECORD_BYTES / BLOCK)
+    blocks = 1 + 2 * record_area + 2 * pages
     root_blocks = image // BLOCK
     if image % BLOCK or image <= 0:
         fail('image bytes must be a positive 4 KiB multiple')

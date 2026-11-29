@@ -4,8 +4,8 @@
 //
 // This file performs no I/O. It decides whether a relative store request can
 // become an absolute eMMC sector range, and refuses everything else. The
-// interval is fixed: one 4096-byte header, a presence bitmap and the seed
-// pages, placed immediately below a fixed reserve at the end of userdata,
+// interval is fixed: one 4096-byte header, two commit records per page and two page
+// slots, placed immediately below a fixed reserve at the end of userdata,
 // clear of the padded SHNGROOT image and its guard. The transport that would
 // consume an authorized sector lives in Gta4lEmmc.c and is not enabled by
 // this module.
@@ -29,6 +29,7 @@ extern "C" {
 #define GTA4L_EMMC_STORE_SECTORS_PER_BLOCK \
 	(GTA4L_EMMC_STORE_BLOCK_BYTES / GTA4L_EMMC_STORE_SECTOR_BYTES)
 #define GTA4L_EMMC_STORE_HEADER_BLOCKS 1u
+#define GTA4L_EMMC_STORE_RECORD_BYTES 16u
 #define GTA4L_EMMC_STORE_BITMAP_BITS_PER_BLOCK (8u * GTA4L_EMMC_STORE_BLOCK_BYTES)
 #define GTA4L_EMMC_STORE_DEFAULT_RESERVE_MIB 1024u
 #define GTA4L_EMMC_STORE_DEFAULT_GUARD_MIB 4u
@@ -84,7 +85,7 @@ int gta4l_emmc_store_pages(uint64_t blocks, uint64_t *pages);
 /* RamBlock overlay header at window block 0 (PersistOverlay.h):
  * "SHNGDATA", version 1, 64 header bytes, page count, seed SHA-256,
  * generation and CRC32 of the first 60 bytes. */
-#define GTA4L_EMMC_STORE_HEADER_VERSION 1u
+#define GTA4L_EMMC_STORE_HEADER_VERSION 2u
 #define GTA4L_EMMC_STORE_HEADER_BYTES 64u
 #define GTA4L_EMMC_STORE_HEADER_PAGES_OFF 16u
 #define GTA4L_EMMC_STORE_HEADER_SEED_OFF 24u
