@@ -81,6 +81,34 @@ int gta4l_emmc_store_plan_build(const struct gta4l_emmc_store_geometry *geometry
  * the page count when `blocks` is exactly one such window, 0 otherwise. */
 int gta4l_emmc_store_pages(uint64_t blocks, uint64_t *pages);
 
+/* RamBlock overlay header at window block 0 (PersistOverlay.h):
+ * "SHNGDATA", version 1, 64 header bytes, page count, seed SHA-256,
+ * generation and CRC32 of the first 60 bytes. */
+#define GTA4L_EMMC_STORE_HEADER_VERSION 1u
+#define GTA4L_EMMC_STORE_HEADER_BYTES 64u
+#define GTA4L_EMMC_STORE_HEADER_PAGES_OFF 16u
+#define GTA4L_EMMC_STORE_HEADER_SEED_OFF 24u
+#define GTA4L_EMMC_STORE_HEADER_CRC_OFF 60u
+#define GTA4L_EMMC_STORE_HEADER_CRC_BYTES 60u
+
+enum gta4l_emmc_store_header_state {
+	GTA4L_EMMC_STORE_HEADER_VALID = 0,
+	GTA4L_EMMC_STORE_HEADER_BLANK = 1,
+	GTA4L_EMMC_STORE_HEADER_DAMAGED = 2,
+	GTA4L_EMMC_STORE_HEADER_OTHER_SEED = 3
+};
+
+/* Classify the overlay header against the exact pages and seed digest.
+ * BLANK means no magic; DAMAGED covers a bad version, size or CRC; OTHER_SEED
+ * covers a valid header made for another page count or seed. */
+int gta4l_emmc_store_header_state(const uint8_t *block, uint64_t pages,
+    const uint8_t seed[32]);
+
+/* 1 read-only survey accepts any header; 2 initialize accepts only BLANK;
+ * 3 resume accepts only VALID. Everything else refuses. The caller still has
+ * to keep RamBlock from initializing on a refusal. */
+int gta4l_emmc_store_mode_allows(uint32_t mode, uint32_t header_state);
+
 /* Convert one relative store request to an inclusive absolute sector range.
  * `mode` is the armed store mode: 1 read-only survey, 2 read-write. Zero or
  * an unknown value is refused before any arithmetic is used to authorize the

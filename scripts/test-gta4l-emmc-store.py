@@ -184,6 +184,25 @@ def pages_cases(binary):
         expect(result.stdout.strip(), 'deny', f'pages invalid {blocks}')
 
 
+def header_cases(binary):
+    cases = (
+        (0, 2, 0), (0, 3, 1),
+        (0, 0, 0), (0, 4, 0),
+        (1, 1, 1), (1, 2, 1), (1, 3, 0),
+        (2, 1, 1), (2, 2, 0), (2, 3, 0),
+        (3, 1, 1), (3, 2, 0), (3, 3, 0),
+        (4, 1, 1), (4, 2, 0), (4, 3, 0),
+    )
+    states = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3}
+    for kind, mode, allow in cases:
+        result, fields = run(binary, 'header', kind, mode)
+        expect(result, 'ok', f'header {kind}/{mode}')
+        expect(fields.get('state'), str(states[kind]),
+               f'header {kind}/{mode} state')
+        expect(fields.get('allow'), str(allow),
+               f'header {kind}/{mode} allow')
+
+
 def sector_cases(binary):
     for name, args in (
             ('first sector', geometry(STORE_FIRST_LBA, 1, 2)),
@@ -299,6 +318,17 @@ def policy():
           'policy: scratch reports the failed phase and buffer words')
     check('c13a=%u c13t=%u' in adapter and 't13a=%u t13t=%u' in adapter,
           'policy: scratch reports CMD13 attempts/timeouts and totals')
+    check('(value > 3u)' in adapter,
+          'policy: data-persist parses initialize and resume')
+    check('(mode == 3u) ? 2u : mode' in adapter,
+          'policy: resume maps to the RamBlock read-write path')
+    check('gta4l_emmc_store_header_state(header, pages' in adapter and
+          'native_ram_block_seed_sha256' in adapter,
+          'policy: storeOpen classifies the exact overlay header')
+    check('gta4l_emmc_store_mode_allows(mode, headerState)' in adapter,
+          'policy: storeOpen enforces the initialize/resume policy')
+    check('reset not allowed' in adapter,
+          'policy: resume refuses sheng-data-reset')
     core = (ROOT / 'package' / 'Gta4lEmmc.c').read_text()
     check('GTA4L_EMMC_PRESENT_BUFFER_WRITE_READY' in core,
           'policy: CMD24 waits for live buffer space')
@@ -334,6 +364,33 @@ MUTATIONS = [
      '\tif (needed > usable) {\n\t\treturn gta4l_emmc_store_fail(reason, GTA4L_EMMC_STORE_SIZE);',
      '\tif (0) {\n\t\treturn gta4l_emmc_store_fail(reason, GTA4L_EMMC_STORE_SIZE);',
      ('plan-small', None)),
+    ('header init gate',
+     '\tcase 2u:\n\t\treturn header_state == '
+     'GTA4L_EMMC_STORE_HEADER_BLANK;',
+     '\tcase 2u:\n\t\treturn 1;',
+     ('header', 0, 2)),
+    ('header resume gate',
+     '\tcase 3u:\n\t\treturn header_state == '
+     'GTA4L_EMMC_STORE_HEADER_VALID;',
+     '\tcase 3u:\n\t\treturn 1;',
+     ('header', 1, 3)),
+    ('header crc',
+     '\t    (gta4l_emmc_store_get32(block +\n'
+     '\t    GTA4L_EMMC_STORE_HEADER_CRC_OFF) !=\n'
+     '\t    gta4l_emmc_store_crc32(block,\n'
+     '\t    GTA4L_EMMC_STORE_HEADER_CRC_BYTES))) {',
+     '\t    0) {',
+     ('header', 2, 3)),
+    ('header pages',
+     '\tif ((gta4l_emmc_store_get64(block +\n'
+     '\t    GTA4L_EMMC_STORE_HEADER_PAGES_OFF) != pages) ||',
+     '\tif (0 ||',
+     ('header', 4, 3)),
+    ('header seed',
+     '\t    (memcmp(block + GTA4L_EMMC_STORE_HEADER_SEED_OFF, seed,\n'
+     '\t    32u) != 0)) {',
+     '\t    0) {',
+     ('header', 3, 3)),
 ]
 
 
@@ -358,6 +415,8 @@ def mutation_cases(compiler, temp):
         binary = compile_harness(compiler, temp, mutated, relaxed=True)
         if case[0] == 'pages':
             args = ('pages', case[1])
+        elif case[0] == 'header':
+            args = ('header', case[1], case[2])
         elif case[0] == 'plan-small':
             args = ('plan', 8, 8 + 31 * 8, 16 * 4096, 16 * 4096, 8, GUARD)
         elif case[0] == 'plan':
@@ -366,7 +425,10 @@ def mutation_cases(compiler, temp):
         else:
             args = (case[0], *GEOMETRY, *case[1:])
         kind, fields = run(binary, *args)
-        if name == 'size check':
+        if case[0] == 'header':
+            expect(kind, 'ok', f'mutation {name} detected')
+            expect(fields.get('allow'), '1', f'mutation {name} allow')
+        elif name == 'size check':
             expect(kind, 'deny', f'mutation {name} detected')
             expect(fields.get('reason'), '6', f'mutation {name} reason')
         else:
@@ -480,6 +542,7 @@ def main():
         sector_cases(binary)
         reason_cases(binary)
         pages_cases(binary)
+        header_cases(binary)
         sweep(binary)
         mutation_cases(compiler, temp)
         backend(temp)

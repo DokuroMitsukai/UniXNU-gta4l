@@ -82,12 +82,22 @@ bus-test timeout exception does not apply to it.
 The RamBlock persistence callbacks are implemented in the block adapter:
 `native_ufs_store_open` builds the same plan from the verified manifest and
 the requested window size, and the read/write/sync hooks run through the
-controller lock. `gta4l-data-persist=1` opens the window read-only for a
-survey; `gta4l-data-persist=2` also checks that `EXT_CSD` reports the card
-write cache disabled before any write. The default is `0`, so the Data volume
-stays volatile unless the argument is present. The store is not yet tested on
-hardware, and a failed write latches the store closed for the rest of the
-boot.
+controller lock. The modes are distinct:
+
+- `gta4l-data-persist=1` opens the window read-only for a survey.
+- `gta4l-data-persist=2` is explicit first initialization and accepts only a
+  blank or foreign overlay header. A valid, damaged or other-seed header is
+  refused; it never overwrites an existing overlay.
+- `gta4l-data-persist=3` is resume-only and accepts only a header valid for
+  the exact seed digest and page count. Blank, damaged or other-seed metadata
+  is refused and never recreated. Resume also refuses `sheng-data-reset`, so
+  RamBlock's discard path cannot turn a valid overlay into a fresh one.
+
+Both write modes read and classify the 4 KiB overlay header before arming and
+require `EXT_CSD` to report the card write cache disabled. The default is `0`,
+so the Data volume stays volatile unless the argument is present. The scratch
+transport is hardware-qualified; the persistent store is not, and a failed
+write latches the store closed for the rest of the boot.
 
 Before either mode opens, the adapter reads and validates both GPT copies
 (protective MBR, header and entry-array CRCs, matching geometry) and requires
@@ -96,11 +106,13 @@ refuses with `gpt`.
 
 A survey image adds `gta4l-data-persist=1` to the `emmc-block-3-root-data`
 personality and a deadline. It must log
-`GTA4L-EMMC STORE: mode=1 open=1 blocks=... lba=... cache=.../...` and report
-`st=1 cc=...` in the root summary; `cc` is the card cache-control bit and the
-size field follows it. A refusal names its reason (`off`, `no verified
-layout`, `geometry`, `gpt`, `size`, `ext_csd`, `cache enabled`). The survey opens the window read-only,
-so a failed or blank header leaves the Data volume volatile.
+`GTA4L-EMMC STORE: mode=1 ram=1 open=1 blocks=... lba=... cache=.../...` and
+report `st=1 cc=...` in the root summary; `cc` is the card cache-control bit
+and the size field follows it. A refusal names its reason (`off`, `no verified
+layout`, `geometry`, `gpt`, `size`, `ext_csd`, `cache enabled`, `header read`,
+`already initialized`, `not initialized`, `damaged metadata`, `other seed`,
+`reset not allowed`). The survey opens the window read-only, so a failed or
+blank header leaves the Data volume volatile.
 
 A scratch-only diagnostic (`gta4l-emmc-scratch=1`) exercises the write path
 without mounting Data: it validates both GPT copies, requires the card cache

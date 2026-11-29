@@ -188,6 +188,91 @@ gta4l_emmc_store_pages(uint64_t blocks, uint64_t *pages)
 	return 1;
 }
 
+static uint32_t
+gta4l_emmc_store_get32(const uint8_t *p)
+{
+	uint32_t value = 0;
+	int index;
+
+	for (index = 3; index >= 0; index--) {
+		value = (value << 8) | p[index];
+	}
+	return value;
+}
+
+static uint64_t
+gta4l_emmc_store_get64(const uint8_t *p)
+{
+	uint64_t value = 0;
+	int index;
+
+	for (index = 7; index >= 0; index--) {
+		value = (value << 8) | p[index];
+	}
+	return value;
+}
+
+/* Same reflected CRC-32 as RamBlock's PersistOverlay.h. */
+static uint32_t
+gta4l_emmc_store_crc32(const uint8_t *data, size_t bytes)
+{
+	uint32_t crc = 0xffffffffu;
+	size_t index;
+	unsigned bit;
+
+	for (index = 0u; index < bytes; index++) {
+		crc ^= data[index];
+		for (bit = 0u; bit < 8u; bit++) {
+			crc = (crc >> 1) ^
+			    (0xedb88320u & (0u - (crc & 1u)));
+		}
+	}
+	return ~crc;
+}
+
+int
+gta4l_emmc_store_header_state(const uint8_t *block, uint64_t pages,
+    const uint8_t seed[32])
+{
+	if ((block == 0) || (seed == 0)) {
+		return GTA4L_EMMC_STORE_HEADER_DAMAGED;
+	}
+	if (memcmp(block, "SHNGDATA", 8u) != 0) {
+		return GTA4L_EMMC_STORE_HEADER_BLANK;
+	}
+	if ((gta4l_emmc_store_get32(block + 8u) !=
+	    GTA4L_EMMC_STORE_HEADER_VERSION) ||
+	    (gta4l_emmc_store_get32(block + 12u) !=
+	    GTA4L_EMMC_STORE_HEADER_BYTES) ||
+	    (gta4l_emmc_store_get32(block +
+	    GTA4L_EMMC_STORE_HEADER_CRC_OFF) !=
+	    gta4l_emmc_store_crc32(block,
+	    GTA4L_EMMC_STORE_HEADER_CRC_BYTES))) {
+		return GTA4L_EMMC_STORE_HEADER_DAMAGED;
+	}
+	if ((gta4l_emmc_store_get64(block +
+	    GTA4L_EMMC_STORE_HEADER_PAGES_OFF) != pages) ||
+	    (memcmp(block + GTA4L_EMMC_STORE_HEADER_SEED_OFF, seed,
+	    32u) != 0)) {
+		return GTA4L_EMMC_STORE_HEADER_OTHER_SEED;
+	}
+	return GTA4L_EMMC_STORE_HEADER_VALID;
+}
+
+int
+gta4l_emmc_store_mode_allows(uint32_t mode, uint32_t header_state)
+{
+	switch (mode) {
+	case 1u:
+		return 1;
+	case 2u:
+		return header_state == GTA4L_EMMC_STORE_HEADER_BLANK;
+	case 3u:
+		return header_state == GTA4L_EMMC_STORE_HEADER_VALID;
+	default:
+		return 0;
+	}
+}
 
 int
 gta4l_emmc_store_extent(const struct gta4l_emmc_store_plan *plan,

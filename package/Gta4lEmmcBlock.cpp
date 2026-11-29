@@ -12186,8 +12186,11 @@ native_ram_block_gpu_addon(const uint8_t **addon, uint64_t *bytes)
 #else
 /* The board's persistent Data store: one bounded window inside userdata,
  * owned by the RamBlock overlay and opened only by gta4l-data-persist.
- * Mode 1 proves the window read-only; mode 2 opens it for writes after the
- * card reports its write cache disabled. */
+ * Mode 1 proves the window read-only; mode 2 initializes a blank window;
+ * mode 3 resumes only an overlay whose header matches this exact seed.
+ * RamBlock still sees 2 for both write policies. */
+extern uint8_t native_ram_block_seed_sha256[32];
+
 unsigned
 Gta4lEmmcBlock::storeMode(void)
 {
@@ -12197,7 +12200,7 @@ Gta4lEmmcBlock::storeMode(void)
 		return (unsigned)storeModeValue;
 	}
 	if (!PE_parse_boot_argn("gta4l-data-persist", &value,
-	    sizeof(value)) || (value > 2u)) {
+	    sizeof(value)) || (value > 3u)) {
 		value = 0u;
 	}
 	storeModeValue = (int32_t)value;
@@ -12217,8 +12220,10 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	uint32_t published = 0u;
 	uint32_t reason = GTA4L_EMMC_STORE_OK;
 	unsigned mode = storeMode();
+	unsigned ramMode;
 	int result;
 
+	ramMode = (mode == 3u) ? 2u : mode;
 	if (why != nullptr) {
 		*why = "";
 	}
@@ -12233,6 +12238,20 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 			*why = "argument";
 		}
 		return 0;
+	}
+	if (mode == 3u) {
+		uint32_t reset = 0;
+
+		/* Resume must never recreate the overlay. RamBlock's
+		 * sheng-data-reset argument would turn a valid header into a
+		 * fresh one, so refuse it in this mode. */
+		if (PE_parse_boot_argn("sheng-data-reset", &reset,
+		    sizeof(reset)) && ((reset == 1u) || (reset == 2u))) {
+			if (why != nullptr) {
+				*why = "reset not allowed";
+			}
+			return 0;
+		}
 	}
 	if ((gate == nullptr) || !online || (capacityBlocks == 0u)) {
 		if (why != nullptr) {
@@ -12262,7 +12281,7 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 
 	IOLockLock(gate);
 	if (storeArmed != 0u) {
-		result = (storeArmed == mode) ? 1 : 0;
+		result = (storeArmed == ramMode) ? 1 : 0;
 		if (result != 0) {
 			*firstLba = storePlan.first_lba;
 		} else if (why != nullptr) {
@@ -12291,7 +12310,7 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	    ((uint32_t)ext_csd[250] << 8) |
 	    ((uint32_t)ext_csd[251] << 16) |
 	    ((uint32_t)ext_csd[252] << 24);
-	if ((mode == 2u) && (storeCacheCtrl != 0u)) {
+	if ((ramMode == 2u) && (storeCacheCtrl != 0u)) {
 		if (why != nullptr) {
 			*why = "cache enabled";
 		}
@@ -12328,11 +12347,43 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 		IOLockUnlock(gate);
 		return 0;
 	}
-	storeArmed = mode;
+	if (mode >= 2u) {
+		uint8_t header[GTA4L_EMMC_BLOCK_BYTES];
+		int headerState;
+
+		if (gta4l_emmc_read_block(&host, storePlan.first_lba,
+		    header) != GTA4L_EMMC_OK) {
+			if (why != nullptr) {
+				*why = "header read";
+			}
+			IOLockUnlock(gate);
+			return 0;
+		}
+		headerState = gta4l_emmc_store_header_state(header, pages,
+		    native_ram_block_seed_sha256);
+		if (!gta4l_emmc_store_mode_allows(mode, headerState)) {
+			if (why != nullptr) {
+				if (headerState ==
+				    GTA4L_EMMC_STORE_HEADER_DAMAGED) {
+					*why = "damaged metadata";
+				} else if (headerState ==
+				    GTA4L_EMMC_STORE_HEADER_OTHER_SEED) {
+					*why = "other seed";
+				} else if (mode == 2u) {
+					*why = "already initialized";
+				} else {
+					*why = "not initialized";
+				}
+			}
+			IOLockUnlock(gate);
+			return 0;
+		}
+	}
+	storeArmed = ramMode;
 	storeWriteFailed = false;
 	*firstLba = storePlan.first_lba;
-	IOLog("GTA4L-EMMC STORE: mode=%u open=1 blocks=%llu lba=%llu "
-	    "cache=%u/%u\n", mode, (unsigned long long)blocks,
+	IOLog("GTA4L-EMMC STORE: mode=%u ram=%u open=1 blocks=%llu lba=%llu "
+	    "cache=%u/%u\n", mode, ramMode, (unsigned long long)blocks,
 	    (unsigned long long)storePlan.first_lba, storeCacheCtrl,
 	    storeCacheSize);
 	IOLockUnlock(gate);
@@ -12786,8 +12837,12 @@ done:
 extern "C" unsigned
 native_ufs_store_mode(void)
 {
-	return (gta4l_store_owner != nullptr) ?
+	unsigned mode = (gta4l_store_owner != nullptr) ?
 	    gta4l_store_owner->storeMode() : 0u;
+
+	/* RamBlock knows read-only (1) and read-write (2). Resume (3) uses the
+	 * read-write path only after storeOpen validated the exact header. */
+	return (mode == 3u) ? 2u : mode;
 }
 
 extern "C" int

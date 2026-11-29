@@ -21,6 +21,7 @@ usage(void)
 	    "       harness sector FIRST LAST ROOT DISK RESERVE GUARD "
 	    "LBA SECTORS MODE\n"
 	    "       harness pages BLOCKS\n"
+	    "       harness header STATE MODE\n"
 	    "       harness reason N\n");
 	return 2;
 }
@@ -29,6 +30,57 @@ static uint64_t
 arg(const char *text)
 {
 	return strtoull(text, 0, 0);
+}
+
+static uint32_t
+crc32(const uint8_t *data, size_t bytes)
+{
+	uint32_t crc = 0xffffffffu;
+	size_t index;
+	unsigned bit;
+
+	for (index = 0; index < bytes; index++) {
+		crc ^= data[index];
+		for (bit = 0; bit < 8u; bit++) {
+			crc = (crc >> 1) ^
+			    (0xedb88320u & (0u - (crc & 1u)));
+		}
+	}
+	return ~crc;
+}
+
+static void
+put32(uint8_t *p, uint32_t value)
+{
+	unsigned index;
+
+	for (index = 0; index < 4u; index++) {
+		p[index] = (uint8_t)(value >> (8u * index));
+	}
+}
+
+static void
+put64(uint8_t *p, uint64_t value)
+{
+	unsigned index;
+
+	for (index = 0; index < 8u; index++) {
+		p[index] = (uint8_t)(value >> (8u * index));
+	}
+}
+
+static void
+encode_header(uint8_t *block, uint64_t pages, const uint8_t seed[32])
+{
+	memset(block, 0, GTA4L_EMMC_STORE_BLOCK_BYTES);
+	memcpy(block, "SHNGDATA", 8);
+	put32(block + 8, 1u);
+	put32(block + 12, GTA4L_EMMC_STORE_HEADER_BYTES);
+	put64(block + 16, pages);
+	memcpy(block + 24, seed, 32);
+	put32(block + 56, 5u);
+	put32(block + 60, crc32(block,
+	    GTA4L_EMMC_STORE_HEADER_CRC_BYTES));
 }
 
 static int
@@ -68,6 +120,44 @@ main(int argc, char **argv)
 		} else {
 			printf("deny\n");
 		}
+		return 0;
+	}
+	if (strcmp(argv[1], "header") == 0) {
+		uint8_t block[GTA4L_EMMC_STORE_BLOCK_BYTES];
+		uint8_t seed[32];
+		uint8_t other[32];
+		uint64_t state = 0;
+		unsigned index;
+		unsigned kind;
+
+		if (argc != 4) {
+			return usage();
+		}
+		kind = (unsigned)arg(argv[2]);
+		for (index = 0; index < 32u; index++) {
+			seed[index] = (uint8_t)index;
+			other[index] = (uint8_t)index;
+		}
+		other[0] ^= 1u;
+		memset(block, 0, sizeof(block));
+		if (kind == 0u) {
+			encode_header(block, 1024u, seed);
+		} else if (kind == 2u) {
+			/* CRC-only corruption: the generation byte is covered
+			 * by the CRC but no other check. */
+			encode_header(block, 1024u, seed);
+			block[56] ^= 1u;
+		} else if (kind == 3u) {
+			encode_header(block, 1024u, other);
+		} else if (kind == 4u) {
+			encode_header(block, 1025u, seed);
+		}
+		state = (uint64_t)gta4l_emmc_store_header_state(block,
+		    1024u, seed);
+		printf("ok state=%llu allow=%d\n",
+		    (unsigned long long)state,
+		    gta4l_emmc_store_mode_allows((uint32_t)arg(argv[3]),
+		    (uint32_t)state));
 		return 0;
 	}
 	if (strcmp(argv[1], "reason") == 0) {
