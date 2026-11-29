@@ -35,6 +35,7 @@ completion = ["The firmware enters UniXNU, publishes the framebuffer, loads Darw
 limits = ["The booted firmware 1e8a3132 predates the gta4lunix/Mu-Silicium import. The import rebuilt successfully (outer FV bf7ae403, inner b2335dfd, 86 modules; SdccDxe 4084bbc7 and PmicDxe db541f63 unchanged) but has not been booted.", "The firmware volume has little headroom; firmware outputs can embed build paths. The legacy test volume is no longer tracked. Test it only from a private local file verified against proprietary-files.txt."]
 next_action = ["Build the firmware from gta4lunix/Mu-Silicium main, compare its modules with 1e8a3132 and boot it once."]
 evidence = [
+  { kind = "host", reference = "docs/history.md", command = "unixnu build firmware, payload, package and preflight from the upstream-synced tree", revision = "c0c84e1284783742c7ca5b6be2b7c1e57649bedb", result = "PASS (host only): firmware outer FV bf7ae403, inner b2335dfd, 86 modules; kernel 336d6ae7 unchanged; BOOT d2244c2c; 29/29 gates. Not booted." },
   { kind = "device", reference = "docs/flashing.md", command = "owner boot of the T3a BOOT image 12983f9f (firmware 1e8a3132, DTB dc4c719d) after a verified BOOT-only write", revision = "d6eb9a76ee71dccf3fac7f8eaadf23a9518f3683", result = "PASS: UEFI, the UniXNU menu and DarwinBoot hand off to XNU, which reaches SpringBoard; full p69 ca78c6f5 after the write, protected partitions unchanged." },
 ]
 

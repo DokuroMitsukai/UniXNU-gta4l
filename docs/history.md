@@ -55,3 +55,17 @@ or flash it again. The native eMMC driver remains read-only.
   CMD19 carries no CRC status token. Several early eMMC conclusions were
   withdrawn because of these; the archived `docs/emmc-driver.md` records the
   corrections.
+
+## Upstream sync and firmware rebuild: T4
+
+T4 rebuilds from the upstream-synced UniXNU and the published Mu-Silicium
+import. The merge kept the qualified component pins; the kernel is
+byte-identical to `336d6ae7…`, so this image tests the new firmware volume.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Firmware outer FV | `bf7ae4032d9b57bd451cbc4a74d9ddb83785d0f797547b33c1cfae01fcbf8cbc` |
+| BOOT (85,688,320 bytes) | `d2244c2c06c5d80ac9d3c062af1f809556284283be18eeac40a9eb6b150ee6ad` |
+
+All 29 host preflight gates passed. The firmware volume was not booted when
+this entry was written.
