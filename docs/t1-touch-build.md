@@ -1,7 +1,7 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b, T1c, T1d, T1e and T1f are consumed. T1g is being built
-and has no image yet.** T1c passed the clock gate and GENI setup but stopped at
+Status: **T1, T1b, T1c, T1d, T1e and T1f are consumed. T1g is written once
+to p69 and its single boot is pending, started by the owner.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -617,3 +617,31 @@ pad input). Both are fixed in T1g.
 The protocol simulator is unchanged (the protocol layer did not change).
 Host gate: 80 needles and 28 structural controls; compact line 431 characters,
 verbose 874, both inside the 1024-byte buffer.
+
+## T1g host build and device write (2026-11-29)
+
+| Item | Value |
+| --- | --- |
+| Kernel | `fa834868c8858b74fee690ef4f51e13ffabf2fb466174aca15d86991e156b8e6`, 52,174,848 bytes |
+| Storage-ABI audit | `out/gta4l/storage-abi-fa834868` PASS (190 slots, 181 bindings, same ABI addresses) |
+| Payload | `35dad1f571f8866fe69bdd8bea999a7496f81cb8bd68525ad62b027e3e58c3f7` |
+| BOOT | `549ab64a2d16571c4384aa28de4e440479b4b1d36dc371ac4dbc9b625438f2ac`, 85,688,320 bytes |
+| First 4 KiB | `ed1b75eae3fae3ef4cc36a9cf9e8842de6c525a82d834d5fba5196cd02c38392` |
+| Last image block | `0c78f1b7f84cba6d89c4c490a2eaa3bcb49a9b1a697e5019309d65f5732b3730` |
+| Preflight | 27/27 at rung `t1-touch`; gate 80 needles + 28 controls |
+
+Owner-approved BOOT-only write. Battery 100% (full), TWRP 3.7.1, userdata
+unmounted, no backup files.
+
+- Read-only T1f close-out matched full p69 `48260df2…`, image `035bd613…`,
+  first 4 KiB `ed5af655…`, boundaries, RECOVERY/EFS/sec_efs, userdata
+  manifest and both vroots.
+- 20,920 blocks written and read back: image `549ab64a…`, first 4 KiB
+  `ed1b75ea…`, last image block `0c78f1b7…`, full p69 `b2639bf6…` (the
+  predicted image plus the unchanged tail), protected partitions, manifest
+  and both vroots unchanged.
+- Staging removed. **Not booted. The owner starts the single T1g boot; the
+  agent never reboots the tablet. Do not boot T1, T1b, T1c, T1d, T1e or T1f
+  again, and do not boot T1g twice.**
+
+Report: `out/gta4l/t1g-touch-owner-read-evidence/flash-record.json`.
