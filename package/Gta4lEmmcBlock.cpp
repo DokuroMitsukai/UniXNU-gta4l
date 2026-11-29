@@ -902,6 +902,7 @@ public:
 	int storeSync(void);
 	unsigned storeGptCheck(void);
 	bool storeVerifyGpt(void);
+	void runScratch(void);
 
 	IOReturn doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
 	    UInt64 nblks, IOStorageAttributes *attributes,
@@ -12550,6 +12551,194 @@ Gta4lEmmcBlock::storeGptCheck(void)
 	return valid;
 }
 
+void
+Gta4lEmmcBlock::runScratch(void)
+{
+	uint8_t *original = nullptr;
+	uint8_t *pattern = nullptr;
+	uint8_t *readback = nullptr;
+	uint8_t *guards = nullptr;
+	uint8_t ext_csd[GTA4L_EMMC_EXT_CSD_BYTES];
+	const uint64_t lba = GTA4L_EMMC_SCRATCH_LBA;
+	const uint64_t before = lba - 8u;
+	const uint64_t after = lba + 8u;
+	uint32_t rc = 0u;
+	uint32_t stage = 0u;
+	uint32_t pw = 0u;
+	uint32_t pr = 0u;
+	uint32_t rw = 0u;
+	uint32_t rr = 0u;
+	uint32_t gd = 0u;
+	uint32_t cc = 0xffffffffu;
+	uint32_t index;
+	uint32_t sector;
+	uint32_t word;
+
+	if ((gate == nullptr) || (capacityBlocks == 0u)) {
+		stage = 1u;
+		rc = 1u;
+		goto done;
+	}
+	original = (uint8_t *)IOMallocAligned(GTA4L_EMMC_BLOCK_BYTES * 8u,
+	    PAGE_SIZE);
+	pattern = (uint8_t *)IOMallocAligned(GTA4L_EMMC_BLOCK_BYTES * 8u,
+	    PAGE_SIZE);
+	readback = (uint8_t *)IOMallocAligned(GTA4L_EMMC_BLOCK_BYTES * 8u,
+	    PAGE_SIZE);
+	guards = (uint8_t *)IOMallocAligned(GTA4L_EMMC_BLOCK_BYTES * 16u,
+	    PAGE_SIZE);
+	if ((original == nullptr) || (pattern == nullptr) ||
+	    (readback == nullptr) || (guards == nullptr)) {
+		stage = 2u;
+		rc = 1u;
+		goto done;
+	}
+	IOLockLock(gate);
+	if (!storeVerifyGpt()) {
+		stage = 3u;
+		rc = 1u;
+		goto unlock;
+	}
+	if (((lba % 8u) != 0u) ||
+	    (lba < (uint64_t)GTA4L_EMMC_BLOCK_USERDATA_BASE_LBA) ||
+	    ((lba + 8u) > ((uint64_t)GTA4L_EMMC_BLOCK_USERDATA_BASE_LBA +
+	    GTA4L_EMMC_BLOCK_USERDATA_BLOCKS))) {
+		stage = 4u;
+		rc = 1u;
+		goto unlock;
+	}
+	if (gta4l_emmc_read_ext_csd(&host, ext_csd) != GTA4L_EMMC_OK) {
+		stage = 5u;
+		rc = 1u;
+		goto unlock;
+	}
+	cc = ext_csd[GTA4L_EMMC_EXT_CSD_CACHE_CTRL_OFF] & 1u;
+	if (cc != 0u) {
+		stage = 6u;
+		rc = 1u;
+		goto unlock;
+	}
+	for (index = 0u; index < 8u; index++) {
+		if (gta4l_emmc_read_block(&host, before + index,
+		    guards + index * GTA4L_EMMC_BLOCK_BYTES) !=
+		    GTA4L_EMMC_OK) {
+			stage = 7u;
+			rc = 1u;
+			goto unlock;
+		}
+	}
+	for (index = 0u; index < 8u; index++) {
+		if (gta4l_emmc_read_block(&host, lba + index,
+		    original + index * GTA4L_EMMC_BLOCK_BYTES) !=
+		    GTA4L_EMMC_OK) {
+			stage = 8u;
+			rc = 1u;
+			goto unlock;
+		}
+	}
+	for (index = 0u; index < 8u; index++) {
+		if (gta4l_emmc_read_block(&host, after + index,
+		    guards + GTA4L_EMMC_BLOCK_BYTES * 8u +
+		    index * GTA4L_EMMC_BLOCK_BYTES) != GTA4L_EMMC_OK) {
+			stage = 9u;
+			rc = 1u;
+			goto unlock;
+		}
+	}
+	for (index = 0u; index < (GTA4L_EMMC_BLOCK_BYTES / 4u); index++) {
+		word = 0xa5c30000u ^ (index * 0x01010101u);
+		memcpy(pattern + index * 4u, &word, 4u);
+	}
+	for (sector = 0u; sector < 8u; sector++) {
+		if (gta4l_emmc_write_sector(&host,
+		    (uint32_t)(lba + sector),
+		    pattern + sector * GTA4L_EMMC_BLOCK_BYTES) !=
+		    GTA4L_EMMC_OK) {
+			stage = 10u;
+			rc = 1u;
+			goto unlock;
+		}
+	}
+	pw = 1u;
+	for (sector = 0u; sector < 8u; sector++) {
+		if (gta4l_emmc_read_block(&host, lba + sector,
+		    readback + sector * GTA4L_EMMC_BLOCK_BYTES) !=
+		    GTA4L_EMMC_OK) {
+			stage = 11u;
+			rc = 1u;
+			goto unlock;
+		}
+	}
+	if (memcmp(readback, pattern, GTA4L_EMMC_BLOCK_BYTES * 8u) != 0) {
+		stage = 12u;
+		rc = 1u;
+		goto unlock;
+	}
+	pr = 1u;
+	for (sector = 0u; sector < 8u; sector++) {
+		if (gta4l_emmc_write_sector(&host,
+		    (uint32_t)(lba + sector),
+		    original + sector * GTA4L_EMMC_BLOCK_BYTES) !=
+		    GTA4L_EMMC_OK) {
+			stage = 13u;
+			rc = 1u;
+			goto unlock;
+		}
+	}
+	rw = 1u;
+	for (sector = 0u; sector < 8u; sector++) {
+		if (gta4l_emmc_read_block(&host, lba + sector,
+		    readback + sector * GTA4L_EMMC_BLOCK_BYTES) !=
+		    GTA4L_EMMC_OK) {
+			stage = 14u;
+			rc = 1u;
+			goto unlock;
+		}
+	}
+	if (memcmp(readback, original, GTA4L_EMMC_BLOCK_BYTES * 8u) != 0) {
+		stage = 15u;
+		rc = 1u;
+		goto unlock;
+	}
+	rr = 1u;
+	for (index = 0u; index < 8u; index++) {
+		if (gta4l_emmc_read_block(&host, before + index,
+		    readback + index * GTA4L_EMMC_BLOCK_BYTES) !=
+		    GTA4L_EMMC_OK) {
+			stage = 16u;
+			rc = 1u;
+			goto unlock;
+		}
+	}
+	if (memcmp(readback, guards, GTA4L_EMMC_BLOCK_BYTES * 8u) != 0) {
+		stage = 17u;
+		rc = 1u;
+		goto unlock;
+	}
+	for (index = 0u; index < 8u; index++) {
+		if (gta4l_emmc_read_block(&host, after + index,
+		    readback + index * GTA4L_EMMC_BLOCK_BYTES) !=
+		    GTA4L_EMMC_OK) {
+			stage = 18u;
+			rc = 1u;
+			goto unlock;
+		}
+	}
+	if (memcmp(readback, guards + GTA4L_EMMC_BLOCK_BYTES * 8u,
+	    GTA4L_EMMC_BLOCK_BYTES * 8u) != 0) {
+		stage = 19u;
+		rc = 1u;
+		goto unlock;
+	}
+	gd = 1u;
+unlock:
+	IOLockUnlock(gate);
+done:
+	panic("GTA4L-EMMC SCRATCH: rc=%u st=%u lba=0x%x pw=%u pr=%u rw=%u "
+	    "rr=%u gd=%u cc=%u", rc, stage, (unsigned)lba, pw, pr, rw, rr,
+	    gd, cc);
+}
+
 extern "C" unsigned
 native_ufs_store_mode(void)
 {
@@ -15152,6 +15341,15 @@ Gta4lEmmcBlock::runReport()
 		report.speed_limit = GTA4L_EMMC_BLOCK_MAX_BLOCKS;
 		report.speed_segments = 1u;
 		report.speed_capacity = capacityBlocks;
+	}
+	{
+		uint32_t scratchValue = 0u;
+
+		if (PE_parse_boot_argn("gta4l-emmc-scratch", &scratchValue,
+		    sizeof(scratchValue)) && (scratchValue == 1u)) {
+			runScratch();
+			return;
+		}
 	}
 	if (bulkMode) {
 		runBulk();

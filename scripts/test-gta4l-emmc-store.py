@@ -277,6 +277,19 @@ def policy():
           'policy: GPT gate must not compare a byte base to LBAs')
     check('GTA4L_EMMC_BLOCK_USERDATA_BLOCKS' not in body,
           'policy: GPT gate must not compare a byte size to blocks')
+    header = (ROOT / 'package' / 'Gta4lEmmcBlock.h').read_text()
+    scratch = 0x03000000
+    check(scratch % 8 == 0, 'policy: scratch page is 4 KiB aligned')
+    check(FIRST <= scratch < 56_876_944,
+          'policy: scratch page is in the userdata gap')
+    check(scratch >= (FIRST * 512 + ROOT_BYTES) // 512,
+          'policy: scratch page is beyond the padded root image')
+    check('GTA4L_EMMC_SCRATCH_LBA 0x03000000u' in header,
+          'policy: scratch LBA constant')
+    check('gta4l_emmc_write_sector' in ADAPTER.read_text(),
+          'policy: scratch uses the CMD24 transport')
+    check('GTA4L-EMMC SCRATCH: rc=%u st=%u' in ADAPTER.read_text(),
+          'policy: scratch reports stage and result')
     check(AUDIT.is_file(), 'policy: audit script exists')
 
 

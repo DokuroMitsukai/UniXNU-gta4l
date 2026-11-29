@@ -100,8 +100,18 @@ personality and a deadline. It must log
 `st=1 cc=...` in the root summary; `cc` is the card cache-control bit and the
 size field follows it. A refusal names its reason (`off`, `no verified
 layout`, `geometry`, `gpt`, `size`, `ext_csd`, `cache enabled`). The survey opens the window read-only,
-so a failed or blank header leaves the Data volume volatile. Multi-block CMD25, discard, partition switching and DMA writes remain
-out of scope.
+so a failed or blank header leaves the Data volume volatile.
+
+A scratch-only diagnostic (`gta4l-emmc-scratch=1`) exercises the write path
+without mounting Data: it validates both GPT copies, requires the card cache
+control bit clear, saves the 4 KiB page at absolute LBA `0x03000000`, writes a
+pattern, verifies it, restores the saved page, verifies it again, and checks
+the neighbouring pages. The page is in the unused userdata gap beyond the
+padded root image and below the fixed store. The result is a
+`GTA4L-EMMC SCRATCH: rc=... st=... lba=0x3000000 pw=... pr=... rw=... rr=... gd=... cc=...`
+panic. Any failed or uncertain write stops the run; no automatic repair.
+Multi-block CMD25, discard, partition switching and DMA writes remain out of
+scope.
 
 ## Tests
 

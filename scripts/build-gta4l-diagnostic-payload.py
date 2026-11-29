@@ -773,6 +773,7 @@ DIAGNOSTICS = {
     'emmc-block-3-root-data': 'gta4l-emmc-block=3 gta4l-emmc-windows=1 '
                               'gta4l-emmc-verify=1 gta4l-emmc-dma=1 '
                               'gta4l-emmc-root=1',
+    'emmc-block-3-scratch': 'gta4l-emmc-block=3 gta4l-emmc-scratch=1',
 }
 PARTOBS_DIAGNOSTICS = ('emmc-block-1-partobs', 'emmc-block-3-partobs')
 PARTCMP_DIAGNOSTICS = ('emmc-block-1-partcmp', 'emmc-block-3-partcmp')
@@ -791,6 +792,7 @@ WINDOWS_DIAGNOSTICS = ('emmc-block-3-windows', 'emmc-block-3-verify',
                         'emmc-block-3-vread')
 ROOT_DIAGNOSTICS = ('emmc-block-3-root',)
 ROOT_DATA_DIAGNOSTICS = ('emmc-block-3-root-data',)
+SCRATCH_DIAGNOSTICS = ('emmc-block-3-scratch',)
 PARTITION_DIAGNOSTICS = (PARTOBS_DIAGNOSTICS + PARTCMP_DIAGNOSTICS +
                          PARTREAD_DIAGNOSTICS)
 OBSERVATION_DIAGNOSTICS = (PARTITION_DIAGNOSTICS + DEBLOCK_DIAGNOSTICS +
@@ -1140,7 +1142,9 @@ def main():
                                           '__pycache__', '*.pyc'))
         (temp_device / 'board.toml').write_text(
             set_diagnostic_board(board, args.payload_size_mib,
-                                 args.diagnostic in ROOT_DATA_DIAGNOSTICS,
+                                 args.diagnostic in
+                                 (ROOT_DATA_DIAGNOSTICS +
+                                  SCRATCH_DIAGNOSTICS),
                                  args.owned_memory_size))
         temp_hash = sha(temp_device / 'board.toml')
 
