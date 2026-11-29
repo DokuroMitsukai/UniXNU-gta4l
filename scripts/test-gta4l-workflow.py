@@ -20,8 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / '.github/workflows/package.yml'
-UNIXNU_PIN = '5b68930ea97da857b4851b06cccd9469d859c223'
-MU_SILICIUM_PIN = '020410cc8e9da9d2516484e6e51d2a98b80d17a7'
+UNIXNU_PIN = '8a578e7edad4083a2be87a55e25cf4091d68b281'
+MU_SILICIUM_PIN = '4a6084d995c1f60f371ba621d592d864eb737b8a'
 PROFILE = 'ipados-17.7.11-21H461'
 ACTIONS = {
     'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
