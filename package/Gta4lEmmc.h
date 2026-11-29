@@ -312,6 +312,7 @@ extern "C" {
 #define GTA4L_EMMC_CMD17                   17u
 #define GTA4L_EMMC_CMD18                   18u
 #define GTA4L_EMMC_CMD19                   19u
+#define GTA4L_EMMC_CMD24                   24u
 
 #define GTA4L_EMMC_BLOCK_BYTES             512u
 #define GTA4L_EMMC_OCR_VALUE               0x40FF8080u
@@ -768,6 +769,13 @@ int gta4l_emmc_init(struct gta4l_emmc_host *host);
 /* One 512-byte PIO read. `block` is a logical 512-byte block address. */
 int gta4l_emmc_read_block(struct gta4l_emmc_host *host, uint64_t block,
     void *buffer);
+
+/* One 512-byte PIO media write (CMD24). The caller must have authorized the
+ * absolute LBA against the fixed Data-store plan and confirmed that the card
+ * write cache is off. Success requires a clean R1, the complete data phase
+ * and a CMD13 TRAN + READY_FOR_DATA confirmation. */
+int gta4l_emmc_write_sector(struct gta4l_emmc_host *host, uint32_t lba,
+    const void *buffer);
 
 /* Open-ended multi-block PIO read with an explicit CMD12 stop. `count` is
  * the number of 512-byte blocks; `buffer` must hold count * 512 bytes. */

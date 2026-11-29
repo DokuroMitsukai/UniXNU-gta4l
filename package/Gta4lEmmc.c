@@ -1454,7 +1454,8 @@ gta4l_emmc_write_data(struct gta4l_emmc_host *host, uint32_t index,
 	    GTA4L_EMMC_REG_COMMAND, command);
 	gta4l_emmc_barrier(host);
 
-	if (host->bus_test_window_us != 0u) {
+	if ((index == GTA4L_EMMC_CMD19) &&
+	    (host->bus_test_window_us != 0u)) {
 		iterations = host->bus_test_window_us /
 		    GTA4L_EMMC_POLL_STEP_US;
 		if (iterations == 0u) {
@@ -2143,6 +2144,34 @@ gta4l_emmc_wait_tran(struct gta4l_emmc_host *host)
 		gta4l_emmc_delay(host, 1000);
 	}
 	return GTA4L_EMMC_ERR_CARD_NOT_READY;
+}
+
+int
+gta4l_emmc_write_sector(struct gta4l_emmc_host *host, uint32_t lba,
+    const void *buffer)
+{
+	uint32_t response = 0;
+	int result;
+
+	if ((host == 0) || (buffer == 0)) {
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	if ((host->capacity_blocks != 0u) &&
+	    (lba >= host->capacity_blocks)) {
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	result = gta4l_emmc_write_data(host, GTA4L_EMMC_CMD24, lba,
+	    GTA4L_EMMC_CMD_RESP_SHORT | GTA4L_EMMC_CMD_CRC |
+	    GTA4L_EMMC_CMD_INDEX, buffer, GTA4L_EMMC_BLOCK_BYTES,
+	    &response);
+	if (result != GTA4L_EMMC_OK) {
+		return result;
+	}
+	if ((response & GTA4L_EMMC_R1_ERROR_MASK) != 0) {
+		host->card_status = response;
+		return GTA4L_EMMC_ERR_CARD_STATUS;
+	}
+	return gta4l_emmc_wait_tran(host);
 }
 
 int

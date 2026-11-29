@@ -75,10 +75,12 @@ capacity, manifest or window/object extents. It never opens the image and
 never authorizes a media write; the live extent still needs the owner's
 confirmation.
 
-No media-write command exists yet. The CMD24/PIO transport, its card-status
-checks and the CMD13 completion rule come after the working Arch baseline and
-the read-only XNU survey described in the persistence plan. CMD25, discard,
-partition switching and DMA writes remain out of scope.
+`gta4l_emmc_write_sector()` adds one 512-byte CMD24/PIO media write with a
+clean R1 check and a CMD13 `TRAN` + `READY_FOR_DATA` confirmation. The CMD19
+bus-test timeout exception does not apply to it. The store stays closed by
+default: the RamBlock callbacks, the boot-argument gate and the card-cache
+check are still missing, so XNU issues no media write yet. Multi-block CMD25,
+discard, partition switching and DMA writes remain out of scope.
 
 ## Tests
 

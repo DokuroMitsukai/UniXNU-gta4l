@@ -200,6 +200,16 @@ struct sim {
 	int data_sector_size_code;
 	int data_late_error_words;
 	int data_late_error_emitted;
+	/* Single-sector CMD24 PIO model: the host fills one block through the
+	 * buffer port; the card stores it and completes with TC. */
+	int write_active;
+	int write_no_tc;
+	int write_data_crc;
+	int write_data_timeout;
+	int write_response_error;
+	uint32_t write_lba;
+	uint32_t write_words;
+	uint8_t write_sector[GTA4L_EMMC_BLOCK_BYTES];
 	/* Multi-block CMD18/CMD12 model. The data phase runs until the
 	 * configured block count has been drained, then the stop is required
 	 * to release the modeled DAT line. */
@@ -1313,6 +1323,12 @@ sim_command_ok(struct sim *sim, uint32_t index, uint32_t argument,
 		    block_count_en && sim->block_count == 1u &&
 		    argument == 0u && sim_bus_test_width_ok(sim,
 		    sim->block_size);
+	case GTA4L_EMMC_CMD24:
+		return response_type == 2u && data != 0 && !read &&
+		    checks == (SIM_CMD_CRC | SIM_CMD_INDEX) &&
+		    block_count_en && sim->block_size ==
+		    GTA4L_EMMC_BLOCK_BYTES && sim->block_count == 1u &&
+		    argument < sim->sector_count;
 	case GTA4L_EMMC_CMD7:
 		return response_type == 3u && data == 0 &&
 		    checks == (SIM_CMD_CRC | SIM_CMD_INDEX) &&
@@ -1807,6 +1823,25 @@ sim_command(struct sim *sim, uint16_t command)
 		sim->normal_int |= SIM_INT_BWR;
 		break;
 	}
+	case GTA4L_EMMC_CMD24:
+		sim->normal_int |= GTA4L_EMMC_INT_CC;
+		if (sim->write_response_error != 0) {
+			response |= 0x00000080u; /* an R1 error class */
+		}
+		sim_set_response(sim, &response, 1);
+		if (sim->write_data_crc != 0) {
+			sim->error_int |= GTA4L_EMMC_INT_ERR_DATA_CRC;
+			break;
+		}
+		if (sim->write_data_timeout != 0) {
+			break;
+		}
+		sim->write_lba = argument;
+		sim->write_words = 0;
+		sim->write_active = 1;
+		memset(sim->write_sector, 0, sizeof(sim->write_sector));
+		sim->normal_int |= SIM_INT_BWR;
+		break;
 	case SIM_CMD14: {
 		uint32_t length = sim->bus_test_size;
 		uint32_t words = length / 4u;
@@ -2215,6 +2250,32 @@ sim_write32(void *context, uint32_t space, uint32_t offset, uint32_t value)
 			return;
 		}
 		if (offset == GTA4L_EMMC_REG_BUFFER_DATA_PORT) {
+			if ((sim->write_active != 0) &&
+			    (sim->last_cmd == GTA4L_EMMC_CMD24) &&
+			    (sim->write_words <
+			    (GTA4L_EMMC_BLOCK_BYTES / 4u))) {
+				uint32_t slot = sim->write_words;
+
+				sim->write_sector[slot * 4u] =
+				    (uint8_t)(value & 0xFFu);
+				sim->write_sector[slot * 4u + 1u] =
+				    (uint8_t)((value >> 8) & 0xFFu);
+				sim->write_sector[slot * 4u + 2u] =
+				    (uint8_t)((value >> 16) & 0xFFu);
+				sim->write_sector[slot * 4u + 3u] =
+				    (uint8_t)((value >> 24) & 0xFFu);
+				sim->write_words++;
+				if (sim->write_words ==
+				    (GTA4L_EMMC_BLOCK_BYTES / 4u)) {
+					sim->write_active = 0;
+					sim->normal_int &=
+					    (uint16_t)~SIM_INT_BWR;
+					if (sim->write_no_tc == 0) {
+						sim->normal_int |=
+						    GTA4L_EMMC_INT_TC;
+					}
+				}
+			}
 			if (((sim->bus_test_active != 0) ||
 			    ((sim->bus_test_write_timeout != 0) &&
 			    (sim->last_cmd == GTA4L_EMMC_CMD19))) &&
@@ -3324,6 +3385,71 @@ main(int argc, char **argv)
 
 	sim.trace_armed = 1;
 	result = gta4l_emmc_init(&host);
+
+	if (scenario_is(scenario, "write-sector-success") ||
+	    scenario_is(scenario, "write-sector-crc") ||
+	    scenario_is(scenario, "write-sector-timeout") ||
+	    scenario_is(scenario, "write-sector-no-tc") ||
+	    scenario_is(scenario, "write-sector-r1-error") ||
+	    scenario_is(scenario, "write-sector-never-ready") ||
+	    scenario_is(scenario, "write-sector-out-of-range")) {
+		static const uint8_t pattern[4] = {0x5a, 0x3c, 0xa5, 0xc3};
+		uint8_t sector[GTA4L_EMMC_BLOCK_BYTES];
+		uint32_t lba = 0x100u;
+
+		if (scenario_is(scenario, "write-sector-crc")) {
+			sim.write_data_crc = 1;
+		} else if (scenario_is(scenario, "write-sector-timeout")) {
+			sim.write_data_timeout = 1;
+		} else if (scenario_is(scenario, "write-sector-no-tc")) {
+			sim.write_no_tc = 1;
+		} else if (scenario_is(scenario, "write-sector-r1-error")) {
+			sim.write_response_error = 1;
+		} else if (scenario_is(scenario, "write-sector-never-ready")) {
+			sim.cmd13_never_ready = 1;
+		} else if (scenario_is(scenario, "write-sector-out-of-range")) {
+			lba = sim.sector_count;
+		}
+		memset(sector, 0, sizeof(sector));
+		memcpy(sector, pattern, sizeof(pattern));
+		result = gta4l_emmc_write_sector(&host, lba, sector);
+		if (scenario_is(scenario, "write-sector-success")) {
+			check(result == GTA4L_EMMC_OK, "CMD24 write failed");
+			check(sim.write_lba == lba,
+			    "CMD24 argument mismatch");
+			check(sim.last_cmd == GTA4L_EMMC_CMD13,
+			    "CMD24 was not followed by the ready check");
+			check(sim.write_words ==
+			    GTA4L_EMMC_BLOCK_BYTES / 4u,
+			    "CMD24 did not drain the full block");
+			check(memcmp(sim.write_sector, sector,
+			    sizeof(sector)) == 0,
+			    "CMD24 sector content mismatch");
+		} else if (scenario_is(scenario, "write-sector-crc")) {
+			check(result == GTA4L_EMMC_ERR_DATA_CRC,
+			    "CMD24 data CRC was not reported");
+		} else if (scenario_is(scenario, "write-sector-timeout")) {
+			check(result == GTA4L_EMMC_ERR_DATA_TIMEOUT,
+			    "CMD24 data timeout was not reported");
+		} else if (scenario_is(scenario, "write-sector-no-tc")) {
+			check(result == GTA4L_EMMC_ERR_DATA_TIMEOUT,
+			    "withheld TC did not end at the data bound");
+		} else if (scenario_is(scenario, "write-sector-r1-error")) {
+			check(result == GTA4L_EMMC_ERR_CARD_STATUS,
+			    "CMD24 R1 error was not reported");
+		} else if (scenario_is(scenario, "write-sector-never-ready")) {
+			check(result == GTA4L_EMMC_ERR_CARD_NOT_READY,
+			    "never-ready card was not reported");
+		} else {
+			check(result == GTA4L_EMMC_ERR_ARG,
+			    "out-of-range CMD24 was not refused");
+		}
+		if (failures != 0) {
+			return 1;
+		}
+		printf("PASS %s\n", scenario);
+		return 0;
+	}
 
 	if (scenario_is(scenario, "success") ||
 	    scenario_is(scenario, "read-arg") ||

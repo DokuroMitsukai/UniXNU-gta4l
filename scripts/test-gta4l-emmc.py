@@ -30,6 +30,13 @@ SCENARIOS = [
     'read-arg',
     'read-out-of-range',
     'read-last-block',
+    'write-sector-success',
+    'write-sector-crc',
+    'write-sector-timeout',
+    'write-sector-no-tc',
+    'write-sector-r1-error',
+    'write-sector-never-ready',
+    'write-sector-out-of-range',
     'read-without-init',
     'read-data-timeout',
     'read-data-crc',
@@ -281,7 +288,6 @@ FORBIDDEN_CORE = [
     'panic(',
     'printf(',
     'kprintf(',
-    'GTA4L_EMMC_CMD24',
     'GTA4L_EMMC_CMD25',
     'CQE',
     'cqhci',
@@ -567,6 +573,14 @@ def main() -> int:
         # completion or sector-size check must be rejected by the same
         # simulator that accepts the real core.
         mutations = [
+            ('write-r1-check',
+             '\tif ((response & GTA4L_EMMC_R1_ERROR_MASK) != 0) {\n'
+             '\t\thost->card_status = response;\n'
+             '\t\treturn GTA4L_EMMC_ERR_CARD_STATUS;\n'
+             '\t}\n'
+             '\treturn gta4l_emmc_wait_tran(host);',
+             '\treturn gta4l_emmc_wait_tran(host);',
+             'Gta4lEmmc.c', (), 'write-sector-r1-error'),
             ('clock-cfg',
              'GTA4L_EMMC_RCG_400K_CFG            0x00002017u',
              'GTA4L_EMMC_RCG_400K_CFG            0x00000401u',
