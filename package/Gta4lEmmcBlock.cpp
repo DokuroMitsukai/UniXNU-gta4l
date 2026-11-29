@@ -901,6 +901,7 @@ public:
 	    const void *source);
 	int storeSync(void);
 	unsigned storeGptCheck(void);
+	bool storeVerifyGpt(void);
 
 	IOReturn doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
 	    UInt64 nblks, IOStorageAttributes *attributes,
@@ -12266,6 +12267,13 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 		IOLockUnlock(gate);
 		return result;
 	}
+	if (!storeVerifyGpt()) {
+		if (why != nullptr) {
+			*why = "gpt";
+		}
+		IOLockUnlock(gate);
+		return 0;
+	}
 	if (mode == 2u) {
 		result = gta4l_emmc_read_ext_csd(&host, ext_csd);
 		if (result != GTA4L_EMMC_OK) {
@@ -12410,6 +12418,111 @@ int
 Gta4lEmmcBlock::storeSync(void)
 {
 	return ((storeArmed == 2u) && !storeWriteFailed) ? 1 : 0;
+}
+
+bool
+Gta4lEmmcBlock::storeVerifyGpt(void)
+{
+	uint8_t pmbr[GTA4L_EMMC_BLOCK_BYTES];
+	uint8_t header[GTA4L_EMMC_BLOCK_BYTES];
+	uint8_t *array = nullptr;
+	struct gta4l_emmc_block_gpt *gpt = nullptr;
+	struct gta4l_emmc_block_gpt *backup = nullptr;
+	uint64_t entry_lba = 0u;
+	uint32_t slots = 0u;
+	uint32_t index;
+	uint32_t arrayBytes = 0u;
+	uint32_t found = 0u;
+	bool result = false;
+
+	if ((gate == nullptr) || (capacityBlocks == 0u)) {
+		return false;
+	}
+	if ((gta4l_emmc_read_block(&host, 0u, pmbr) != GTA4L_EMMC_OK) ||
+	    (gta4l_emmc_read_block(&host, 1u, header) != GTA4L_EMMC_OK)) {
+		return false;
+	}
+	if ((gta4l_emmc_block_gpt_geometry(header, capacityBlocks, 1,
+	    &entry_lba, &slots) == 0) || (slots == 0u) ||
+	    (slots > GTA4L_EMMC_BLOCK_PARTMAP_MAX_SLOTS)) {
+		return false;
+	}
+	arrayBytes = slots * GTA4L_EMMC_BLOCK_WINDOWS_ENTRY_BYTES;
+	array = (uint8_t *)IOMallocAligned(arrayBytes, PAGE_SIZE);
+	gpt = (struct gta4l_emmc_block_gpt *)IOMalloc(sizeof(*gpt));
+	backup = (struct gta4l_emmc_block_gpt *)IOMalloc(sizeof(*backup));
+	if ((array == nullptr) || (gpt == nullptr) || (backup == nullptr)) {
+		goto out;
+	}
+	bzero(gpt, sizeof(*gpt));
+	bzero(backup, sizeof(*backup));
+	for (index = 0u;
+	    index < arrayBytes / GTA4L_EMMC_BLOCK_BYTES; index++) {
+		if (gta4l_emmc_read_block(&host, entry_lba + index,
+		    array + index * GTA4L_EMMC_BLOCK_BYTES) !=
+		    GTA4L_EMMC_OK) {
+			goto out;
+		}
+	}
+	if (gta4l_emmc_block_gpt_primary(pmbr, header, array,
+	    capacityBlocks, gpt) == 0) {
+		goto out;
+	}
+	if (gta4l_emmc_read_block(&host, (uint64_t)capacityBlocks - 1u,
+	    header) != GTA4L_EMMC_OK) {
+		goto out;
+	}
+	if ((gta4l_emmc_block_gpt_geometry(header, capacityBlocks, 0,
+	    &entry_lba, &slots) == 0) || (slots == 0u) ||
+	    (slots > GTA4L_EMMC_BLOCK_PARTMAP_MAX_SLOTS)) {
+		goto out;
+	}
+	if (slots * GTA4L_EMMC_BLOCK_WINDOWS_ENTRY_BYTES > arrayBytes) {
+		goto out;
+	}
+	for (index = 0u;
+	    index < slots * GTA4L_EMMC_BLOCK_WINDOWS_ENTRY_BYTES /
+	    GTA4L_EMMC_BLOCK_BYTES; index++) {
+		if (gta4l_emmc_read_block(&host, entry_lba + index,
+		    array + index * GTA4L_EMMC_BLOCK_BYTES) !=
+		    GTA4L_EMMC_OK) {
+			goto out;
+		}
+	}
+	if (gta4l_emmc_block_gpt_backup(header, array, capacityBlocks,
+	    gpt, backup) == 0) {
+		goto out;
+	}
+	if ((gpt->pmbr == 0u) || (gpt->hdr == 0u) || (gpt->arr == 0u) ||
+	    (gpt->bak == 0u) || (gpt->xcheck == 0u) ||
+	    (gpt->reason != GTA4L_EMMC_BLOCK_PARTMAP_REASON_NONE)) {
+		goto out;
+	}
+	for (index = 0u; index < gpt->used; index++) {
+		if ((gpt->entry[index].base ==
+		    GTA4L_EMMC_BLOCK_USERDATA_BASE_LBA) &&
+		    (gpt->entry[index].size ==
+		    GTA4L_EMMC_BLOCK_USERDATA_BLOCKS)) {
+			found++;
+		}
+	}
+	if (found != 1u) {
+		goto out;
+	}
+	IOLog("GTA4L-EMMC STORE: gpt ok slots=%u used=%u\n", gpt->slots,
+	    gpt->used);
+	result = true;
+out:
+	if (array != nullptr) {
+		IOFreeAligned(array, arrayBytes);
+	}
+	if (gpt != nullptr) {
+		IOFree(gpt, sizeof(*gpt));
+	}
+	if (backup != nullptr) {
+		IOFree(backup, sizeof(*backup));
+	}
+	return result;
 }
 
 unsigned

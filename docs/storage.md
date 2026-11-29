@@ -89,6 +89,11 @@ stays volatile unless the argument is present. The store is not yet tested on
 hardware, and a failed write latches the store closed for the rest of the
 boot.
 
+Before either mode opens, the adapter reads and validates both GPT copies
+(protective MBR, header and entry-array CRCs, matching geometry) and requires
+exactly one `userdata` entry with the board's exact LBA range. A failed check
+refuses with `gpt`.
+
 A survey image adds `gta4l-data-persist=1` to the `emmc-block-3-root-data`
 personality and a deadline. It must log
 `GTA4L-EMMC STORE: mode=1 open=1 blocks=... lba=...` and report `st=1` in the
