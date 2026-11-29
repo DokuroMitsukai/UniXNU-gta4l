@@ -61,7 +61,14 @@ NEEDLES = [
     ('rcg-snapshot', 'glue', 'gta4l_himax.rcg_cfg'),
     ('halt-check', 'glue', 'GTA4L_GCC_HALT_SE0'),
     ('tlmm-qup', 'glue', 'GTA4L_TLMM_CTL_MUX_QUP0'),
-    ('tlmm-irq', 'glue', 'GTA4L_TLMM_INTR_LEVEL'),
+    ('tlmm-irq', 'glue', 'GTA4L_TLMM_INTR_EDGE_FALLING'),
+    ('irq-latch', 'glue', 'gta4l_himax_irq_latch_init();'),
+    ('event-edge-input', 'glue', '(level & 2u)'),
+    ('event-read-error', 'glue', 'gta4l_himax.read_errors++;'),
+    ('event-zero', 'glue', 'gta4l_himax.zero_reports++;'),
+    ('event-exception', 'glue', 'gta4l_himax.exception_count++;'),
+    ('event-fallback', 'glue', 'gta4l_himax.fallback_reports++;'),
+    ('report-compact', 'glue', 'eg=%u lo=%u rd=%u re=%u de=%u'),
     ('geni-init', 'glue', 'geni_spi_init(&gta4l_spi)'),
     ('geni-clock', 'glue', 'geni_spi_set_clock(&gta4l_spi'),
     ('bus-init', 'glue', 'himax_bus_init(&gta4l_bus, &gta4l_io);'),
@@ -120,37 +127,44 @@ def load():
     }
 
 
-def report_budget(glue):
-    """Worst-case width of the gta4l t1: line in its own 512-byte buffer.
+def report_budgets(glue):
+    """Worst-case widths of both gta4l t1: forms in the 1024-byte buffer.
 
     Every conversion is charged its full field width (u32/u64 decimals and
     hex), independent of the values a boot happens to produce. The line is
     rendered into char touch[1024] in the deadline panic, so 1023 characters
-    must hold the literal text and every field.
+    must hold the literal text and every field. There are two forms: the
+    compact success line (stage >= 7) and the verbose identification line.
     """
-    start = glue.index('"\\ngta4l t1:')
-    end = glue.index(',\n\t    (unsigned int)gta4l_himax.stage', start)
-    literal = ''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', glue[start:end]))
-    text = literal.replace('\\n', '\n').replace('\\0', '\0')
-    total = 0
-    position = 0
+    starts = [match.start() for match in re.finditer(r'"\\ngta4l t1:', glue)]
+    budgets = []
     pattern = re.compile(r'%[-+ #0]*(\d+)?(?:ll|l|h)?([diouxXcsp%])')
-    for match in pattern.finditer(text):
-        total += match.start() - position
-        conversion = match.group(2)
-        if conversion == '%':
-            total += 1
-        elif conversion in 'di':
-            total += max(int(match.group(1) or 0), 11)
-        elif conversion in 'uxXo':
-            total += max(int(match.group(1) or 0), 10)
-        elif conversion == 'c':
-            total += 1
-        else:
-            total += 0
-        position = match.end()
-    total += len(text) - position
-    return total
+    for start in starts:
+        match = re.search(r',\n\s*\(unsigned int\)gta4l_himax\.stage',
+                          glue[start:])
+        if match is None:
+            continue
+        end = start + match.start()
+        literal = ''.join(
+            re.findall(r'"((?:[^"\\]|\\.)*)"', glue[start:end]))
+        text = literal.replace('\\n', '\n').replace('\\0', '\0')
+        total = 0
+        position = 0
+        for match in pattern.finditer(text):
+            total += match.start() - position
+            conversion = match.group(2)
+            if conversion == '%':
+                total += 1
+            elif conversion in 'di':
+                total += max(int(match.group(1) or 0), 11)
+            elif conversion in 'uxXo':
+                total += max(int(match.group(1) or 0), 10)
+            elif conversion == 'c':
+                total += 1
+            position = match.end()
+        total += len(text) - position
+        budgets.append(total)
+    return budgets
 
 
 def structural(texts):
@@ -346,9 +360,27 @@ def structural(texts):
     # 1280-byte budget. Worst case must fit 1023 characters.
     if 'char touch[1024];' not in texts['patch']:
         bad.append('report-buffer-missing')
-    budget = report_budget(glue)
-    if budget > 1023:
-        bad.append(f'report-budget-{budget}')
+    budgets = report_budgets(glue)
+    if len(budgets) != 2 or max(budgets) > 1023:
+        bad.append('report-budget-' + '/'.join(str(x) for x in budgets))
+
+    # T1g: poll-only latches falling edges without the GIC; the service uses
+    # the pad input bit (1), not the output latch (0); every event-path
+    # outcome is counted; the compact form is selected only after stage 7.
+    latch = glue[glue.find('gta4l_himax_irq_latch_init(void)'):]
+    latch = latch[:latch.find('\n}\n')]
+    if 'GTA4L_TLMM_INTR_ENABLE' in latch:
+        bad.append('latch-forwards-irq')
+    if 'GTA4L_TLMM_INTR_EDGE_FALLING' not in latch:
+        bad.append('latch-not-edge')
+    service = glue[glue.find('gta4l_himax_events_service(void)'):]
+    service = service[:service.find('\n}\n')]
+    if '(level & 2u)' not in service or '(level & 1u)' in service:
+        bad.append('event-wrong-input-bit')
+    if 'idle >= 12u' not in glue:
+        bad.append('event-fallback-missing')
+    if 'if (gta4l_himax.stage >= GTA4L_HIMAX_STAGE_BLOB) {' not in glue:
+        bad.append('compact-not-gated')
 
     # The event path result must reach the report.
     if '\tresult = gta4l_himax_start_events();\n\tif (result != 0) {' not in glue:
@@ -493,6 +525,12 @@ def main():
          'capture_attempt(0u);\n\tif (result == HIMAX_OK) {',
          'capture_attempt(0u);\n\tif (result != HIMAX_OK) {\n'
          '\t\treturn result;\n\t}\n\tif (result == HIMAX_OK) {'),
+        ('event-output-bit', 'glue',
+         'if ((level & 2u) != 0u) {', 'if ((level & 1u) != 0u) {'),
+        ('compact-always', 'glue',
+         'if (gta4l_himax.stage >= GTA4L_HIMAX_STAGE_BLOB) {',
+         'if (1) {'),
+        ('fallback-removed', 'glue', 'idle >= 12u', 'idle >= 12000u'),
     ]
     for name, key, old, new in controls:
         mutated = dict(texts)
@@ -501,16 +539,18 @@ def main():
         if not structural(mutated):
             raise SystemExit(f'{name}: control was not detected')
 
-    print('PASS T1f Himax touch wiring: boot args and archive, kernel calls '
+    print('PASS T1g Himax touch wiring: boot args and archive, kernel calls '
           'and bsd_init, one chip-select window per write, mode 3 with the '
           'vendor 16 x 10 ms detection and TCON/ADC release, pre-init pin '
           'snapshot, GENI loopback, CONTI wake and ID retry, p0/p2 attempt '
-          'capture with a GPIO 31 fall-through, interface/safe-mode/GENI '
-          'fields in the t1 line, correct GCC page and CBCR halt bits, '
-          'wrapper page, clock gate before any QUP map/read, east-tile reset '
-          'with a latched output, poll-only event path, bounded delays, '
-          'transport init after SPI setup and before identify, ID before '
-          'blob/upload, main CRC before any write, HID off, firmware hash '
+          'capture with a GPIO 31 fall-through, latch-driven poll-only events '
+          'on the pad input bit, counted read/decode/zero/exception outcomes, '
+          'bounded fallback reads, edge and level counters, compact success '
+          'line with the verbose form on early failure, correct GCC page and '
+          'CBCR halt bits, wrapper page, clock gate before any QUP map/read, '
+          'east-tile reset with a latched output, transport init after SPI '
+          'setup and before identify, ID before blob/upload, main CRC before '
+          'any write, HID off, firmware hash '
           f'binding; controls rejected: {len(NEEDLES)} needles + '
           f'{len(controls)} structural')
 

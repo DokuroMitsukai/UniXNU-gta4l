@@ -237,7 +237,7 @@ match this list exactly.
 | --- | --- | --- | --- |
 | SPI mode | 3 | 3 (forced in probe; the DT `spi-cpha` is ignored) | mode 3; mode 1 has no live evidence |
 | Reset | none in the Himax driver; panel reset precedes touch | GPIO 31, always pulsed before detection | no reset first, GPIO 31 fallback on a timeout |
-| IRQ | falling edge, threaded | GPIO 80, active-low level | TWRP; route through the TLMM summary |
+| IRQ | falling edge, threaded (the driver overrides the DT level flag) | GPIO 80; the vendor driver forces `IRQF_TRIGGER_FALLING` (`himax_platform.c:795`) | poll-only mode latches falling edges in the TLMM raw status; the optional IRQ path uses a falling edge |
 | Bus | 10 MHz | 10 MHz | same |
 | Coordinates | 1200×2000 | 1200×2000 | same, then the `panel-rot=270` map |
 | Firmware | file name from panel | same file name | same |
@@ -258,7 +258,10 @@ match this list exactly.
    does the host CRC-32C of the main range read zero on the chip?
 4. Does the config hardware CRC equal `0xEABE6523`?
 5. Does the firmware report version `0x8403` after the reload?
-6. Which interrupt route works: TLMM GPIO 80 through the summary IRQ, or
-   polling?
+6. Interrupt route: the line pulses once per report (TWRP measured one
+   falling edge per report, ~9-15 ms apart, none while idle), so a level
+   poll misses most reports. T1g latches falling edges in the TLMM raw status
+   without enabling the GIC and services the latch from the poll thread; the
+   optional IRQ path now uses the same falling edge.
 
 Each is a T1 stage with a recorded result, so one boot answers all of them.

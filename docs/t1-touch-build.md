@@ -1,7 +1,7 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b, T1c, T1d and T1e are consumed. T1f is written once to
-p69 and its single boot is pending, started by the owner.** T1c passed the clock gate and GENI setup but stopped at
+Status: **T1, T1b, T1c, T1d, T1e and T1f are consumed. T1g is being built
+and has no image yet.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -552,3 +552,68 @@ unmounted, no backup files.
   again, and do not boot T1f twice.**
 
 Report: `out/gta4l/t1f-touch-owner-read-evidence/flash-record.json`.
+
+## T1f boot result (2026-11-29): controller up, event line missed
+
+The owner booted T1f once and performed the routine. The Lock Screen appeared
+(first retired frame 354 s), storage stayed clean, and the 480 s deadline
+panic fired. T1f is consumed; do not boot it again.
+
+```
+gta4l t1: st=11/0 id=002e1083 r=0/1 m=3/10000 se=1/2 rcg=00100000/80000000
+h=0 blob=6 mc=00000000 cc=eabe6523/eabe6523 tr=1/1 fw=8403/3307/34
+irq=0/0 poll=47055 ev=1 dn=1 up=0 ck=0 raw=0 last=1/588/1023 max=1
+hid=0/0 ci=31/11 sm=00000005/0000000c/1 gs=00000000/00000000/0
+pin=00000003/00000003/00000003/00000203/000003c3/00000000
+00000001/00000001/00000001/00000003/00000003/00000000 lb=1/a55a3cc3
+p0=31/11/00000004/0000000c/1 p2=00/00/00000000/00000000/0
+```
+
+- Mode 3 was the fix: the real HX83102E ID read at p0 with no reset. Safe
+  mode succeeded on the first try; p2 never ran.
+- Upload passed first try: main CRC 0, config hardware CRC `eabe6523` equals
+  software, version `8403/3307/34` matches TWRP and the blob. Stage 11.
+- `lb=1/a55a3cc3` and `pin=` show the SoC side is fine. The bootloader leaves
+  GPIO 0-2 as plain GPIO inputs and GPIO 3 (CS) as a GPIO output high, so the
+  `qup0` remux is required. GPIO 31 is a driven-high output (reset released).
+  GPIO 80 is a plain input and read low at handoff.
+- Only one valid contact report for the whole routine (`ev=1 dn=1 up=0`),
+  near the screen centre. HID was off by design.
+
+### Read-only TWRP measurement (owner-approved, no writes)
+
+| Check | Result |
+| --- | --- |
+| `/proc/interrupts` | `msmgpio 80 Edge himax_tp` |
+| Live DT | `himax,irq-gpio` TLMM 80 (flags `0x2008`), `himax,rst-gpio` TLMM 31, 10 MHz, `report_type` 1 |
+| Input device | `himax-touchscreen`, X 0..1199, Y 0..1999, 10 slots |
+| Idle 10 s | 0 interrupts |
+| 25 s capture (3 taps, 1 slow drag, 1 two-finger tap) | 219 interrupts, 216 `SYN_REPORT`, 10 contact starts and 10 ends, ~9-15 ms apart |
+
+The line pulses once per report and is not held low until read. The T1f
+poller sampled the level every 8 ms, so it caught one report by chance. It
+also tested bit 0 of the TLMM IO register (the output latch), not bit 1 (the
+pad input). Both are fixed in T1g.
+
+## T1g: latch the edge, count every outcome, compact success line (2026-11-29)
+
+- Poll-only programs GPIO 80 `INTR_CFG` for falling-edge detection with raw
+  status on and the CPU enable bit clear, then clears `INTR_STATUS`. The
+  poll thread reads and acks the latch, so a pulse shorter than the poll
+  period is not lost. No GIC route is added.
+- The service path uses pad input bit 1 for the active-low level, drains up
+  to four reports per pass, and counts `eg=` latched edges, `lo=` low samples,
+  `rd=` reads, `re=` read errors, `de=` decode errors, `z=` all-zero reports,
+  `x=` vendor exception patterns (`EB`/`EC`/`ED`/`EE`), `hd=` the last
+  point-count/checksum bytes and `fb=` fallback reads.
+- After ~96 ms with no latch and no low line, the poll thread reads once and
+  counts a valid non-empty report as `fb=`.
+- On success (`st >= 7`) the panic line is compact:
+  `st/id/fw/cc` plus the event counters, so it fits the remaining screen row.
+  The full identification form returns automatically when a boot fails before
+  stage 7. The S5 lines, slot-345 guard and S5z20 `cf=` are untouched.
+- The optional IRQ path now uses the same falling edge instead of level-low.
+
+The protocol simulator is unchanged (the protocol layer did not change).
+Host gate: 80 needles and 28 structural controls; compact line 431 characters,
+verbose 874, both inside the 1024-byte buffer.

@@ -100,6 +100,15 @@ struct gta4l_himax_state {
 	volatile uint32_t up_count;
 	volatile uint32_t checksum_fail;
 	volatile uint32_t raw_events;
+	volatile uint32_t edge_count;
+	volatile uint32_t low_samples;
+	volatile uint32_t read_count;
+	volatile uint32_t read_errors;
+	volatile uint32_t decode_errors;
+	volatile uint32_t zero_reports;
+	volatile uint32_t exception_count;
+	volatile uint32_t last_hdr;
+	volatile uint32_t fallback_reports;
 	volatile uint32_t last_count;
 	volatile uint32_t last_x;
 	volatile uint32_t last_y;

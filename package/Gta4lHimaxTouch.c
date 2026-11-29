@@ -69,9 +69,18 @@ struct gta4l_himax_state gta4l_himax;
 #define GTA4L_TLMM_CTL_PULL_UP 0x003u
 #define GTA4L_TLMM_CTL_OE (1u << 9)
 #define GTA4L_TLMM_INTR_ENABLE 0x001u
-/* Level-low is the zero encoding: detection 0, polarity 0 (pinctrl-msm.c). */
-#define GTA4L_TLMM_INTR_LEVEL 0x000u
+/* SM6115 TLMM (pinctrl-sm6115.c): enable bit 0, status bit 0, polarity
+ * bit 1, 2-bit detection at bit 2, raw status at bit 4, KPSS target 3 at
+ * bit 5. Falling edge is detection 2 with the polarity bit set. Raw status
+ * latches an edge without forwarding it to the GIC, which is what poll-only
+ * mode needs. */
+#define GTA4L_TLMM_INTR_RAW_STATUS (1u << 4)
+#define GTA4L_TLMM_INTR_POLARITY_HIGH (1u << 1)
+#define GTA4L_TLMM_INTR_DETECT_FALLING (2u << 2)
 #define GTA4L_TLMM_INTR_TARGET_KPSS (3u << 5)
+#define GTA4L_TLMM_INTR_EDGE_FALLING \
+	(GTA4L_TLMM_INTR_RAW_STATUS | GTA4L_TLMM_INTR_DETECT_FALLING | \
+	GTA4L_TLMM_INTR_POLARITY_HIGH | GTA4L_TLMM_INTR_TARGET_KPSS)
 
 #define GTA4L_TOUCH_RESET_GPIO 31u
 #define GTA4L_TOUCH_IRQ_GPIO 80u
@@ -531,16 +540,29 @@ gta4l_himax_pins_init(void)
 	 * stage, because a TDDI reset can blank the panel. */
 }
 
-/* Only the opted-in interrupt path calls this; T1 polls and leaves the
- * GPIO 80 interrupt masked. Level-low is detection 0 and polarity 0, and
- * the status acknowledge for this TLMM is a zero write (intr_ack_high=0). */
+/* Only the opted-in interrupt path calls this; T1 polls and uses the latch.
+ * A falling edge matches the vendor and Arch drivers, which override the
+ * DT's level-low flag. The status acknowledge is a zero write
+ * (intr_ack_high=0). */
 static void
 gta4l_himax_irq_init(void)
 {
 	gta4l_himax_write32(gta4l_tlmm,
 	    GTA4L_TLMM_INTR_CFG(GTA4L_TOUCH_IRQ_GPIO),
-	    GTA4L_TLMM_INTR_ENABLE | GTA4L_TLMM_INTR_LEVEL |
-	    GTA4L_TLMM_INTR_TARGET_KPSS);
+	    GTA4L_TLMM_INTR_ENABLE | GTA4L_TLMM_INTR_EDGE_FALLING);
+	gta4l_himax_write32(gta4l_tlmm,
+	    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO), 0u);
+}
+
+/* Poll-only: latch each falling edge in the raw status bit without enabling
+ * forwarding to the GIC. The poller reads and clears the latch, so a pulse
+ * shorter than one poll period is not lost. */
+static void
+gta4l_himax_irq_latch_init(void)
+{
+	gta4l_himax_write32(gta4l_tlmm,
+	    GTA4L_TLMM_INTR_CFG(GTA4L_TOUCH_IRQ_GPIO),
+	    GTA4L_TLMM_INTR_EDGE_FALLING);
 	gta4l_himax_write32(gta4l_tlmm,
 	    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO), 0u);
 }
@@ -752,16 +774,52 @@ gta4l_himax_publish(const struct himax_event *event)
 	gta4l_himax.hid_reports++;
 }
 
+static int
+gta4l_himax_all_bytes(const uint8_t *raw, uint32_t len, uint8_t value)
+{
+	uint32_t index;
+
+	for (index = 0; index < len; index++) {
+		if (raw[index] != value) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+/* The vendor and Arch drivers treat these all-equal reports as exception
+ * events, not touches. */
+static int
+gta4l_himax_exception(const uint8_t *raw)
+{
+	return gta4l_himax_all_bytes(raw, HIMAX_TOUCH_INFO_LEN, 0xEBu) ||
+	    gta4l_himax_all_bytes(raw, HIMAX_TOUCH_INFO_LEN, 0xECu) ||
+	    gta4l_himax_all_bytes(raw, HIMAX_TOUCH_INFO_LEN, 0xEDu) ||
+	    gta4l_himax_all_bytes(raw, HIMAX_TOUCH_INFO_LEN, 0xEEu);
+}
+
 static void
-gta4l_himax_handle_packet(void)
+gta4l_himax_handle_packet(uint32_t fallback)
 {
 	struct himax_event event;
-	uint32_t elapsed;
 	int result;
 
 	result = himax_event_read(&gta4l_bus, gta4l_event,
 	    GTA4L_TOUCH_EVENT_MS);
+	gta4l_himax.read_count++;
 	if (result != HIMAX_OK) {
+		gta4l_himax.read_errors++;
+		return;
+	}
+	gta4l_himax.last_hdr =
+	    ((uint32_t)gta4l_event[HIMAX_POINT_CNT_POS] << 8) |
+	    gta4l_event[HIMAX_TOUCH_INFO_LEN - 1u];
+	if (gta4l_himax_all_bytes(gta4l_event, HIMAX_TOUCH_INFO_LEN, 0u)) {
+		gta4l_himax.zero_reports++;
+		return;
+	}
+	if (gta4l_himax_exception(gta4l_event)) {
+		gta4l_himax.exception_count++;
 		return;
 	}
 	result = himax_event_decode(gta4l_event, GTA4L_TOUCH_EVENT_MS,
@@ -771,6 +829,7 @@ gta4l_himax_handle_packet(void)
 		return;
 	}
 	if (result != HIMAX_OK) {
+		gta4l_himax.decode_errors++;
 		return;
 	}
 	if ((event.raw != 0x0Fu) && (event.raw != 0x00u)) {
@@ -779,9 +838,12 @@ gta4l_himax_handle_packet(void)
 		    GTA4L_TOUCH_EVENT_DRAIN);
 		return;
 	}
+	if (fallback != 0u) {
+		if (event.count != 0u) {
+			gta4l_himax.fallback_reports++;
+		}
+	}
 	gta4l_himax.event_count++;
-	elapsed = 0u;
-	(void)elapsed;
 	if (event.count != 0u) {
 		if (gta4l_himax.last_count == 0u) {
 			gta4l_himax.down_count++;
@@ -803,35 +865,60 @@ gta4l_himax_handle_packet(void)
 	}
 }
 
-static void
+/* Return 1 when a report was read, 0 when there was nothing to do. */
+static int
 gta4l_himax_events_service(void)
 {
-	uint32_t first;
+	uint32_t status;
+	uint32_t level;
+	uint32_t loops;
+	int serviced = 0;
 
 	if (__atomic_exchange_n(&gta4l_events_lock, 1u,
 	    __ATOMIC_ACQUIRE) != 0u) {
-		return;
+		return 0;
 	}
-	first = gta4l_himax_read32(gta4l_tlmm,
+	status = gta4l_himax_read32(gta4l_tlmm,
 	    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO));
-	if ((first & 1u) != 0u) {
+	if ((status & 1u) != 0u) {
+		gta4l_himax.edge_count++;
 		/* This TLMM acknowledges a status bit with a zero write. */
 		gta4l_himax_write32(gta4l_tlmm,
 		    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO), 0u);
 	}
-	/* The line is level-low while the controller has data. Read a
-	 * bounded number of packets per entry so a stuck line cannot spin
-	 * the interrupt forever. */
-	for (first = 0u; first < 4u; first++) {
-		uint32_t level = gta4l_himax_read32(gta4l_tlmm,
+	/* Bit 1 is the pad input; bit 0 is our output latch. The line is
+	 * active-low while the controller has data. */
+	level = gta4l_himax_read32(gta4l_tlmm,
+	    GTA4L_TLMM_IO(GTA4L_TOUCH_IRQ_GPIO));
+	if ((level & 2u) == 0u) {
+		gta4l_himax.low_samples++;
+	}
+	if (((status & 1u) == 0u) && ((level & 2u) != 0u)) {
+		__atomic_store_n(&gta4l_events_lock, 0u, __ATOMIC_RELEASE);
+		return 0;
+	}
+	/* Bounded so a stuck line cannot spin the poller. */
+	for (loops = 0u; loops < 4u; loops++) {
+		gta4l_himax_handle_packet(0u);
+		serviced = 1;
+		status = gta4l_himax_read32(gta4l_tlmm,
+		    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO));
+		if ((status & 1u) != 0u) {
+			gta4l_himax.edge_count++;
+			gta4l_himax_write32(gta4l_tlmm,
+			    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO),
+			    0u);
+			continue;
+		}
+		level = gta4l_himax_read32(gta4l_tlmm,
 		    GTA4L_TLMM_IO(GTA4L_TOUCH_IRQ_GPIO));
-
-		if ((level & 1u) != 0u) {
+		if ((level & 2u) != 0u) {
 			break;
 		}
-		gta4l_himax_handle_packet();
+		gta4l_himax.low_samples++;
 	}
 	__atomic_store_n(&gta4l_events_lock, 0u, __ATOMIC_RELEASE);
+	return serviced;
 }
 
 static void
@@ -839,22 +926,26 @@ gta4l_himax_irq(void *context)
 {
 	(void)context;
 	gta4l_himax.irq_count++;
-	gta4l_himax_events_service();
+	(void)gta4l_himax_events_service();
 }
 
 static void
 gta4l_himax_poll_thread(void *parameter, wait_result_t result)
 {
+	uint32_t idle = 0u;
+
 	(void)parameter;
 	(void)result;
 	while (gta4l_poll_run != 0u) {
-		uint32_t level = gta4l_himax_read32(gta4l_tlmm,
-		    GTA4L_TLMM_IO(GTA4L_TOUCH_IRQ_GPIO));
-
-		gta4l_himax.poll_count++;
-		if ((level & 1u) == 0u) {
-			gta4l_himax_events_service();
+		if (gta4l_himax_events_service() != 0) {
+			idle = 0u;
+		} else if (++idle >= 12u) {
+			/* ~96 ms with no latch and no low line: read once to
+			 * separate a missed INT from a silent controller. */
+			idle = 0u;
+			gta4l_himax_handle_packet(1u);
 		}
+		gta4l_himax.poll_count++;
 		IOSleep(GTA4L_TOUCH_POLL_MS);
 	}
 	thread_terminate(current_thread());
@@ -868,7 +959,8 @@ gta4l_himax_start_events(void)
 	kern_return_t started;
 	int result = 0;
 
-	/* Poll-only leaves the TLMM line and the GIC route untouched. */
+	/* Poll-only latches the falling edge in the TLMM raw status but never
+	 * forwards it to the GIC. */
 	if (gta4l_touch_poll == 0u) {
 		gta4l_himax_irq_init();
 		result = armcpu_spi_attach(GTA4L_TLMM_SUMMARY_INTID, 0,
@@ -880,6 +972,7 @@ gta4l_himax_start_events(void)
 		}
 	}
 	if (gta4l_touch_poll != 0u) {
+		gta4l_himax_irq_latch_init();
 		gta4l_poll_run = 1u;
 		started = kernel_thread_start(gta4l_himax_poll_thread, NULL,
 		    &gta4l_poll_thread);
@@ -1173,85 +1266,129 @@ gta4l_himax_report(char *out, size_t size)
 	if ((out == NULL) || (size == 0u)) {
 		return 0;
 	}
-	written = snprintf(out, size,
-	    "\ngta4l t1: st=%u/%d id=%02x%02x%02x%02x r=%u/%u m=%u/%u "
-	    "se=%u/%u rcg=%08x/%08x h=%x blob=%u mc=%08x cc=%08x/%08x "
-	    "tr=%u/%u fw=%04x/%04x/%02x irq=%u/%u poll=%u ev=%u dn=%u "
-	    "up=%u ck=%u raw=%u last=%u/%u/%u max=%u hid=%u/%u "
-	    "ci=%02x/%02x sm=%08x/%08x/%u gs=%08x/%08x/%u "
-	    "pin=%08x/%08x/%08x/%08x/%08x/%08x "
-	    "%08x/%08x/%08x/%08x/%08x/%08x lb=%u/%08x "
-	    "p0=%02x/%02x/%08x/%08x/%u p2=%02x/%02x/%08x/%08x/%u",
-	    (unsigned int)gta4l_himax.stage,
-	    (int)gta4l_himax.error,
-	    (unsigned int)gta4l_himax.id[0],
-	    (unsigned int)gta4l_himax.id[1],
-	    (unsigned int)gta4l_himax.id[2],
-	    (unsigned int)gta4l_himax.id[3],
-	    (unsigned int)gta4l_himax.reset_path,
-	    (unsigned int)gta4l_himax.panel_default,
-	    (unsigned int)gta4l_himax.spi_mode,
-	    (unsigned int)gta4l_himax.clock_hz,
-	    (unsigned int)gta4l_himax.se_proto,
-	    (unsigned int)gta4l_himax.se_fw_revision,
-	    (unsigned int)gta4l_himax.rcg_cfg,
-	    (unsigned int)gta4l_himax.rcg_cmd,
-	    (unsigned int)gta4l_himax.halt_mask,
-	    (unsigned int)gta4l_himax.blob_parts,
-	    (unsigned int)gta4l_himax.main_crc,
-	    (unsigned int)gta4l_himax.cfg_crc_sw,
-	    (unsigned int)gta4l_himax.cfg_crc_hw,
-	    (unsigned int)gta4l_himax.main_tries,
-	    (unsigned int)gta4l_himax.cfg_tries,
-	    (unsigned int)gta4l_himax.fw_version,
-	    (unsigned int)gta4l_himax.cid_version,
-	    (unsigned int)gta4l_himax.panel_version,
-	    (unsigned int)gta4l_himax.irq_attached,
-	    (unsigned int)gta4l_himax.irq_count,
-	    (unsigned int)gta4l_himax.poll_count,
-	    (unsigned int)gta4l_himax.event_count,
-	    (unsigned int)gta4l_himax.down_count,
-	    (unsigned int)gta4l_himax.up_count,
-	    (unsigned int)gta4l_himax.checksum_fail,
-	    (unsigned int)gta4l_himax.raw_events,
-	    (unsigned int)gta4l_himax.last_count,
-	    (unsigned int)gta4l_himax.last_x,
-	    (unsigned int)gta4l_himax.last_y,
-	    (unsigned int)gta4l_himax.max_id,
-	    (unsigned int)gta4l_himax.hid_requested,
-	    (unsigned int)gta4l_himax.hid_reports,
-	    (unsigned int)gta4l_bus.conti_readback,
-	    (unsigned int)gta4l_bus.incr4_readback,
-	    (unsigned int)gta4l_bus.safe_mode_first,
-	    (unsigned int)gta4l_bus.safe_mode_last,
-	    (unsigned int)gta4l_bus.safe_mode_tries,
-	    (unsigned int)gta4l_himax.geni_irq,
-	    (unsigned int)gta4l_himax.geni_status,
-	    (unsigned int)gta4l_himax.geni_snap,
-	    (unsigned int)gta4l_himax.pin_ctl[0],
-	    (unsigned int)gta4l_himax.pin_ctl[1],
-	    (unsigned int)gta4l_himax.pin_ctl[2],
-	    (unsigned int)gta4l_himax.pin_ctl[3],
-	    (unsigned int)gta4l_himax.pin_ctl[4],
-	    (unsigned int)gta4l_himax.pin_ctl[5],
-	    (unsigned int)gta4l_himax.pin_io[0],
-	    (unsigned int)gta4l_himax.pin_io[1],
-	    (unsigned int)gta4l_himax.pin_io[2],
-	    (unsigned int)gta4l_himax.pin_io[3],
-	    (unsigned int)gta4l_himax.pin_io[4],
-	    (unsigned int)gta4l_himax.pin_io[5],
-	    (unsigned int)gta4l_himax.loopback_ok,
-	    (unsigned int)gta4l_himax.loopback_rx,
-	    (unsigned int)gta4l_himax.attempt[0].conti,
-	    (unsigned int)gta4l_himax.attempt[0].incr4,
-	    (unsigned int)gta4l_himax.attempt[0].first,
-	    (unsigned int)gta4l_himax.attempt[0].last,
-	    (unsigned int)gta4l_himax.attempt[0].tries,
-	    (unsigned int)gta4l_himax.attempt[2].conti,
-	    (unsigned int)gta4l_himax.attempt[2].incr4,
-	    (unsigned int)gta4l_himax.attempt[2].first,
-	    (unsigned int)gta4l_himax.attempt[2].last,
-	    (unsigned int)gta4l_himax.attempt[2].tries);
+	if (gta4l_himax.stage >= GTA4L_HIMAX_STAGE_BLOB) {
+		/* Centre-area line so the touch result fits the panic screen.
+		 * The identify-only fields return automatically when a boot
+		 * fails before stage 7. */
+		written = snprintf(out, size,
+		    "\ngta4l t1: st=%u/%d id=%02x%02x%02x%02x "
+		    "fw=%04x/%04x/%02x cc=%08x/%08x "
+		    "poll=%u ev=%u dn=%u up=%u max=%u last=%u/%u/%u "
+		    "ck=%u raw=%u hid=%u/%u eg=%u lo=%u rd=%u re=%u de=%u "
+		    "z=%u x=%u hd=%04x fb=%u",
+		    (unsigned int)gta4l_himax.stage,
+		    (int)gta4l_himax.error,
+		    (unsigned int)gta4l_himax.id[0],
+		    (unsigned int)gta4l_himax.id[1],
+		    (unsigned int)gta4l_himax.id[2],
+		    (unsigned int)gta4l_himax.id[3],
+		    (unsigned int)gta4l_himax.fw_version,
+		    (unsigned int)gta4l_himax.cid_version,
+		    (unsigned int)gta4l_himax.panel_version,
+		    (unsigned int)gta4l_himax.cfg_crc_sw,
+		    (unsigned int)gta4l_himax.cfg_crc_hw,
+		    (unsigned int)gta4l_himax.poll_count,
+		    (unsigned int)gta4l_himax.event_count,
+		    (unsigned int)gta4l_himax.down_count,
+		    (unsigned int)gta4l_himax.up_count,
+		    (unsigned int)gta4l_himax.max_id,
+		    (unsigned int)gta4l_himax.last_count,
+		    (unsigned int)gta4l_himax.last_x,
+		    (unsigned int)gta4l_himax.last_y,
+		    (unsigned int)gta4l_himax.checksum_fail,
+		    (unsigned int)gta4l_himax.raw_events,
+		    (unsigned int)gta4l_himax.hid_requested,
+		    (unsigned int)gta4l_himax.hid_reports,
+		    (unsigned int)gta4l_himax.edge_count,
+		    (unsigned int)gta4l_himax.low_samples,
+		    (unsigned int)gta4l_himax.read_count,
+		    (unsigned int)gta4l_himax.read_errors,
+		    (unsigned int)gta4l_himax.decode_errors,
+		    (unsigned int)gta4l_himax.zero_reports,
+		    (unsigned int)gta4l_himax.exception_count,
+		    (unsigned int)gta4l_himax.last_hdr,
+		    (unsigned int)gta4l_himax.fallback_reports);
+	} else {
+		written = snprintf(out, size,
+		    "\ngta4l t1: st=%u/%d id=%02x%02x%02x%02x r=%u/%u m=%u/%u "
+		    "se=%u/%u rcg=%08x/%08x h=%x blob=%u mc=%08x cc=%08x/%08x "
+		    "tr=%u/%u fw=%04x/%04x/%02x irq=%u/%u poll=%u ev=%u dn=%u "
+		    "up=%u ck=%u raw=%u last=%u/%u/%u max=%u hid=%u/%u "
+		    "ci=%02x/%02x sm=%08x/%08x/%u gs=%08x/%08x/%u "
+		    "pin=%08x/%08x/%08x/%08x/%08x/%08x "
+		    "%08x/%08x/%08x/%08x/%08x/%08x lb=%u/%08x "
+		    "p0=%02x/%02x/%08x/%08x/%u p2=%02x/%02x/%08x/%08x/%u",
+		    (unsigned int)gta4l_himax.stage,
+		    (int)gta4l_himax.error,
+		    (unsigned int)gta4l_himax.id[0],
+		    (unsigned int)gta4l_himax.id[1],
+		    (unsigned int)gta4l_himax.id[2],
+		    (unsigned int)gta4l_himax.id[3],
+		    (unsigned int)gta4l_himax.reset_path,
+		    (unsigned int)gta4l_himax.panel_default,
+		    (unsigned int)gta4l_himax.spi_mode,
+		    (unsigned int)gta4l_himax.clock_hz,
+		    (unsigned int)gta4l_himax.se_proto,
+		    (unsigned int)gta4l_himax.se_fw_revision,
+		    (unsigned int)gta4l_himax.rcg_cfg,
+		    (unsigned int)gta4l_himax.rcg_cmd,
+		    (unsigned int)gta4l_himax.halt_mask,
+		    (unsigned int)gta4l_himax.blob_parts,
+		    (unsigned int)gta4l_himax.main_crc,
+		    (unsigned int)gta4l_himax.cfg_crc_sw,
+		    (unsigned int)gta4l_himax.cfg_crc_hw,
+		    (unsigned int)gta4l_himax.main_tries,
+		    (unsigned int)gta4l_himax.cfg_tries,
+		    (unsigned int)gta4l_himax.fw_version,
+		    (unsigned int)gta4l_himax.cid_version,
+		    (unsigned int)gta4l_himax.panel_version,
+		    (unsigned int)gta4l_himax.irq_attached,
+		    (unsigned int)gta4l_himax.irq_count,
+		    (unsigned int)gta4l_himax.poll_count,
+		    (unsigned int)gta4l_himax.event_count,
+		    (unsigned int)gta4l_himax.down_count,
+		    (unsigned int)gta4l_himax.up_count,
+		    (unsigned int)gta4l_himax.checksum_fail,
+		    (unsigned int)gta4l_himax.raw_events,
+		    (unsigned int)gta4l_himax.last_count,
+		    (unsigned int)gta4l_himax.last_x,
+		    (unsigned int)gta4l_himax.last_y,
+		    (unsigned int)gta4l_himax.max_id,
+		    (unsigned int)gta4l_himax.hid_requested,
+		    (unsigned int)gta4l_himax.hid_reports,
+		    (unsigned int)gta4l_bus.conti_readback,
+		    (unsigned int)gta4l_bus.incr4_readback,
+		    (unsigned int)gta4l_bus.safe_mode_first,
+		    (unsigned int)gta4l_bus.safe_mode_last,
+		    (unsigned int)gta4l_bus.safe_mode_tries,
+		    (unsigned int)gta4l_himax.geni_irq,
+		    (unsigned int)gta4l_himax.geni_status,
+		    (unsigned int)gta4l_himax.geni_snap,
+		    (unsigned int)gta4l_himax.pin_ctl[0],
+		    (unsigned int)gta4l_himax.pin_ctl[1],
+		    (unsigned int)gta4l_himax.pin_ctl[2],
+		    (unsigned int)gta4l_himax.pin_ctl[3],
+		    (unsigned int)gta4l_himax.pin_ctl[4],
+		    (unsigned int)gta4l_himax.pin_ctl[5],
+		    (unsigned int)gta4l_himax.pin_io[0],
+		    (unsigned int)gta4l_himax.pin_io[1],
+		    (unsigned int)gta4l_himax.pin_io[2],
+		    (unsigned int)gta4l_himax.pin_io[3],
+		    (unsigned int)gta4l_himax.pin_io[4],
+		    (unsigned int)gta4l_himax.pin_io[5],
+		    (unsigned int)gta4l_himax.loopback_ok,
+		    (unsigned int)gta4l_himax.loopback_rx,
+		    (unsigned int)gta4l_himax.attempt[0].conti,
+		    (unsigned int)gta4l_himax.attempt[0].incr4,
+		    (unsigned int)gta4l_himax.attempt[0].first,
+		    (unsigned int)gta4l_himax.attempt[0].last,
+		    (unsigned int)gta4l_himax.attempt[0].tries,
+		    (unsigned int)gta4l_himax.attempt[2].conti,
+		    (unsigned int)gta4l_himax.attempt[2].incr4,
+		    (unsigned int)gta4l_himax.attempt[2].first,
+		    (unsigned int)gta4l_himax.attempt[2].last,
+		    (unsigned int)gta4l_himax.attempt[2].tries);
+	}
 	if (written < 0) {
 		return 0;
 	}
