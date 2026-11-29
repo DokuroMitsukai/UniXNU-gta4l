@@ -1,7 +1,7 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b, T1c, T1d, T1e and T1f are consumed. T1g is written once
-to p69 and its single boot is pending, started by the owner.** T1c passed the clock gate and GENI setup but stopped at
+Status: **T1, T1b, T1c, T1d, T1e, T1f and T1g are consumed. T1h is being
+built and has no image yet.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -645,3 +645,42 @@ unmounted, no backup files.
   again, and do not boot T1g twice.**
 
 Report: `out/gta4l/t1g-touch-owner-read-evidence/flash-record.json`.
+
+## T1g boot result (2026-11-29): events decoded; one IO bit still wrong
+
+The owner booted T1g once and performed the routine. The Lock Screen
+appeared (first retired frame 349 s), storage stayed clean, and the 480 s
+deadline panic fired. T1g is consumed; do not boot it again.
+
+```
+gta4l t1: st=11/0 id=002e1083 fw=8403/3307/34 cc=eabe6523/eabe6523
+poll=44955 ev=236 dn=13 up=13 max=3 last=0/386/912 ck=8 raw=0 hid=0/0
+eg=240 lo=224752 rd=179820 re=0 de=0 z=179576 x=0 hd=0000 fb=0
+```
+
+- The edge latch and the event path work: 236 valid events, 13 down and 13
+  up transitions, `max=3`, `eg=240` close to `ev`, and no read, decode or
+  exception errors. `fb=0`, so the fallback was never needed.
+- 13 downs/ups for 10 touch sequences is three extra transitions, and
+  `max=3` is one finger more than the two-finger taps. Eight checksum
+  failures (`ck=8`) also appeared.
+- `lo=224752` (~5 per poll) and `rd=179820` (~4 per poll) show the level test
+  was wrong: SM6115 `pinctrl-sm6115.c` has `in_bit = 0` and `out_bit = 1`
+  (the opposite of the T1g comment). The service therefore saw "low" on
+  every pass and read four reports each time; almost every read was zero
+  (`z=179576`). The extra reads can tear a report while the controller is
+  updating it, which explains the checksum failures and probably the extra
+  transitions.
+
+## T1h: use the pad input bit (2026-11-29)
+
+One change: the level test uses IO bit 0 (`in_bit`) instead of bit 1
+(`out_bit`). Idle passes then do no read, each latched edge reads one report,
+and `lo=` becomes meaningful. Everything else is unchanged: edge latch, the
+counters, the fallback, the compact success line, mode 3, HID off, deadline
+480 and the fixed routine.
+
+Expected T1h: `rd` close to `ev`, `z` small, `ck` at or near zero, `dn` and
+`up` close to the number of contact sequences, `max=2`. If the checksum
+failures persist with one read per edge, the next step is a single retry of a
+bad report before counting it.

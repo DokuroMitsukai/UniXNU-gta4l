@@ -886,14 +886,14 @@ gta4l_himax_events_service(void)
 		gta4l_himax_write32(gta4l_tlmm,
 		    GTA4L_TLMM_INTR_STATUS(GTA4L_TOUCH_IRQ_GPIO), 0u);
 	}
-	/* Bit 1 is the pad input; bit 0 is our output latch. The line is
-	 * active-low while the controller has data. */
+	/* SM6115 TLMM IO: bit 0 is the pad input, bit 1 the output latch
+	 * (pinctrl-sm6115.c in_bit 0, out_bit 1). The line is active-low. */
 	level = gta4l_himax_read32(gta4l_tlmm,
 	    GTA4L_TLMM_IO(GTA4L_TOUCH_IRQ_GPIO));
-	if ((level & 2u) == 0u) {
+	if ((level & 1u) == 0u) {
 		gta4l_himax.low_samples++;
 	}
-	if (((status & 1u) == 0u) && ((level & 2u) != 0u)) {
+	if (((status & 1u) == 0u) && ((level & 1u) != 0u)) {
 		__atomic_store_n(&gta4l_events_lock, 0u, __ATOMIC_RELEASE);
 		return 0;
 	}
@@ -912,7 +912,7 @@ gta4l_himax_events_service(void)
 		}
 		level = gta4l_himax_read32(gta4l_tlmm,
 		    GTA4L_TLMM_IO(GTA4L_TOUCH_IRQ_GPIO));
-		if ((level & 2u) != 0u) {
+		if ((level & 1u) != 0u) {
 			break;
 		}
 		gta4l_himax.low_samples++;

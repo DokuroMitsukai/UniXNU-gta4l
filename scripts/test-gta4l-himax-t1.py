@@ -63,7 +63,7 @@ NEEDLES = [
     ('tlmm-qup', 'glue', 'GTA4L_TLMM_CTL_MUX_QUP0'),
     ('tlmm-irq', 'glue', 'GTA4L_TLMM_INTR_EDGE_FALLING'),
     ('irq-latch', 'glue', 'gta4l_himax_irq_latch_init();'),
-    ('event-edge-input', 'glue', '(level & 2u)'),
+    ('event-edge-input', 'glue', '(level & 1u)'),
     ('event-read-error', 'glue', 'gta4l_himax.read_errors++;'),
     ('event-zero', 'glue', 'gta4l_himax.zero_reports++;'),
     ('event-exception', 'glue', 'gta4l_himax.exception_count++;'),
@@ -375,7 +375,7 @@ def structural(texts):
         bad.append('latch-not-edge')
     service = glue[glue.find('gta4l_himax_events_service(void)'):]
     service = service[:service.find('\n}\n')]
-    if '(level & 2u)' not in service or '(level & 1u)' in service:
+    if '(level & 1u)' not in service or '(level & 2u)' in service:
         bad.append('event-wrong-input-bit')
     if 'idle >= 12u' not in glue:
         bad.append('event-fallback-missing')
@@ -526,7 +526,7 @@ def main():
          'capture_attempt(0u);\n\tif (result != HIMAX_OK) {\n'
          '\t\treturn result;\n\t}\n\tif (result == HIMAX_OK) {'),
         ('event-output-bit', 'glue',
-         'if ((level & 2u) != 0u) {', 'if ((level & 1u) != 0u) {'),
+         'if ((level & 1u) != 0u) {', 'if ((level & 2u) != 0u) {'),
         ('compact-always', 'glue',
          'if (gta4l_himax.stage >= GTA4L_HIMAX_STAGE_BLOB) {',
          'if (1) {'),
