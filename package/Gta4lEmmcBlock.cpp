@@ -12574,6 +12574,8 @@ Gta4lEmmcBlock::runScratch(void)
 	uint32_t fed = 0u;
 	uint32_t c13a = 0u;
 	uint32_t c13t = 0u;
+	uint32_t t13a = 0u;
+	uint32_t t13t = 0u;
 	uint32_t sok = 0u;
 	uint32_t flba = 0u;
 	int ferr = 0;
@@ -12667,6 +12669,8 @@ Gta4lEmmcBlock::runScratch(void)
 	for (sector = 0u; sector < 8u; sector++) {
 		wr = gta4l_emmc_write_sector(&host, (uint32_t)(lba + sector),
 		    pattern + sector * GTA4L_EMMC_BLOCK_BYTES);
+		t13a += host.cmd13_attempts;
+		t13t += host.cmd13_timeouts;
 		if (wr != GTA4L_EMMC_OK) {
 			stage = 10u;
 			rc = 1u;
@@ -12703,6 +12707,8 @@ Gta4lEmmcBlock::runScratch(void)
 	for (sector = 0u; sector < 8u; sector++) {
 		wr = gta4l_emmc_write_sector(&host, (uint32_t)(lba + sector),
 		    original + sector * GTA4L_EMMC_BLOCK_BYTES);
+		t13a += host.cmd13_attempts;
+		t13t += host.cmd13_timeouts;
 		if (wr != GTA4L_EMMC_OK) {
 			stage = 13u;
 			rc = 1u;
@@ -12770,10 +12776,11 @@ unlock:
 	IOLockUnlock(gate);
 done:
 	panic("GTA4L-EMMC SCRATCH: rc=%u st=%u ph=%u fed=%u c13a=%u c13t=%u "
-	    "lba=0x%x sok=%u flba=0x%x err=%d r1=0x%x ps=0x%x ni=0x%x "
-	    "ei=0x%x pw=%u pr=%u rw=%u rr=%u gd=%u cc=%u", rc, stage, ph,
-	    fed, c13a, c13t, (unsigned)lba, sok, flba, ferr, fr1, fpresent,
-	    fnormal, ferror, pw, pr, rw, rr, gd, cc);
+	    "t13a=%u t13t=%u lba=0x%x sok=%u flba=0x%x err=%d r1=0x%x "
+	    "ps=0x%x ni=0x%x ei=0x%x pw=%u pr=%u rw=%u rr=%u gd=%u cc=%u",
+	    rc, stage, ph, fed, c13a, c13t, t13a, t13t, (unsigned)lba, sok,
+	    flba, ferr, fr1, fpresent, fnormal, ferror, pw, pr, rw, rr, gd,
+	    cc);
 }
 
 extern "C" unsigned

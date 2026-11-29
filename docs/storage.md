@@ -109,13 +109,15 @@ all eight sectors with distinct contents, writes the pattern, verifies it,
 restores the saved page, verifies it again, and checks the neighbouring pages.
 The page is in the unused userdata gap beyond the padded root image and below
 the fixed store. The result is a `GTA4L-EMMC SCRATCH: rc=... st=... ph=...
-fed=... lba=... sok=... flba=... err=... r1=... ps=... ni=... ei=...
-pw=... pr=... rw=... rr=... gd=... cc=...` panic. `sok` counts writes that
-returned a clean R1 and transfer completion, `flba` is the first failed
-sector, `ph` is the failed phase (0 command, 1 buffer feed, 2 completion wait,
-3 card-status wait), `fed` is the number of buffer words queued for that
-sector, and `err`/`r1`/`ps`/`ni`/`ei` are the mapped result and raw
-card/host status. A failed write may
+fed=... c13a=... c13t=... t13a=... t13t=... lba=... sok=... flba=...
+err=... r1=... ps=... ni=... ei=... pw=... pr=... rw=... rr=... gd=...
+cc=...` panic. `sok` counts writes that returned a clean R1 and transfer
+completion, `flba` is the first failed sector, `ph` is the failed phase
+(0 command, 1 buffer feed, 2 completion wait, 3 card-status wait), `fed` is
+the number of buffer words queued for that sector, `c13a`/`c13t` are the
+failed write's CMD13 attempts and command timeouts, `t13a`/`t13t` are the
+same totals across the whole scratch run, and `err`/`r1`/`ps`/`ni`/`ei` are
+the mapped result and raw card/host status. A failed write may
 still have reached media; the close-out read, not the panic, decides. Any
 reported failure stops the run; no automatic repair.
 
