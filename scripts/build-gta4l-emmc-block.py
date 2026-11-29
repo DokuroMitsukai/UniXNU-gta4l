@@ -92,6 +92,12 @@ SOURCES = [
         'record': POLICY_RECORD,
     },
     {
+        'source': DEVICE / 'Gta4lEmmcStore.c',
+        'header': DEVICE / 'Gta4lEmmcStore.h',
+        'object': OUT / 'Gta4lEmmcStore.o',
+        'record': POLICY_RECORD,
+    },
+    {
         'source': DEVICE / 'Gta4lEmmcBlock.cpp',
         'header': DEVICE / 'Gta4lEmmcBlock.h',
         'object': OUT / 'Gta4lEmmcBlockCpp.o',
