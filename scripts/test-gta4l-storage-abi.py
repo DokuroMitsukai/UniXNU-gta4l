@@ -108,7 +108,7 @@ def main() -> int:
             service_key in base.get("memory", {}),
             "base snapshot is missing the live metaclass memory")
 
-    with tempfile.TemporaryDirectory(prefix="storage-abi-test-", dir="/tmp/opencode") as raw:
+    with tempfile.TemporaryDirectory(prefix="storage-abi-test-") as raw:
         work = Path(raw)
         positive = work / "positive.json"
         result = run_audit(SNAPSHOT, KERNEL, PLAN, DERIVE, expect_pc, positive, work)

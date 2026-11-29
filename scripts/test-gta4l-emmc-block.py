@@ -3815,8 +3815,7 @@ def main():
         return 0
     check_source()
     check_build_contract()
-    with tempfile.TemporaryDirectory(prefix='gta4l-emmc-block-',
-                                     dir='/tmp/opencode') as raw:
+    with tempfile.TemporaryDirectory(prefix='gta4l-emmc-block-') as raw:
         temp = Path(raw)
         run, built = compile_and_run(compiler, CORE, temp / 'block-test')
         assert run is not None, \

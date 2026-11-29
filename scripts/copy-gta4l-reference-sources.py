@@ -13,8 +13,8 @@ All named subtrees are required by default. Use --allow-missing only when a
 record explicitly says a subtree is unavailable.
 
 Usage:
-    python3.11 scripts/copy-gta4l-reference-sources.py
-    python3.11 scripts/copy-gta4l-reference-sources.py --check
+    python3 scripts/copy-gta4l-reference-sources.py --source CACHE_DIR
+    python3 scripts/copy-gta4l-reference-sources.py --source CACHE_DIR --check
 """
 import argparse
 import hashlib
@@ -24,7 +24,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SOURCE = Path('/tmp/opencode')
 DEFAULT_DEST = ROOT / 'out' / 'gta4l' / 'reference-sources'
 SUBTREES = (
     'linux-pin',
@@ -159,7 +158,8 @@ def check(dest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', type=Path, default=DEFAULT_SOURCE)
+    parser.add_argument('--source', type=Path, required=True,
+                        help='directory that holds the unpacked reference trees')
     parser.add_argument('--dest', type=Path, default=DEFAULT_DEST)
     parser.add_argument('--allow-missing', action='store_true')
     parser.add_argument('--check', action='store_true')

@@ -6,7 +6,7 @@ Each rung keeps its own predicate script. This dispatcher selects the script
 for the rung's report mode so the closing checklist, records and host tests
 name one command:
 
-    python3.11 scripts/check-gta4l-emmc-evidence.py --mode widthpub \\
+    python3 scripts/check-gta4l-emmc-evidence.py --mode widthpub \\
         --image out/gta4l/boot.img --report out/gta4l/report.txt
 
 Arguments after --mode are passed through unchanged, including --self-test.

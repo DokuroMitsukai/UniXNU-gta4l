@@ -9,7 +9,7 @@ every join with its source line numbers, and leaves every other line
 unchanged. It never inserts, removes or normalises a value: a suspicious
 value or token is reported, not repaired.
 
-    python3.11 scripts/normalize-gta4l-report.py \\
+    python3 scripts/normalize-gta4l-report.py \\
         --input out/gta4l/report-raw.txt \\
         --output out/gta4l/report-normalized.txt \\
         --log out/gta4l/report-joins.log --width 80

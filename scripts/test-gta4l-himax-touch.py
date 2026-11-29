@@ -164,8 +164,7 @@ def main():
     if not compiler:
         print('SKIP: no C compiler on PATH')
         return 0
-    with tempfile.TemporaryDirectory(prefix='gta4l-himax-',
-                                     dir='/tmp/opencode') as raw:
+    with tempfile.TemporaryDirectory(prefix='gta4l-himax-') as raw:
         temp = Path(raw)
         binary = temp / 'himax-harness'
         compile_harness(compiler, PROTOCOL, binary)

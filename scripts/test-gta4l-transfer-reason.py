@@ -222,8 +222,7 @@ def main():
             's=%llx' in probe_text,
             'guard summary does not print the exact geometry')
 
-    with tempfile.TemporaryDirectory(prefix='gta4l-transfer-reason-',
-                                     dir='/tmp/opencode') as directory:
+    with tempfile.TemporaryDirectory(prefix='gta4l-transfer-reason-') as directory:
         work = Path(directory)
         source = work / 'harness.c'
         binary = work / 'harness'

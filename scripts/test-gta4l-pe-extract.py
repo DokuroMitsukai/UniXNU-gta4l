@@ -12,6 +12,7 @@ import hashlib
 import json
 import stat
 import struct
+import os
 import subprocess
 import sys
 import tempfile
@@ -19,8 +20,9 @@ import zipfile
 from pathlib import Path
 
 EXTRACTOR = Path(__file__).resolve().with_name('extract-gta4l-pe-artifact.py')
-REAL = Path('/tmp/opencode/pe-artifact/'
-            'PixelExperience_Plus_gta4l-11.0-20261007-1420-UNOFFICIAL.zip')
+# Optional: the real release archive, for the pinned end-to-end check.
+REAL = (Path(os.environ['GTA4L_PE_ARCHIVE']) if os.environ.get('GTA4L_PE_ARCHIVE')
+        else None)
 FDT_MAGIC = 0xd00dfeed
 DTBO_MAGIC = 0xd7b7ab1e
 
@@ -277,7 +279,7 @@ def main():
 
         print('PASS malformed and adversarial archives are rejected')
 
-    if REAL.is_file():
+    if REAL is not None and REAL.is_file():
         with tempfile.TemporaryDirectory(prefix='gta4l-pe-real-') as name:
             output = Path(name) / 'release'
             result = run(['--archive', REAL, '--output', output, '--pinned'])
