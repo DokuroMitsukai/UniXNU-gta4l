@@ -1,7 +1,7 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b, T1c, T1d and T1e are consumed. T1f is built and
-preflighted 27/27; one owner-approved BOOT-only write is pending.** T1c passed the clock gate and GENI setup but stopped at
+Status: **T1, T1b, T1c, T1d and T1e are consumed. T1f is written once to
+p69 and its single boot is pending, started by the owner.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -534,3 +534,21 @@ buffer.
 
 Result: `out/gta4l/t1f-touch-owner-read-evidence/t1f-image-result.json`;
 qualification logs: `out/gta4l/t1f-touch-host-qualification-20261129/`.
+
+## T1f device write (2026-11-29)
+
+Owner-approved BOOT-only write. Battery 100% (full), TWRP 3.7.1, userdata
+unmounted, no backup files.
+
+- Read-only T1e close-out matched full p69 `39b7a019…`, image `e6af0d10…`,
+  first 4 KiB `b2c147d6…`, boundaries, RECOVERY/EFS/sec_efs, userdata
+  manifest and both vroots.
+- 20,920 blocks written and read back: image `035bd613…`, first 4 KiB
+  `ed5af655…`, last image block `0c78f1b7…`, full p69 `48260df2…` (the
+  predicted image plus the unchanged tail), protected partitions, manifest
+  and both vroots unchanged.
+- Staging removed. **Not booted. The owner starts the single T1f boot; the
+  agent never reboots the tablet. Do not boot T1, T1b, T1c, T1d or T1e
+  again, and do not boot T1f twice.**
+
+Report: `out/gta4l/t1f-touch-owner-read-evidence/flash-record.json`.
