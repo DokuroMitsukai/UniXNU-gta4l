@@ -106,6 +106,18 @@ the ramdisk. Make a baseline once with `./unixnu build payload` and
 for BOOT, so the baseline itself is never flashed. The current baseline
 carries firmware `1e8a3132…` and DTB `dc4c719d…`.
 
+## 5a. Firmware artifacts and build paths
+
+The firmware links each module's PDB path into its PE debug data, so an FD
+built in a personal checkout carries that checkout's absolute path and is
+printed by the panic screen. Build the firmware somewhere neutral before
+sharing the volume: a container whose workspace is `/src` (or any path with
+no user or host component) produces an FD with no personal path. A build in
+`/src` with the published sources produced 86 modules, byte-identical
+`SdccDxe` (4084bbc7), `PmicDxe` (db541f63) and `SPMI` (50be2e1a) modules, and
+no home, `/run/media` or user name anywhere in the file. Only debug data
+differs from a build at another path.
+
 ## 6. Diagnostic image
 
 ### Per-installation inputs
