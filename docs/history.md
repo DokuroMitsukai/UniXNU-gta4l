@@ -69,3 +69,28 @@ byte-identical to `336d6ae7…`, so this image tests the new firmware volume.
 
 All 29 host preflight gates passed. The firmware volume was not booted when
 this entry was written.
+
+## T4 handoff failure and T5 recovery
+
+T4 (BOOT `d2244c2c…`) crashed at handoff with a synchronous exception and a
+recursive CPU dump. The firmware volume inside T4 and T3b is byte-identical
+(`42f900a3…`), so the firmware was not the cause. The difference was the
+merged upstream `scripts/patch-xnu-entry-probe.py`: its stage-2 paint square
+reuses the cave the board panic screen needs, and the payload kernel jumped
+into corrupted code.
+
+T5 restores the device-neutral patch script. Its patched payload kernel
+(`13fd3502…`) is byte-identical to the one that booted successfully before the
+upstream sync.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Kernel | `336d6ae7…` |
+| Patched payload kernel | `13fd3502…` |
+| BOOT (85,688,320 bytes) | `b395e477fb354c9d33fcd97656582c9c3b9f471d680c4f42c464fd6948712d85` |
+| Full BOOT partition after write | `c904159ce607080f8e9a4c2b4c7702a15da4a253d850cf4bcb11d327a6fe31b2` |
+
+One approved BOOT-only write passed full readback; protected partitions and
+the iPadOS userdata objects were unchanged. The owner booted it once and
+reported it boots perfectly. T5 is consumed.
+
