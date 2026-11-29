@@ -1,8 +1,8 @@
 # T1: Himax HX83102E touch bring-up
 
 Status: **T1, T1b, T1c, T1d, T1e, T1f, T1g and T1h are consumed. T2 booted
-and touch works. T3a (the same HID plus `gta4l-cpufreq=1`) is built and
-preflighted 29/29; no device write yet.** T1c passed the clock gate and GENI setup but stopped at
+and touch works. T3a (the same HID plus `gta4l-cpufreq=1`) is written once
+to p69 and its single boot is pending.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -808,3 +808,22 @@ its 300 MHz floor. T3a is payload-only and adds the S5z36 frequency lever:
 | Arguments | T2 args plus `gta4l-cpufreq=1`; still no `gta4l-deadline` |
 
 No device write has been made.
+
+## T3a device write (2026-11-29)
+
+Owner-approved BOOT-only write. Battery 90%, TWRP 3.7.1, userdata unmounted,
+no backup files.
+
+- Read-only T2 close-out matched full p69 `1886bfd2…`, image `67a7d6d5…`,
+  first 4 KiB `a867dce3…`, boundaries, RECOVERY/EFS/sec_efs, userdata
+  manifest and both vroots.
+- 20,920 blocks written and read back: image `12983f9f…`, first 4 KiB
+  `76299cd8…`, last image block `0c78f1b7…`, full p69 `ca78c6f5…` (the
+  predicted image plus the unchanged tail), protected partitions, manifest
+  and both vroots unchanged.
+- Staging removed. **Not booted. The owner starts the single T3a boot. This
+  image has no deadline panic; compare responsiveness with T2 and retry
+  multi-touch. Do not boot T1 through T1h again, and do not boot T2 or T3a
+  twice.**
+
+Report: `out/gta4l/t3-touch-owner-read-evidence/flash-record.json`.
