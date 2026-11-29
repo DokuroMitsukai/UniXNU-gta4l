@@ -58,6 +58,42 @@ ado shell 'sha256sum /vendor/firmware/*' > touch-fw/vendor-sha256.txt 2>/dev/nul
 `adb shell 'sha256sum /vendor/firmware/*' > touch-fw/vendor-sha256.txt` by
 itself after the loop.)
 
+## Windows
+
+`adb` works the same; only the shell syntax changes. Install the Android
+platform-tools (Google's zip is enough, no Android Studio) and open PowerShell
+in that folder.
+
+```powershell
+.\adb.exe devices
+.\adb.exe shell getprop ro.product.device
+.\adb.exe shell "cat /proc/cmdline" | Select-String msm_drm
+.\adb.exe shell "for f in /vendor/firmware/Himax_firmware_*.bin /vendor/firmware/novatek_ts_fw_*.bin /vendor/firmware/focal_ts_fw_*.bin; do [ -f \"`$f\" ] && sha256sum \"`$f\"; done"
+```
+
+Save that output first. Then copy the files. The loop above runs inside the
+tablet's own shell, so no PowerShell quoting tricks are needed for the glob:
+
+```powershell
+New-Item -ItemType Directory -Force touch-fw | Out-Null
+$files = .\adb.exe shell "ls /vendor/firmware" | ForEach-Object { $_.Trim() } |
+         Where-Object { $_ -match '^(Himax_firmware_|novatek_ts_fw_|focal_ts_fw_)' }
+foreach ($f in $files) { .\adb.exe pull "/vendor/firmware/$f" "touch-fw/$f" }
+```
+
+Verify what arrived, then zip it:
+
+```powershell
+Get-ChildItem touch-fw | ForEach-Object {
+  "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+} | Set-Content touch-fw\SHA256SUMS.txt
+Compress-Archive -Path touch-fw -DestinationPath gta4l-touch-fw.zip -Force
+```
+
+Send `gta4l-touch-fw.zip` and the `msm_drm` line. On Windows 10/11 the tablet
+normally appears without extra drivers; if `adb devices` stays empty, install
+the Samsung USB driver or use a Linux/macOS machine instead of fighting it.
+
 ## 5. Send back
 
 ```sh
