@@ -137,6 +137,14 @@ A third scratch run confirmed the distinction: four sectors persisted, while
 the fourth write's CMD13 timed out (`ph=3`, `err=-7`). The fourth sector matched
 the intended pattern exactly; only the status command was lost.
 
+The follow-up candidate passed the whole round trip on hardware: eight pattern
+writes and eight restore writes returned success (`sok=16`), and the
+independent TWRP close-out found the page and both guard pages zero with BOOT,
+RECOVERY, EFS, sec_efs and both vroots unchanged. The status retry recovered
+three CMD13 timeouts (`t13a=19`, `t13t=3`) without replaying CMD24. This
+qualifies the one-page transport only; persistent Data, 4 KiB atomicity and
+power-loss durability remain open.
+
 Multi-block CMD25, discard, partition switching and DMA writes remain out of
 scope.
 
