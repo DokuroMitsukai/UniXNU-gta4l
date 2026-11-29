@@ -6,11 +6,11 @@ image of the bring-up; keep them.
 
 ## Rules
 
-1. **TWRP stays on RECOVERY.** Never write RECOVERY, EFS, sec_efs (CPEFS)
-   or any partition other than BOOT. The only exception is the one-time
-   iPadOS installation to userdata described below. Take and verify an
-   EFS/CPEFS backup (or at least a read-only SHA-256 of both) before the
-   first write to a unit.
+1. **TWRP stays on RECOVERY.** Never write RECOVERY, EFS or sec_efs (CPEFS).
+   Every device write needs the owner's explicit approval for the target
+   partition and image hash. Existing installations get BOOT-only updates.
+   For this handoff, check protected partitions with read-only hashes; do
+   not create backup files. A new installation is separate work.
 2. **Preflight first.** Only an image whose `check-gta4l-preflash.py` report
    passes every gate and names the image's BOOT and kernel SHA-256 may be
    written (see [building.md](building.md#payload-image-and-preflight)).
@@ -40,9 +40,9 @@ is a RAM seed inside the payload, so nothing persists across boots.
    `$OUT/userdata/userdata-root.img` and `userdata-root.json`. With the
    current policies it is 9,455,947,776 bytes; the userdata partition is
    31,268,536,320 bytes (LBA `0xe7fc00`–`0x3a3dfde`, 512-byte sectors).
-2. Back up anything on the tablet. **Writing the image erases Android's
-   userdata.** It needs the owner's explicit approval and the EFS/CPEFS backup
-   from rule 1.
+2. **Writing the image replaces Android's userdata.** Stop unless the owner
+   has explicitly approved the separate userdata installation and the
+   repository's recovery and EFS/CPEFS requirements are satisfied.
 3. In TWRP, unmount userdata, push the image and compare its SHA-256 on the
    device, then write it to the start of `/dev/block/by-name/userdata` with
    `dd bs=4096 conv=fsync` and `sync`.
@@ -89,5 +89,5 @@ fault occurs; photograph it in full. The touch line is described in
 deadline and is judged by the screen: SpringBoard appears about six minutes
 after power-on.
 
-To return to Android or TWRP, write a stock or earlier BOOT image with the
-same procedure; RECOVERY was never touched.
+TWRP remains on RECOVERY. Returning to Android is a separate owner-approved
+recovery operation; do not reuse a consumed diagnostic image.

@@ -28,9 +28,10 @@ tag `archive/bringup-history-20261129`.
 
 ## Checkouts
 
-Clone the four repositories side by side; every gta4l input comes from the
-[gta4lunix](https://github.com/gta4lunix) organization or from upstream
-UniXNU:
+The table shows the intended team checkout layout. The component and build
+repositories must be published before these instructions work from GitHub
+alone. So far, relocated builds have used local mirrors and staged inputs.
+Keep the checkouts side by side:
 
 | Directory | Repository | Branch |
 | --- | --- | --- |
