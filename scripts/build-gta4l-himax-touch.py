@@ -47,13 +47,20 @@ FIRMWARE_BYTES = 131072
 # Vendor panel order (himax_panel_info[] in the stock driver); the board name
 # matches a substring of the bootloader panel string.
 PANELS = [
-    ('inx_fhd', None, 0),
-    ('txd_inx', None, 0),
-    ('hlt_auo', None, 0),
-    ('txd_auo_al', None, 0),
-    ('txd_auo', None, 0),
-    ('lide_hsd', None, 0),
-    ('tianma_tianma', None, 0),
+    ('inx_fhd',
+     'a2c9fd849a2ea795125680a3733bf59c52ced5b370fc0c00e01798059b1bacbb', 0),
+    ('txd_inx',
+     'b2c4d21a5ac261a8e0a17454f4d80ccc0a3456af143ff25741bcb3469b7d6540', 0),
+    ('hlt_auo',
+     '77628173f4253282aec3b30852286543363852798e19df6fbc7409e5e026663f', 0),
+    ('txd_auo_al',
+     '84b50c769a091519bb2976fea8ba3f7dc9d1e8067fe5cdbe2c8a53f9f227b6b7', 0),
+    ('txd_auo',
+     '70213129c0d8a5bf6af232be498eca9571f2452fcd755bfbd1aa29b0553c6cbd', 0),
+    ('lide_hsd',
+     '6eeb8c06ee2dd0dae638d997bca497cc549e918b603e8240b844283142657437', 0),
+    ('tianma_tianma',
+     'eee81eb80177613306e569195f377270015facf4b89e7e3c16ab402167a3e9cf', 0),
     ('djn_jdi',
      'bb4ae5973d32dfffa26506aac0f415e457a4daa3a21eb49da7f6339e9975d286', 1),
 ]
