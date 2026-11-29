@@ -12348,19 +12348,25 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 		return 0;
 	}
 	if (mode >= 2u) {
-		uint8_t header[GTA4L_EMMC_BLOCK_BYTES];
+		uint8_t header[GTA4L_EMMC_STORE_BLOCK_BYTES];
+		uint32_t hindex;
 		int headerState;
 
-		if (gta4l_emmc_read_block(&host, storePlan.first_lba,
-		    header) != GTA4L_EMMC_OK) {
-			if (why != nullptr) {
-				*why = "header read";
+		for (hindex = 0u;
+		    hindex < GTA4L_EMMC_STORE_SECTORS_PER_BLOCK; hindex++) {
+			if (gta4l_emmc_read_block(&host,
+			    storePlan.first_lba + hindex,
+			    header + hindex * GTA4L_EMMC_STORE_SECTOR_BYTES) !=
+			    GTA4L_EMMC_OK) {
+				if (why != nullptr) {
+					*why = "header read";
+				}
+				IOLockUnlock(gate);
+				return 0;
 			}
-			IOLockUnlock(gate);
-			return 0;
 		}
-		headerState = gta4l_emmc_store_header_state(header, pages,
-		    native_ram_block_seed_sha256);
+		headerState = gta4l_emmc_store_header_state(header,
+		    sizeof(header), pages, native_ram_block_seed_sha256);
 		if (!gta4l_emmc_store_mode_allows(mode, headerState)) {
 			if (why != nullptr) {
 				if (headerState ==
@@ -12369,6 +12375,9 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 				} else if (headerState ==
 				    GTA4L_EMMC_STORE_HEADER_OTHER_SEED) {
 					*why = "other seed";
+				} else if (headerState ==
+				    GTA4L_EMMC_STORE_HEADER_FOREIGN) {
+					*why = "foreign metadata";
 				} else if (mode == 2u) {
 					*why = "already initialized";
 				} else {

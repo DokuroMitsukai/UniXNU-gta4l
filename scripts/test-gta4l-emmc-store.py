@@ -192,8 +192,9 @@ def header_cases(binary):
         (2, 1, 1), (2, 2, 0), (2, 3, 0),
         (3, 1, 1), (3, 2, 0), (3, 3, 0),
         (4, 1, 1), (4, 2, 0), (4, 3, 0),
+        (5, 1, 1), (5, 2, 0), (5, 3, 0),
     )
-    states = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3}
+    states = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4}
     for kind, mode, allow in cases:
         result, fields = run(binary, 'header', kind, mode)
         expect(result, 'ok', f'header {kind}/{mode}')
@@ -322,7 +323,8 @@ def policy():
           'policy: data-persist parses initialize and resume')
     check('(mode == 3u) ? 2u : mode' in adapter,
           'policy: resume maps to the RamBlock read-write path')
-    check('gta4l_emmc_store_header_state(header, pages' in adapter and
+    check('gta4l_emmc_store_header_state(header,' in adapter and
+          'sizeof(header), pages' in adapter and
           'native_ram_block_seed_sha256' in adapter,
           'policy: storeOpen classifies the exact overlay header')
     check('gta4l_emmc_store_mode_allows(mode, headerState)' in adapter,
@@ -391,6 +393,15 @@ MUTATIONS = [
      '\t    32u) != 0)) {',
      '\t    0) {',
      ('header', 3, 3)),
+    ('header foreign',
+     '\t\tfor (index = 0u; index < bytes; index++) {\n'
+     '\t\t\tif (block[index] != 0u) {\n'
+     '\t\t\t\treturn GTA4L_EMMC_STORE_HEADER_FOREIGN;\n'
+     '\t\t\t}\n'
+     '\t\t}\n'
+     '\t\treturn GTA4L_EMMC_STORE_HEADER_BLANK;',
+     '\t\treturn GTA4L_EMMC_STORE_HEADER_BLANK;',
+     ('header', 5, 2)),
 ]
 
 

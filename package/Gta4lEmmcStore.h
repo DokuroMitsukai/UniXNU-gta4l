@@ -95,14 +95,17 @@ enum gta4l_emmc_store_header_state {
 	GTA4L_EMMC_STORE_HEADER_VALID = 0,
 	GTA4L_EMMC_STORE_HEADER_BLANK = 1,
 	GTA4L_EMMC_STORE_HEADER_DAMAGED = 2,
-	GTA4L_EMMC_STORE_HEADER_OTHER_SEED = 3
+	GTA4L_EMMC_STORE_HEADER_OTHER_SEED = 3,
+	GTA4L_EMMC_STORE_HEADER_FOREIGN = 4
 };
 
-/* Classify the overlay header against the exact pages and seed digest.
- * BLANK means no magic; DAMAGED covers a bad version, size or CRC; OTHER_SEED
- * covers a valid header made for another page count or seed. */
-int gta4l_emmc_store_header_state(const uint8_t *block, uint64_t pages,
-    const uint8_t seed[32]);
+/* Classify the whole 4 KiB header block against the exact pages and seed
+ * digest. BLANK means no magic and every byte zero; FOREIGN means no magic
+ * but non-zero bytes, which initialization must not overwrite. DAMAGED
+ * covers a bad version, size or CRC; OTHER_SEED covers a valid header made
+ * for another page count or seed. */
+int gta4l_emmc_store_header_state(const uint8_t *block, uint32_t bytes,
+    uint64_t pages, const uint8_t seed[32]);
 
 /* 1 read-only survey accepts any header; 2 initialize accepts only BLANK;
  * 3 resume accepts only VALID. Everything else refuses. The caller still has

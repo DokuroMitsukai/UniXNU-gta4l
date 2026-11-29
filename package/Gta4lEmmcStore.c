@@ -231,13 +231,21 @@ gta4l_emmc_store_crc32(const uint8_t *data, size_t bytes)
 }
 
 int
-gta4l_emmc_store_header_state(const uint8_t *block, uint64_t pages,
-    const uint8_t seed[32])
+gta4l_emmc_store_header_state(const uint8_t *block, uint32_t bytes,
+    uint64_t pages, const uint8_t seed[32])
 {
-	if ((block == 0) || (seed == 0)) {
+	uint32_t index;
+
+	if ((block == 0) || (seed == 0) ||
+	    (bytes < GTA4L_EMMC_STORE_HEADER_BYTES)) {
 		return GTA4L_EMMC_STORE_HEADER_DAMAGED;
 	}
 	if (memcmp(block, "SHNGDATA", 8u) != 0) {
+		for (index = 0u; index < bytes; index++) {
+			if (block[index] != 0u) {
+				return GTA4L_EMMC_STORE_HEADER_FOREIGN;
+			}
+		}
 		return GTA4L_EMMC_STORE_HEADER_BLANK;
 	}
 	if ((gta4l_emmc_store_get32(block + 8u) !=

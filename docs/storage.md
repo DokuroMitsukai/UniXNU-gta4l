@@ -86,8 +86,9 @@ controller lock. The modes are distinct:
 
 - `gta4l-data-persist=1` opens the window read-only for a survey.
 - `gta4l-data-persist=2` is explicit first initialization and accepts only a
-  blank or foreign overlay header. A valid, damaged or other-seed header is
-  refused; it never overwrites an existing overlay.
+  fully zero 4 KiB header block. A valid, damaged, other-seed or foreign
+  (non-zero, no magic) header is refused; it never overwrites metadata it did
+  not create.
 - `gta4l-data-persist=3` is resume-only and accepts only a header valid for
   the exact seed digest and page count. Blank, damaged or other-seed metadata
   is refused and never recreated. Resume also refuses `sheng-data-reset`, so
@@ -156,6 +157,26 @@ RECOVERY, EFS, sec_efs and both vroots unchanged. The status retry recovered
 three CMD13 timeouts (`t13a=19`, `t13t=3`) without replaying CMD24. This
 qualifies the one-page transport only; persistent Data, 4 KiB atomicity and
 power-loss durability remain open.
+
+### Torn overwrite limit
+
+The pinned RamBlock overlay writes a page's sectors before its bitmap bit and
+never names an unwritten new page. For an **already-present** page the bit is
+already set, so an interrupted overwrite leaves a mixed page that resume will
+load. A host simulation of the exact `PersistOverlay.h` contract, allowed four
+of eight sectors for an overwrite and reopened read-only, loaded the first
+half of the new data and the second half of the old data with the bit still
+set (`torn=1`). The format has no per-page commit record or checksum, so it
+cannot detect or recover this case.
+
+Therefore persistent Data is **not power-loss atomic** and must not be
+initialized for general use until either:
+- the overlay gains a per-page commit/journal or double-buffered update, or
+- the owner explicitly limits the claim to orderly reboots with no crash or
+  panic during a write.
+
+This is separate from the scratch transport result and from APFS's own
+recovery behavior, which has not been qualified here.
 
 Multi-block CMD25, discard, partition switching and DMA writes remain out of
 scope.

@@ -151,9 +151,12 @@ main(int argc, char **argv)
 			encode_header(block, 1024u, other);
 		} else if (kind == 4u) {
 			encode_header(block, 1025u, seed);
+		} else if (kind == 5u) {
+			/* No magic but non-zero bytes: foreign, not blank. */
+			block[100] = 1u;
 		}
 		state = (uint64_t)gta4l_emmc_store_header_state(block,
-		    1024u, seed);
+		    (uint32_t)sizeof(block), 1024u, seed);
 		printf("ok state=%llu allow=%d\n",
 		    (unsigned long long)state,
 		    gta4l_emmc_store_mode_allows((uint32_t)arg(argv[3]),
