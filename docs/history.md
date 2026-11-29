@@ -22,6 +22,24 @@ so they stay byte-identical to the sources of the current kernel.
 | Nov 28 | S5z26–S5z37 | Timer on PPI 3, 4- then 8-core SMP, per-core clock measurement, `qcom,cpufreq-hw` top rows (first frame 453 → 348 s), eMMC read-cost analysis |
 | Nov 29 | T1–T1h, T2, T3a | Himax touch: clocks, pins, GENI SPI, identification, firmware upload, edge-latched polling, then the HID digitizer. Touch works end to end |
 
+## Handoff regression test: T3b
+
+T3b rebuilt the kernel in a relocated checkout using local component mirrors
+and staged inputs. The exact-kernel QEMU storage ABI audit passed, and the
+80 MiB diagnostic payload and BOOT image passed all 29 host preflight gates.
+This was not a public-only clone test or a rebuild of the baseline firmware.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Kernel | `3b02ce3794ddd15b26771272b39b3e4795d431915387a01cff12608939cb7fbc` |
+| BOOT (85,688,320 bytes) | `ead7a8a9d5984e61adb3da06d2e2270847b3acd677f94794f57e07c7f1c70ae8` |
+| Full BOOT partition after write | `f8a941ed7224f89409b705786fd78e1ee038484df4d6f48844b4a7c186b078e0` |
+
+One approved BOOT-only write passed full readback; protected partitions and
+the userdata manifest and verification tables were unchanged. The owner
+started one boot and reported no regression. T3b is consumed: do not boot
+or flash it again. The native eMMC driver remains read-only.
+
 ## Lessons that still apply
 
 - **One image, one boot.** Tying each boot to one hash-bound image made every

@@ -119,6 +119,7 @@ next_action = ["Add panel detection and the other firmware variants; run a multi
 evidence = [
   { kind = "host", reference = "docs/touch.md", command = "scripts/test-gta4l-himax-touch.py; scripts/test-gta4l-himax-t1.py --require; scripts/test-gta4l-himax-t2.py --require; scripts/check-gta4l-hid-abi.py against kernel 336d6ae7", revision = "28e618fde138c33f9271bac3a9e9a3722bef9931", result = "PASS: protocol simulator with the real blob, T1 wiring and controls, T2 HID wiring and the IOHIDDevice ABI (207 slots, 56 methods, three pinned code points)." },
   { kind = "device", reference = "docs/touch.md", command = "owner boot of the T2 BOOT image 67a7d6d5 (kernel 336d6ae7)", revision = "ae89054b6f6f43c7425238191f424196254518e1", result = "PASS: taps land at the touched position; drags and system gestures work in SpringBoard." },
+  { kind = "device", reference = "docs/history.md", command = "one owner boot of the T3b handoff regression image (BOOT ead7a8a9, kernel 3b02ce37)", revision = "3756dd2c7f19ba0a921731c42bddc4560b5ed090", result = "PASS (owner reported): no regression in the requested boot and touch check. Multi-touch was not separately confirmed." },
 ]
 
 [[area]]
