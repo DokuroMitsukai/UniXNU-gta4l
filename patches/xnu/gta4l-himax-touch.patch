@@ -23,7 +23,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	char faults[704];
  	char probe[1280];
  	char timer[1024];
-+	char touch[768];
++	char touch[1024];
  
  	gta4l_deadline_context = 1;
  	gta4l_build_summary(line, sizeof(line));

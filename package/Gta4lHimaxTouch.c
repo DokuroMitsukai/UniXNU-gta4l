@@ -128,7 +128,7 @@ static uint32_t gta4l_touch_enabled;
 static uint32_t gta4l_touch_poll;
 static uint32_t gta4l_touch_hid;
 static uint32_t gta4l_touch_reset_gpio;
-static uint32_t gta4l_touch_mode = 1u;
+static uint32_t gta4l_touch_mode = 3u;
 static uint32_t gta4l_touch_last_count;
 static uint32_t gta4l_touch_next_id;
 static thread_t gta4l_poll_thread;
@@ -488,6 +488,30 @@ gta4l_himax_vote_clocks(void)
 	return -1;
 }
 
+/* Bootloader pin state, read before the first TLMM write. GPIO 31 low means
+ * the touch block is still held in reset; GPIO 0-3 show whether the QUP
+ * function survived handoff. */
+static void
+gta4l_himax_snapshot_pins(void)
+{
+	unsigned int pin;
+
+	for (pin = 0u; pin < 4u; pin++) {
+		gta4l_himax.pin_ctl[pin] =
+		    gta4l_himax_read32(gta4l_tlmm, GTA4L_TLMM_CTL(pin));
+		gta4l_himax.pin_io[pin] =
+		    gta4l_himax_read32(gta4l_tlmm, GTA4L_TLMM_IO(pin));
+	}
+	gta4l_himax.pin_ctl[4] = gta4l_himax_read32(gta4l_tlmm_east,
+	    GTA4L_TLMM_CTL(GTA4L_TOUCH_RESET_GPIO));
+	gta4l_himax.pin_io[4] = gta4l_himax_read32(gta4l_tlmm_east,
+	    GTA4L_TLMM_IO(GTA4L_TOUCH_RESET_GPIO));
+	gta4l_himax.pin_ctl[5] = gta4l_himax_read32(gta4l_tlmm,
+	    GTA4L_TLMM_CTL(GTA4L_TOUCH_IRQ_GPIO));
+	gta4l_himax.pin_io[5] = gta4l_himax_read32(gta4l_tlmm,
+	    GTA4L_TLMM_IO(GTA4L_TOUCH_IRQ_GPIO));
+}
+
 static void
 gta4l_himax_pins_init(void)
 {
@@ -570,6 +594,27 @@ gta4l_himax_spi_init(void)
 	return 0;
 }
 
+/* Internal SPI loopback: proves the SE's TX/RX path without the chip. The
+ * four bytes go out on MOSI as an unrecognised command, so the controller
+ * ignores them. Printing only. */
+static void
+gta4l_himax_loopback(void)
+{
+	static const uint8_t tx[4] = { 0xA5u, 0x5Au, 0x3Cu, 0xC3u };
+	uint8_t rx[4] = { 0u, 0u, 0u, 0u };
+	uint32_t saved;
+	int result;
+
+	saved = gta4l_himax_read32(gta4l_se0, SE_SPI_LOOPBACK);
+	gta4l_himax_write32(gta4l_se0, SE_SPI_LOOPBACK, saved | 1u);
+	result = geni_spi_transfer(&gta4l_spi, tx, rx, sizeof(tx), 0);
+	gta4l_himax_write32(gta4l_se0, SE_SPI_LOOPBACK, saved);
+	gta4l_himax.loopback_rx = ((uint32_t)rx[0] << 24) |
+	    ((uint32_t)rx[1] << 16) | ((uint32_t)rx[2] << 8) | rx[3];
+	gta4l_himax.loopback_ok = ((result == 0) &&
+	    (memcmp(tx, rx, sizeof(tx)) == 0)) ? 1u : 0u;
+}
+
 static int
 gta4l_himax_id_matches(const uint8_t id[4])
 {
@@ -585,6 +630,19 @@ gta4l_himax_record_id(const uint8_t id[4])
 	gta4l_himax.id[3] = id[3];
 }
 
+static void
+gta4l_himax_capture_attempt(uint32_t index)
+{
+	if (index >= 3u) {
+		return;
+	}
+	gta4l_himax.attempt[index].conti = gta4l_bus.conti_readback;
+	gta4l_himax.attempt[index].incr4 = gta4l_bus.incr4_readback;
+	gta4l_himax.attempt[index].first = gta4l_bus.safe_mode_first;
+	gta4l_himax.attempt[index].last = gta4l_bus.safe_mode_last;
+	gta4l_himax.attempt[index].tries = gta4l_bus.safe_mode_tries;
+}
+
 static int
 gta4l_himax_identify(uint32_t *path)
 {
@@ -594,49 +652,55 @@ gta4l_himax_identify(uint32_t *path)
 	uint8_t id[4];
 	int result;
 
+	/* p0: mode 3 (the vendor and Arch baseline), no reset. */
 	result = himax_interface_on(&gta4l_bus);
-	if (result != HIMAX_OK) {
-		return result;
+	if (result == HIMAX_OK) {
+		result = himax_safe_mode(&gta4l_bus, &detect, 0);
 	}
-	result = himax_safe_mode(&gta4l_bus, &detect, 0);
-	if (result != HIMAX_OK) {
-		return result;
-	}
-	result = himax_id_read(&gta4l_bus, id);
-	if (result != HIMAX_OK) {
-		return result;
-	}
-	gta4l_himax_record_id(id);
-	if (gta4l_himax_id_matches(id)) {
-		*path = 0u;
-		return HIMAX_OK;
-	}
-	/* Software reset, no GPIO. */
-	*path = 1u;
-	result = himax_system_reset(&gta4l_bus);
-	if (result != HIMAX_OK) {
-		return result;
-	}
-	result = himax_safe_mode(&gta4l_bus, &detect, 0);
-	if (result != HIMAX_OK) {
-		return result;
-	}
-	result = himax_id_read(&gta4l_bus, id);
-	if (result != HIMAX_OK) {
-		return result;
-	}
-	gta4l_himax_record_id(id);
-	if (gta4l_himax_id_matches(id)) {
+	gta4l_himax_capture_attempt(0u);
+	if (result == HIMAX_OK) {
+		result = himax_id_read(&gta4l_bus, id);
+		if (result != HIMAX_OK) {
+			return result;
+		}
+		gta4l_himax_record_id(id);
+		if (gta4l_himax_id_matches(id)) {
+			*path = 0u;
+			return HIMAX_OK;
+		}
+		/* Only after a live bus with a wrong ID. */
+		/* Software reset, no GPIO. */
 		*path = 1u;
-		return HIMAX_OK;
+		result = himax_system_reset(&gta4l_bus);
+		if (result == HIMAX_OK) {
+			result = himax_safe_mode(&gta4l_bus, &detect, 0);
+			gta4l_himax_capture_attempt(1u);
+			if (result == HIMAX_OK) {
+				result = himax_id_read(&gta4l_bus, id);
+				if (result != HIMAX_OK) {
+					return result;
+				}
+				gta4l_himax_record_id(id);
+				if (gta4l_himax_id_matches(id)) {
+					*path = 1u;
+					return HIMAX_OK;
+				}
+			}
+		}
 	}
-	/* GPIO pulse last: a TDDI reset can blank the panel. */
+	/* GPIO pulse last: a TDDI reset can blank the panel. T1e returned on
+	 * the safe-mode timeout, so this path never ran even when the caller
+	 * opted in. */
 	if (gta4l_touch_reset_gpio == 0u) {
-		return HIMAX_ERR_ID;
+		return (result == HIMAX_OK) ? HIMAX_ERR_ID : result;
 	}
 	*path = 2u;
 	gta4l_himax_reset_pin(NULL);
-	result = himax_safe_mode(&gta4l_bus, &detect, 0);
+	result = himax_interface_on(&gta4l_bus);
+	if (result == HIMAX_OK) {
+		result = himax_safe_mode(&gta4l_bus, &detect, 0);
+	}
+	gta4l_himax_capture_attempt(2u);
 	if (result != HIMAX_OK) {
 		return result;
 	}
@@ -1004,6 +1068,7 @@ gta4l_himax_run(void)
 		return;
 	}
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_PINS;
+	gta4l_himax_snapshot_pins();
 	gta4l_himax_pins_init();
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_SPI;
 	gta4l_himax.se_proto =
@@ -1015,6 +1080,7 @@ gta4l_himax_run(void)
 		gta4l_himax.error = result;
 		return;
 	}
+	gta4l_himax_loopback();
 	/* Install the transport before the first Himax register access. T1c
 	 * skipped this, so the zeroed bus returned HIMAX_ERR_PARAM (-1) at
 	 * stage 4 without sending a single SPI byte. */
@@ -1112,7 +1178,10 @@ gta4l_himax_report(char *out, size_t size)
 	    "se=%u/%u rcg=%08x/%08x h=%x blob=%u mc=%08x cc=%08x/%08x "
 	    "tr=%u/%u fw=%04x/%04x/%02x irq=%u/%u poll=%u ev=%u dn=%u "
 	    "up=%u ck=%u raw=%u last=%u/%u/%u max=%u hid=%u/%u "
-	    "ci=%02x/%02x sm=%08x/%08x/%u gs=%08x/%08x/%u",
+	    "ci=%02x/%02x sm=%08x/%08x/%u gs=%08x/%08x/%u "
+	    "pin=%08x/%08x/%08x/%08x/%08x/%08x "
+	    "%08x/%08x/%08x/%08x/%08x/%08x lb=%u/%08x "
+	    "p0=%02x/%02x/%08x/%08x/%u p2=%02x/%02x/%08x/%08x/%u",
 	    (unsigned int)gta4l_himax.stage,
 	    (int)gta4l_himax.error,
 	    (unsigned int)gta4l_himax.id[0],
@@ -1158,7 +1227,31 @@ gta4l_himax_report(char *out, size_t size)
 	    (unsigned int)gta4l_bus.safe_mode_tries,
 	    (unsigned int)gta4l_himax.geni_irq,
 	    (unsigned int)gta4l_himax.geni_status,
-	    (unsigned int)gta4l_himax.geni_snap);
+	    (unsigned int)gta4l_himax.geni_snap,
+	    (unsigned int)gta4l_himax.pin_ctl[0],
+	    (unsigned int)gta4l_himax.pin_ctl[1],
+	    (unsigned int)gta4l_himax.pin_ctl[2],
+	    (unsigned int)gta4l_himax.pin_ctl[3],
+	    (unsigned int)gta4l_himax.pin_ctl[4],
+	    (unsigned int)gta4l_himax.pin_ctl[5],
+	    (unsigned int)gta4l_himax.pin_io[0],
+	    (unsigned int)gta4l_himax.pin_io[1],
+	    (unsigned int)gta4l_himax.pin_io[2],
+	    (unsigned int)gta4l_himax.pin_io[3],
+	    (unsigned int)gta4l_himax.pin_io[4],
+	    (unsigned int)gta4l_himax.pin_io[5],
+	    (unsigned int)gta4l_himax.loopback_ok,
+	    (unsigned int)gta4l_himax.loopback_rx,
+	    (unsigned int)gta4l_himax.attempt[0].conti,
+	    (unsigned int)gta4l_himax.attempt[0].incr4,
+	    (unsigned int)gta4l_himax.attempt[0].first,
+	    (unsigned int)gta4l_himax.attempt[0].last,
+	    (unsigned int)gta4l_himax.attempt[0].tries,
+	    (unsigned int)gta4l_himax.attempt[2].conti,
+	    (unsigned int)gta4l_himax.attempt[2].incr4,
+	    (unsigned int)gta4l_himax.attempt[2].first,
+	    (unsigned int)gta4l_himax.attempt[2].last,
+	    (unsigned int)gta4l_himax.attempt[2].tries);
 	if (written < 0) {
 		return 0;
 	}

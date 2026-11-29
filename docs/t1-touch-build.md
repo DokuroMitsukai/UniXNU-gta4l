@@ -1,7 +1,7 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b, T1c and T1d are consumed. T1e is written once to p69 and
-its single boot is pending, started by the owner.** T1c passed the clock gate and GENI setup but stopped at
+Status: **T1, T1b, T1c, T1d and T1e are consumed. T1f is built and
+preflighted 27/27; one owner-approved BOOT-only write is pending.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -451,3 +451,86 @@ unmounted, no backup files.
   do not boot T1e twice.**
 
 Report: `out/gta4l/t1e-touch-owner-read-evidence/flash-record.json`.
+
+## T1e boot result (2026-11-29): MISO never driven
+
+The owner booted T1e once. The Lock Screen appeared (first retired frame
+349 s), storage stayed clean, and the 480 s deadline panic fired. T1e is
+consumed; do not boot it again.
+
+```
+gta4l t1: st=4/-6 id=00000000 r=0/1 m=1/10000 se=1/2
+rcg=00100000/80000000 h=0 blob=0 mc=00000000 cc=00000000/00000000 tr=0/0
+fw=0000/0000/00 irq=0/0 poll=0 ev=0 dn=0 up=0 ck=0 raw=0 last=0/0/0 max=0
+hid=0/0 ci=ff/ff sm=ffffffff/ffffffff/16 gs=00000000/00000000/0
+```
+
+- `gs=…/0` means no GENI transfer failed; every command completed.
+- `ci=ff/ff` and `sm=ffffffff/ffffffff/16` mean every read byte, through all
+  16 detect tries, was `0xFF`. MISO floats and our GPIO 0-3 pull-up holds it
+  high: the controller never answers. A mode error normally garbles bits; a
+  constant `0xFF` means the command is not recognised, or the chip is held
+  in reset, or chip select never reaches it.
+- The single-window write change is therefore untested; there is no readback
+  to judge it by.
+- `id=00000000` is still not a chip answer because the ID read comes after
+  safe mode.
+- The T1e identify path returned on the safe-mode timeout, so the software
+  reset and the GPIO 31 pulse never ran even with `gta4l-touch-reset=1`.
+  This was a code-order bug, not a hardware result.
+
+## T1f: mode 3, pin snapshot and a real reset fallback (2026-11-29)
+
+Cross-reference (behaviour only, no code copied): the vendor `hxchipset`
+driver TWRP runs forces `SPI_MODE_3` at probe (`himax_platform.c:1226`) and
+ignores the DT `spi-cpha`, so TWRP has always used mode 3. The Arch driver
+also sets mode 3, and its panel driver resets the TDDI before touch starts.
+The "TWRP uses mode 1" decision was based on the DT property, which the live
+driver overrides. A wrong clock polarity makes the slave mis-frame `F3` and
+never drive MISO, which matches T1e's constant `0xFF`.
+
+T1f changes:
+
+- Payload mode 3 (`gta4l-touch-spimode=3`); the driver default is also 3.
+  Mode 1 remains accepted only as a diagnostic fallback.
+- Read-only TLMM snapshot of GPIO 0-3, 31 and 80 **before** the first pin
+  write (`pin=<ctl0>…/<io0>…`). GPIO 31 low means the controller is held in
+  reset by the bootloader.
+- GENI internal loopback after SPI setup (`lb=<pass>/<rx>`), separating the
+  SoC receive path from the chip.
+- Detection attempts are recorded separately:
+  - `p0=`: mode 3, no reset.
+  - `p2=`: after the vendor-style GPIO 31 pulse (20 ms low / 50 ms high),
+    now reached on a safe-mode timeout, not only after an ID mismatch.
+  - software reset stays between them only when the bus is alive and the ID
+    is wrong.
+- The t1 line is rendered into its own 1024-byte panic buffer; the
+  worst-case format width is 874 characters.
+- Unchanged: single-window writes, poll-only, HID off, deadline 480, clock
+  gate, GCC/TLMM corrections, firmware binding, no RCG writes.
+
+Host gate: 73 needles and 25 structural controls, including mode 3, the
+pre-init snapshot, loopback order, the p0 fall-through and the reset-before-p2
+order. The protocol simulator is unchanged (the protocol layer did not
+change).
+
+## T1f host build and preflight (2026-11-29)
+
+| Item | Value |
+| --- | --- |
+| Kernel | `423ebce4a75271a20c0cdf4975137471727f0346a358cc8118826d347c90f9cb`, 52,174,848 bytes |
+| Storage-ABI audit | `out/gta4l/storage-abi-423ebce4` PASS (190 slots, 181 bindings, same ABI addresses) |
+| Payload | `e084ef26f1aef33b9fb6a5db5050ab9a1c89ee59670df37b3f7cd06165aa31b0` |
+| BOOT | `035bd613407f31a42a023d886e2c18fab9b4698a90013b7a0a773c368082d293`, 85,688,320 bytes |
+| First 4 KiB | `ed5af65549c913e983ecf248e1d0450ab19083b7c1042058f51fc4430b73ba79` |
+| Last image block | `0c78f1b7f84cba6d89c4c490a2eaa3bcb49a9b1a697e5019309d65f5732b3730` |
+| Preflight | 27/27 at rung `t1-touch`; gate 73 needles + 25 controls |
+| Payload arguments | `gta4l-deadline=480`, `gta4l-touch=1`, `gta4l-touch-spimode=3`, HID off, poll-only, reset opt-in, run-cache off |
+
+The kernel contains the mode-3 argument, the `pin=`, `lb=`, `p0=` and `p2=`
+format, and the vendor-style reset fall-through. No device write has been
+made. The worst-case t1 format width is 874 characters in its own 1024-byte
+buffer.
+
+Result: `out/gta4l/t1f-touch-owner-read-evidence/t1f-image-result.json`;
+qualification logs: `out/gta4l/t1f-touch-host-qualification-20261129/`.

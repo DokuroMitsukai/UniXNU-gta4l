@@ -60,6 +60,15 @@ extern "C" {
 #define GTA4L_HIMAX_PROGRESS_QUP (-105)
 #define GTA4L_HIMAX_HALT_VOTE_MISSING (1u << 5)
 
+/* One identification attempt's safe-mode diagnostics. */
+struct gta4l_himax_attempt {
+	volatile uint32_t conti;
+	volatile uint32_t incr4;
+	volatile uint32_t first;
+	volatile uint32_t last;
+	volatile uint32_t tries;
+};
+
 /* The panic report is a single bounded line assembled by the board glue. */
 struct gta4l_himax_state {
 	volatile uint32_t stage;
@@ -103,6 +112,11 @@ struct gta4l_himax_state {
 	volatile uint32_t geni_irq;
 	volatile uint32_t geni_status;
 	volatile uint32_t geni_snap;
+	volatile uint32_t pin_ctl[6];
+	volatile uint32_t pin_io[6];
+	volatile uint32_t loopback_ok;
+	volatile uint32_t loopback_rx;
+	struct gta4l_himax_attempt attempt[3];
 	volatile uint32_t event_ms;
 };
 

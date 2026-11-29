@@ -24,7 +24,7 @@ BUILD = ROOT / 'scripts' / 'build-gta4l-himax-touch.py'
 
 NEEDLES = [
     ('board-touch', 'board', '"gta4l-touch=1"'),
-    ('board-spimode', 'board', '"gta4l-touch-spimode=1"'),
+    ('board-spimode', 'board', '"gta4l-touch-spimode=3"'),
     ('board-hid-off', 'board', '"gta4l-touch-hid=0"'),
     ('board-poll', 'board', '"gta4l-touch-poll=1"'),
     ('board-reset', 'board', '"gta4l-touch-reset=1"'),
@@ -33,7 +33,7 @@ NEEDLES = [
     ('patch-preflight', 'patch', 'gta4l_himax_preflight();'),
     ('patch-run', 'patch', 'gta4l_himax_start();'),
     ('patch-report', 'patch', '(void)gta4l_himax_report(touch, sizeof(touch));'),
-    ('patch-report-buffer', 'patch', 'char touch[768];'),
+    ('patch-report-buffer', 'patch', 'char touch[1024];'),
     ('arg-touch', 'header', '#define GTA4L_HIMAX_ARG "gta4l-touch"'),
     ('arg-spimode', 'header', '#define GTA4L_HIMAX_SPIMODE_ARG '
      '"gta4l-touch-spimode"'),
@@ -86,6 +86,12 @@ NEEDLES = [
      'gta4l_himax_spi_transfer(gta4l_himax_frame, NULL, len + 2u,'),
     ('single-window-addr', 'glue',
      'gta4l_himax_spi_transfer(gta4l_himax_frame, NULL, len + 6u,'),
+    ('pin-snapshot', 'glue', 'gta4l_himax_snapshot_pins();'),
+    ('loopback', 'glue', 'gta4l_himax_loopback();'),
+    ('report-pin', 'glue',
+     'pin=%08x/%08x/%08x/%08x/%08x/%08x'),
+    ('report-loopback', 'glue', 'lb=%u/%08x'),
+    ('report-attempts', 'glue', 'p0=%02x/%02x/%08x/%08x/%u'),
     ('detect-timing', 'glue', '20000u, 0u, 16u, 10000u, 1u, 1u'),
     ('conti-wake', 'protocol',
      'himax_bus_read(bus, HIMAX_REG_CONTI, &dummy, 1u)'),
@@ -119,7 +125,7 @@ def report_budget(glue):
 
     Every conversion is charged its full field width (u32/u64 decimals and
     hex), independent of the values a boot happens to produce. The line is
-    rendered into char touch[768] in the deadline panic, so 767 characters
+    rendered into char touch[1024] in the deadline panic, so 1023 characters
     must hold the literal text and every field.
     """
     start = glue.index('"\\ngta4l t1:')
@@ -289,6 +295,29 @@ def structural(texts):
     if '20000u, 0u, 16u, 10000u, 1u, 1u' not in identify_body:
         bad.append('detect-timing')
 
+    # T1f: mode 3 is the vendor/Arch baseline; the bootloader pin state is
+    # read before the first TLMM write; loopback separates our RX path from
+    # the chip; a safe-mode timeout falls through to the GPIO 31 pulse.
+    if 'static uint32_t gta4l_touch_mode = 3u;' not in glue:
+        bad.append('mode-default')
+    if 'gta4l-touch-spimode=3' not in args:
+        bad.append('mode-not-3')
+    snap = glue.find('\tgta4l_himax_snapshot_pins();')
+    pins = glue.find('\tgta4l_himax_pins_init();')
+    if (snap < 0) or (pins < 0) or (snap > pins):
+        bad.append('pin-snapshot-order')
+    loop = glue.find('\tgta4l_himax_loopback();')
+    spi = glue.find('\tresult = gta4l_himax_spi_init();')
+    ident = glue.find('\tresult = gta4l_himax_identify(&path);')
+    if (loop < 0) or (spi < 0) or (ident < 0) or (loop < spi) or (loop > ident):
+        bad.append('loopback-order')
+    if 'capture_attempt(0u);\n\tif (result == HIMAX_OK) {' not in identify_body:
+        bad.append('p0-no-fallthrough')
+    reset = identify_body.find('gta4l_himax_reset_pin(NULL);')
+    p2 = identify_body.find('capture_attempt(2u);')
+    if (reset < 0) or (p2 < 0) or (reset > p2):
+        bad.append('reset-before-p2')
+
     # The wake read and the safe-mode state capture are protocol-layer duties.
     safe = texts['protocol']
     safe_body = safe[safe.find('himax_safe_mode(struct himax_bus *bus'):]
@@ -313,12 +342,12 @@ def structural(texts):
     if 'gta4l_himax.geni_snap' not in glue:
         bad.append('geni-snapshot-not-reported')
 
-    # The t1 line has its own 768-byte panic buffer; the S5z line keeps its
-    # 1280-byte budget. Worst case must fit 767 characters.
-    if 'char touch[768];' not in texts['patch']:
+    # The t1 line has its own 1024-byte panic buffer; the S5z line keeps its
+    # 1280-byte budget. Worst case must fit 1023 characters.
+    if 'char touch[1024];' not in texts['patch']:
         bad.append('report-buffer-missing')
     budget = report_budget(glue)
-    if budget > 767:
+    if budget > 1023:
         bad.append(f'report-budget-{budget}')
 
     # The event path result must reach the report.
@@ -337,7 +366,8 @@ def structural(texts):
             '\t\treturn;\n\t}\n\tgta4l_himax.stage = (path == 0u)' \
             not in glue:
         bad.append('id-not-gated')
-    if 'if (gta4l_himax_id_matches(id)) {\n\t\t*path = 0u;' not in glue:
+    if not re.search(r'if \(gta4l_himax_id_matches\(id\)\) \{\s*\*path = 0u;',
+                    glue):
         bad.append('id-no-reset-first')
 
     # GPIO reset must be the last identification path.
@@ -450,6 +480,19 @@ def main():
          '\tresult = himax_conti_wake(bus);\n'
          '\tif (result != HIMAX_OK) {\n\t\treturn result;\n\t}\n', ''),
         ('id-retry-dropped', 'protocol', 'retry < 5u', 'retry < 1u'),
+        ('mode-1-default', 'glue',
+         'static uint32_t gta4l_touch_mode = 3u;',
+         'static uint32_t gta4l_touch_mode = 1u;'),
+        ('pin-snapshot-removed', 'glue',
+         '\tgta4l_himax_snapshot_pins();\n', ''),
+        ('loopback-removed', 'glue',
+         '\tgta4l_himax_loopback();\n', ''),
+        ('p2-reset-removed', 'glue',
+         '\tgta4l_himax_reset_pin(NULL);\n', ''),
+        ('p0-early-return', 'glue',
+         'capture_attempt(0u);\n\tif (result == HIMAX_OK) {',
+         'capture_attempt(0u);\n\tif (result != HIMAX_OK) {\n'
+         '\t\treturn result;\n\t}\n\tif (result == HIMAX_OK) {'),
     ]
     for name, key, old, new in controls:
         mutated = dict(texts)
@@ -458,15 +501,16 @@ def main():
         if not structural(mutated):
             raise SystemExit(f'{name}: control was not detected')
 
-    print('PASS T1e Himax touch wiring: boot args and archive, kernel calls '
-          'and bsd_init, one chip-select window per write, vendor detection '
-          'timing with TCON/ADC release, CONTI wake before safe mode, ID '
-          'retry, interface/safe-mode/GENI capture in the t1 line, correct '
-          'GCC page and CBCR halt bits, wrapper page, clock gate before any '
-          'QUP map/read, east-tile reset with a latched output, poll-only '
-          'event path, bounded delays, transport init after SPI setup and '
-          'before identify, ID before blob/upload, main CRC before any '
-          'write, HID off, firmware hash '
+    print('PASS T1f Himax touch wiring: boot args and archive, kernel calls '
+          'and bsd_init, one chip-select window per write, mode 3 with the '
+          'vendor 16 x 10 ms detection and TCON/ADC release, pre-init pin '
+          'snapshot, GENI loopback, CONTI wake and ID retry, p0/p2 attempt '
+          'capture with a GPIO 31 fall-through, interface/safe-mode/GENI '
+          'fields in the t1 line, correct GCC page and CBCR halt bits, '
+          'wrapper page, clock gate before any QUP map/read, east-tile reset '
+          'with a latched output, poll-only event path, bounded delays, '
+          'transport init after SPI setup and before identify, ID before '
+          'blob/upload, main CRC before any write, HID off, firmware hash '
           f'binding; controls rejected: {len(NEEDLES)} needles + '
           f'{len(controls)} structural')
 

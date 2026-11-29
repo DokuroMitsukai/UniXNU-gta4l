@@ -61,6 +61,12 @@ select deasserted between them, every transfer still completed but the
 password and address bytes never reached the controller. Reads keep the
 two-phase `F3, register, 0x00` then receive shape.
 
+T1f uses mode 3. The vendor driver forces `SPI_MODE_3` in probe
+(`himax_platform.c:1226`), overriding the DT's `spi-cpha`, and the Arch
+driver also sets mode 3; the earlier mode 1 choice came from the ignored DT
+property. T1e read a constant `0xFF` on every byte, which is what a slave
+that never recognises `F3` leaves on a pulled-up MISO line.
+
 ## 3. Controller identification
 
 With a reset line available, pulse it low 20 ms then high 50 ms. Read one dummy
@@ -229,8 +235,8 @@ match this list exactly.
 
 | Item | Arch driver | TWRP on this unit | Port decision |
 | --- | --- | --- | --- |
-| SPI mode | 3 | 1 (CPHA only) | TWRP; mode 3 is a boot-argument fallback |
-| Reset | software only | GPIO 31 | TWRP; software reset is a fallback |
+| SPI mode | 3 | 3 (forced in probe; the DT `spi-cpha` is ignored) | mode 3; mode 1 has no live evidence |
+| Reset | none in the Himax driver; panel reset precedes touch | GPIO 31, always pulsed before detection | no reset first, GPIO 31 fallback on a timeout |
 | IRQ | falling edge, threaded | GPIO 80, active-low level | TWRP; route through the TLMM summary |
 | Bus | 10 MHz | 10 MHz | same |
 | Coordinates | 1200×2000 | 1200×2000 | same, then the `panel-rot=270` map |
@@ -239,10 +245,15 @@ match this list exactly.
 
 ## 11. Open questions T1 must answer
 
-1. Does this unit's controller accept mode 1 only, or also mode 3?
-2. Does the GPIO 31 pulse blank the display? The order is: read the ID with no
-   reset; if that fails, software reset; only then the GPIO pulse, recorded as
-   its own stage.
+1. Mode: answered by the vendor source. `himax_platform.c:1226` forces
+   `SPI_MODE_3` at probe, overriding the DT's `spi-cpha`; TWRP has always run
+   the chip in mode 3. T1f switches the port to mode 3 and keeps the mode 1
+   argument only as a diagnostic fallback.
+2. Does the GPIO 31 pulse blank the display? Order: read the ID with no reset
+   first; if safe mode times out, pulse GPIO 31 (the vendor pulses before
+   detection, 20 ms low / 50 ms high) and retry. Software reset stays between
+   the two only when the bus is alive and the ID is wrong. Each attempt is
+   recorded as p0= and p2=.
 3. Is the descriptor table readable and self-consistent before any write, and
    does the host CRC-32C of the main range read zero on the chip?
 4. Does the config hardware CRC equal `0xEABE6523`?

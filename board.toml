@@ -187,7 +187,7 @@ kernel_args = [
     # interrupt and the GIC route stay masked while the board glue reads the
     # level and drains the controller from its own thread.
     "gta4l-touch=1",
-    "gta4l-touch-spimode=1",
+    "gta4l-touch-spimode=3",
     "gta4l-touch-hid=0",
     "gta4l-touch-poll=1",
     "gta4l-touch-reset=1",
