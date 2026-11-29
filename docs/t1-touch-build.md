@@ -1,7 +1,7 @@
 # T1: Himax HX83102E touch bring-up
 
-Status: **T1, T1b, T1c, T1d, T1e, T1f, T1g and T1h are consumed. T2 is built
-and preflighted 29/29; no device write has been made.** T1c passed the clock gate and GENI setup but stopped at
+Status: **T1, T1b, T1c, T1d, T1e, T1f, T1g and T1h are consumed. T2 is
+written once to p69 and its single boot is pending, started by the owner.** T1c passed the clock gate and GENI setup but stopped at
 `st=4/-1` because the Himax transport was never installed; T1d installed it
 and reached `st=4/-6`, a safe-mode timeout with no state captured. T1e sends
 each write in one chip-select window, uses the vendor detection timing, wakes
@@ -769,3 +769,21 @@ The T2 image links the pinned ShengHidInput consumer and starts it only when
 No device write has been made. The HID archive builds with 10 own
 NativeHidInput slots and 52 original imports bound; the board probe and the
 dense-slot producer are linked.
+
+## T2 device write (2026-11-29)
+
+Owner-approved BOOT-only write. Battery 96%, TWRP 3.7.1, userdata unmounted,
+no backup files.
+
+- Read-only T1h close-out matched full p69 `64ecbd2f…`, image `8219f7fd…`,
+  first 4 KiB `f876f391…`, boundaries, RECOVERY/EFS/sec_efs, userdata
+  manifest and both vroots.
+- 20,920 blocks written and read back: image `67a7d6d5…`, first 4 KiB
+  `a867dce3…`, last image block `0c78f1b7…`, full p69 `1886bfd2…` (the
+  predicted image plus the unchanged tail), protected partitions, manifest
+  and both vroots unchanged.
+- Staging removed. **Not booted. The owner starts the single T2 boot. This
+  image has no deadline panic; judge it by the screen. Do not boot T1, T1b,
+  T1c, T1d, T1e, T1f, T1g or T1h again, and do not boot T2 twice.**
+
+Report: `out/gta4l/t2-touch-owner-read-evidence/flash-record.json`.
