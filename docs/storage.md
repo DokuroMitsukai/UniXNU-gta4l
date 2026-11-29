@@ -173,10 +173,13 @@ alternate slot, then the record copy that does not hold the current record; a
 new page gets both copies. Host tests pass for torn page writes, torn record
 blocks and cross-page record rollback; no case reloads a mixed page.
 
+The v2 kernel `54d0e512` built with RamBlock `ce85921` and passed the final
+QEMU storage-ABI audit (`out/gta4l/storage-abi-v2-final`); it is not booted.
 The v2 format is **not yet hardware-qualified**, and the larger store extent
-has not been owner-approved for initialization. The shared `components.toml`
-pin in this workspace points to the fork at `ce85921`; no PR to UniXNU was
-opened, so an external clean build needs that pin kept or the branch merged. Persistent Data remains off. The scratch transport result
+has not been owner-approved for initialization. UniXNU commit `7953dc6`
+(local, not pushed) pins `components.toml` and the submodule gitlink to the
+fork at `ce85921`; no PR to UniXNU was opened, so an external clean build
+needs that pin published and the fork branch kept. Persistent Data remains off. The scratch transport result
 and APFS recovery behavior are separate qualifications.
 
 Multi-block CMD25, discard, partition switching and DMA writes remain out of
