@@ -246,10 +246,20 @@ while the completion path reported failure. This is consistent with the
 CMD19 missing-`TC` shape but does not establish the same cause: a late data
 error bit, a missed `TC`, and a CMD13 failure all fit the observation.
 
+A second run with the R1-first, live-buffer-space ordering completed five
+sectors exactly and timed out on the sixth. The sixth sector read back all
+zero, so the timeout occurred before that sector reached media; both guard
+pages and all protected objects were unchanged. The terminal sample again had
+buffer-write-ready latched, no transfer-complete and no SDHCI error, but the
+stale R1 from the previous successful `CMD13` is not evidence about the
+failed sector.
+
 The next CMD24 diagnostic keeps the same one-page scope, checks R1 before
-the first buffer word, waits for live buffer space per word, and reports the
-first failed LBA, the mapped error, raw R1, and the terminal normal/error/
-present-state registers. It does not retry or restore automatically.
+the first buffer word, waits for live buffer space per word, and adds the
+failed phase (command, buffer feed, completion wait, card-status wait) and
+the number of buffer words queued. It also reports the first failed LBA, the
+mapped error, raw R1, and the terminal normal/error/present-state registers.
+It does not retry or restore automatically.
 
 ## 7. Owner questions
 

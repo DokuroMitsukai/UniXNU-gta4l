@@ -295,6 +295,8 @@ def policy():
           'policy: scratch pattern covers all eight sectors')
     check('sok=' in adapter and 'flba=' in adapter,
           'policy: scratch reports confirmed sectors and the failed LBA')
+    check('ph=%u fed=%u' in adapter,
+          'policy: scratch reports the failed phase and buffer words')
     core = (ROOT / 'package' / 'Gta4lEmmc.c').read_text()
     check('GTA4L_EMMC_PRESENT_BUFFER_WRITE_READY' in core,
           'policy: CMD24 waits for live buffer space')

@@ -12570,6 +12570,8 @@ Gta4lEmmcBlock::runScratch(void)
 	uint32_t rr = 0u;
 	uint32_t gd = 0u;
 	uint32_t cc = 0xffffffffu;
+	uint32_t ph = 0u;
+	uint32_t fed = 0u;
 	uint32_t sok = 0u;
 	uint32_t flba = 0u;
 	int ferr = 0;
@@ -12667,6 +12669,8 @@ Gta4lEmmcBlock::runScratch(void)
 			stage = 10u;
 			rc = 1u;
 			flba = (uint32_t)(lba + sector);
+			ph = host.write_phase;
+			fed = host.write_fed;
 			ferr = wr;
 			fr1 = host.card_status;
 			fpresent = host.fail_present;
@@ -12699,6 +12703,8 @@ Gta4lEmmcBlock::runScratch(void)
 			stage = 13u;
 			rc = 1u;
 			flba = (uint32_t)(lba + sector);
+			ph = host.write_phase;
+			fed = host.write_fed;
 			ferr = wr;
 			fr1 = host.card_status;
 			fpresent = host.fail_present;
@@ -12757,10 +12763,11 @@ Gta4lEmmcBlock::runScratch(void)
 unlock:
 	IOLockUnlock(gate);
 done:
-	panic("GTA4L-EMMC SCRATCH: rc=%u st=%u lba=0x%x sok=%u flba=0x%x "
-	    "err=%d r1=0x%x ps=0x%x ni=0x%x ei=0x%x pw=%u pr=%u rw=%u "
-	    "rr=%u gd=%u cc=%u", rc, stage, (unsigned)lba, sok, flba, ferr,
-	    fr1, fpresent, fnormal, ferror, pw, pr, rw, rr, gd, cc);
+	panic("GTA4L-EMMC SCRATCH: rc=%u st=%u ph=%u fed=%u lba=0x%x "
+	    "sok=%u flba=0x%x err=%d r1=0x%x ps=0x%x ni=0x%x ei=0x%x "
+	    "pw=%u pr=%u rw=%u rr=%u gd=%u cc=%u", rc, stage, ph, fed,
+	    (unsigned)lba, sok, flba, ferr, fr1, fpresent, fnormal, ferror,
+	    pw, pr, rw, rr, gd, cc);
 }
 
 extern "C" unsigned

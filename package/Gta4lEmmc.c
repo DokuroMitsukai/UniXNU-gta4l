@@ -1427,6 +1427,7 @@ gta4l_emmc_pio_write_block(struct gta4l_emmc_host *host, const uint8_t *bytes,
 	/* One budget for the whole block, not one per word: a controller
 	 * that stops granting space must end at the data bound. */
 	for (byte = 0; byte < length; byte += 4u) {
+		host->write_phase = 1;
 		for (;;) {
 			if (gta4l_emmc_deadline_check(host) !=
 			    GTA4L_EMMC_OK) {
@@ -1451,6 +1452,7 @@ gta4l_emmc_pio_write_block(struct gta4l_emmc_host *host, const uint8_t *bytes,
 		    ((uint32_t)bytes[byte + 3u] << 24);
 		gta4l_emmc_write32(host, GTA4L_EMMC_SPACE_SDHCI,
 		    GTA4L_EMMC_REG_BUFFER_DATA_PORT, word);
+		host->write_fed++;
 	}
 	return GTA4L_EMMC_OK;
 }
@@ -1479,6 +1481,10 @@ gta4l_emmc_write_data(struct gta4l_emmc_host *host, uint32_t index,
 	if ((buffer == 0) || ((length % 4) != 0) ||
 	    (length == 0) || (length > 0xFFFFu)) {
 		return GTA4L_EMMC_ERR_ARG;
+	}
+	if (strict != 0) {
+		host->write_phase = 0;
+		host->write_fed = 0;
 	}
 	command = (uint16_t)((index << 8) | flags | GTA4L_EMMC_CMD_DATA);
 	if (gta4l_emmc_wait_inhibit(host) != GTA4L_EMMC_OK) {
@@ -1591,6 +1597,9 @@ gta4l_emmc_write_data(struct gta4l_emmc_host *host, uint32_t index,
 				}
 			}
 			data_done = 1;
+			if (strict != 0) {
+				host->write_phase = 2;
+			}
 		}
 		if ((command_done != 0) && (data_done != 0) &&
 		    ((normal & GTA4L_EMMC_INT_TC) != 0)) {
@@ -2258,6 +2267,7 @@ gta4l_emmc_write_sector(struct gta4l_emmc_host *host, uint32_t lba,
 		host->card_status = response;
 		return GTA4L_EMMC_ERR_CARD_STATUS;
 	}
+	host->write_phase = 3;
 	return gta4l_emmc_wait_tran(host);
 }
 

@@ -36,6 +36,7 @@ SCENARIOS = [
     'write-sector-no-tc',
     'write-sector-r1-error',
     'write-sector-fifo-stall',
+    'write-sector-fifo-partial',
     'write-sector-never-ready',
     'write-sector-out-of-range',
     'read-without-init',

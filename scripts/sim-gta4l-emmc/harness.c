@@ -208,6 +208,7 @@ struct sim {
 	int write_data_timeout;
 	int write_response_error;
 	int write_fifo_stall;
+	uint32_t write_fifo_stall_after;
 	uint32_t write_lba;
 	uint32_t write_words;
 	uint8_t write_sector[GTA4L_EMMC_BLOCK_BYTES];
@@ -969,6 +970,8 @@ sim_read32(void *context, uint32_t space, uint32_t offset)
 			}
 			if ((sim->write_active != 0) &&
 			    (sim->write_fifo_stall == 0) &&
+			    ((sim->write_fifo_stall_after == 0u) ||
+			    (sim->write_words < sim->write_fifo_stall_after)) &&
 			    (sim->write_words <
 			    (GTA4L_EMMC_BLOCK_BYTES / 4u))) {
 				value |=
@@ -3400,6 +3403,7 @@ main(int argc, char **argv)
 	    scenario_is(scenario, "write-sector-no-tc") ||
 	    scenario_is(scenario, "write-sector-r1-error") ||
 	    scenario_is(scenario, "write-sector-fifo-stall") ||
+	    scenario_is(scenario, "write-sector-fifo-partial") ||
 	    scenario_is(scenario, "write-sector-never-ready") ||
 	    scenario_is(scenario, "write-sector-out-of-range")) {
 		static const uint8_t pattern[4] = {0x5a, 0x3c, 0xa5, 0xc3};
@@ -3416,6 +3420,8 @@ main(int argc, char **argv)
 			sim.write_response_error = 1;
 		} else if (scenario_is(scenario, "write-sector-fifo-stall")) {
 			sim.write_fifo_stall = 1;
+		} else if (scenario_is(scenario, "write-sector-fifo-partial")) {
+			sim.write_fifo_stall_after = 40u;
 		} else if (scenario_is(scenario, "write-sector-never-ready")) {
 			sim.cmd13_never_ready = 1;
 		} else if (scenario_is(scenario, "write-sector-out-of-range")) {
@@ -3436,25 +3442,44 @@ main(int argc, char **argv)
 			check(memcmp(sim.write_sector, sector,
 			    sizeof(sector)) == 0,
 			    "CMD24 sector content mismatch");
+			check(host.write_phase == 3u && host.write_fed == 128u,
+			    "successful CMD24 phase/count mismatch");
 		} else if (scenario_is(scenario, "write-sector-crc")) {
 			check(result == GTA4L_EMMC_ERR_DATA_CRC,
 			    "CMD24 data CRC was not reported");
+			check(host.write_phase == 0u && host.write_fed == 0u,
+			    "data error fed the FIFO");
 		} else if (scenario_is(scenario, "write-sector-timeout")) {
 			check(result == GTA4L_EMMC_ERR_DATA_TIMEOUT,
 			    "CMD24 data timeout was not reported");
+			check(host.write_phase == 0u && host.write_fed == 0u,
+			    "data timeout fed the FIFO");
 		} else if (scenario_is(scenario, "write-sector-no-tc")) {
 			check(result == GTA4L_EMMC_ERR_DATA_TIMEOUT,
 			    "withheld TC did not end at the data bound");
+			check(host.write_phase == 2u && host.write_fed == 128u,
+			    "TC timeout phase/count mismatch");
 		} else if (scenario_is(scenario, "write-sector-r1-error")) {
 			check(result == GTA4L_EMMC_ERR_CARD_STATUS,
 			    "CMD24 R1 error was not reported");
 			check(sim.write_words == 0,
 			    "a bad R1 still queued buffer words");
+			check(host.write_phase == 0u && host.write_fed == 0u,
+			    "R1 error phase/count mismatch");
 		} else if (scenario_is(scenario, "write-sector-fifo-stall")) {
 			check(result == GTA4L_EMMC_ERR_DATA_TIMEOUT,
 			    "stalled buffer space was not reported");
 			check(sim.write_words == 0,
 			    "a stalled FIFO accepted a word");
+			check(host.write_phase == 1u && host.write_fed == 0u,
+			    "FIFO stall phase/count mismatch");
+		} else if (scenario_is(scenario, "write-sector-fifo-partial")) {
+			check(result == GTA4L_EMMC_ERR_DATA_TIMEOUT,
+			    "partial FIFO stall was not reported");
+			check(sim.write_words == 40u,
+			    "partial FIFO stall word count mismatch");
+			check(host.write_phase == 1u && host.write_fed == 40u,
+			    "partial FIFO stall phase/count mismatch");
 		} else if (scenario_is(scenario, "write-sector-never-ready")) {
 			check(result == GTA4L_EMMC_ERR_CARD_NOT_READY,
 			    "never-ready card was not reported");

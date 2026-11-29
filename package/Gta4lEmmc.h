@@ -570,6 +570,11 @@ struct gta4l_emmc_host {
 	uint32_t fail_present;   /* raw present state before clear */
 	uint32_t fail_response[4]; /* raw RESPONSE0..3 before clear */
 	uint32_t fail_step;      /* last_step when the failure was recorded */
+	/* CMD24 diagnostic only: 0 = command, 1 = buffer feed, 2 = completion
+	 * wait, 3 = card-status wait. write_fed counts buffer words queued for
+	 * the last sector. */
+	uint32_t write_phase;
+	uint32_t write_fed;
 	uint32_t cmd1_attempts;  /* CMD1 attempts in the last card_ready call */
 	uint32_t cmd1_timeouts;  /* CMD1 attempts that returned a timeout */
 	uint32_t cmd1_response[4]; /* raw RESPONSE0..3 after a ready CMD1 */
