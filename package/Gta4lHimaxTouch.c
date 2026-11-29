@@ -1167,17 +1167,20 @@ gta4l_himax_run(void)
 	struct himax_blob blob;
 	int result;
 
-	if (gta4l_touch_enabled == 0u) {
+	{
 		char nt_line[160];
 		uint32_t nt_enabled = 0u;
 
-		/* Diagnostic-only Novatek first stage; it reports and panics. */
+		/* Diagnostic-only Novatek first stage; it reports and panics
+		 * before the Himax path so one payload can probe either. */
 		if ((PE_parse_boot_argn("gta4l-touch-nt", &nt_enabled,
 		    sizeof(nt_enabled)) != 0) && (nt_enabled != 0u) &&
 		    (gta4l_novatek_probe_line(nt_line,
 		    sizeof(nt_line)) != 0)) {
 			panic("%s", nt_line);
 		}
+	}
+	if (gta4l_touch_enabled == 0u) {
 		return;
 	}
 	gta4l_himax.stage = GTA4L_HIMAX_STAGE_BOOT;

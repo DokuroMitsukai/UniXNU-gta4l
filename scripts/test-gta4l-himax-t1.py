@@ -108,7 +108,7 @@ NEEDLES = [
     ('firmware-hash', 'build', 'bb4ae5973d32dfffa26506aac0f415e457a4daa3'
      'a21eb49da7f6339e9975d286'),
     ('firmware-bytes', 'build', 'FIRMWARE_BYTES = 131072'),
-    ('firmware-generated', 'build', 'gta4l_himax_firmware_djn_jdi'),
+    ('firmware-generated', 'build', 'Gta4lHimaxPanels.h'),
     ('entry-preflight', 'build', "'gta4l_himax_preflight'"),
     ('entry-run', 'build', "'gta4l_himax_run'"),
     ('main-crc-protocol', 'protocol', 'local.main_crc != 0u'),
@@ -411,7 +411,7 @@ def structural(texts):
         bad.append('upload-pin-not-gated')
 
     # The upload must be refused before any write on a bad main CRC.
-    if 'if ((gta4l_himax.main_crc != 0u) ||' not in glue:
+    if 'if (gta4l_himax.main_crc != 0u) {' not in glue:
         bad.append('main-crc-not-gated')
     if 'himax_upload(&gta4l_bus, &blob, gta4l_cfg' not in glue:
         bad.append('upload-missing')
@@ -462,7 +462,7 @@ def main():
         ('upload-pin-always', 'glue',
          '(path == 2u) ? 1 : 0', '1'),
         ('main-crc-open', 'glue',
-         'if ((gta4l_himax.main_crc != 0u) ||', 'if (0 ||'),
+         'if (gta4l_himax.main_crc != 0u) {', 'if (0) {'),
         ('hid-on', 'glue',
          'static uint32_t gta4l_touch_hid;',
          'static uint32_t gta4l_touch_hid = 1u;'),
