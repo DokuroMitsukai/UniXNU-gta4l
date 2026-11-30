@@ -207,7 +207,15 @@ It is not booted; the owner starts the single boot. The initialization left
 56,049 committed pages at epoch 1, including the persisted APFS container and
 volume superblock pages. The separate resume-only image `819fa659` (payload
 `76ce66f2`, mode 3) was written once; full p69 `06e11606` matched and the same
-protected regions matched. It is not booted. UniXNU `a6e330c` is local
+protected regions matched. It is not booted. A private pre-canary baseline
+holds all 89,563 committed pages and 94,640 nonzero slot blocks, with no
+nonzero slot for an uncommitted page. An opt-in canary patch writes one fixed
+4 KiB file under `/private/var/db` after the Data mount and before launchd
+(`gta4l-data-canary=1`), or reads it (`=2`), and reports `cn=` in the summary
+only when armed. Kernel `12d2f583` passes the stack gate and the storage-ABI
+audit; the canary-write image `7ab3f840` (payload `a6e37605`) was written once
+with full p69 `18569d0b` and the same protected hashes. It is not booted.
+UniXNU `a6e330c` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
