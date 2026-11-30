@@ -260,8 +260,13 @@ scratch guards and padded SHNGROOT matched. This qualifies the record-copy
 boundary with one current and one old copy, not power-loss durability. The stress
 image `4e602d05` (payload `d0c458c1`, kernel `bf85fd13`, mode 3) was written
 once with full p69 `2be69f9e`; it rewrites a separate stress file continuously
-and leaves the original canary untouched. It is not booted; the owner
-force-resets about four minutes after power-on. UniXNU `f7c2a16` is local
+and leaves the original canary untouched. The owner force-reset during the
+loop. The audit found 140,648 pages with none missing or rolled back; only
+page 380 changed, with both record copies valid (sequences 21,893 and 21,892),
+and its selected slot held the canary content. The original canary, epoch 1,
+BOOT and tail, protected regions and padded SHNGROOT matched. This qualifies
+forced-reset recovery during about 21,893 write+fsync cycles, not physical
+power loss or a torn 4 KiB block. UniXNU `f7c2a16` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery

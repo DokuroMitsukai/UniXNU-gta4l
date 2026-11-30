@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8100,6 +8100,152 @@
+@@ -8100,6 +8100,171 @@
  	int close_error = vnode_close(vp, FWRITE, ctx);
  	return error ? error : close_error;
  }
@@ -34,7 +34,7 @@
 +}
 +
 +static int
-+gta4l_canary_write(vfs_context_t ctx)
++gta4l_canary_write_path(const char *path, vfs_context_t ctx)
 +{
 +	vnode_t vp = NULLVP;
 +	uint8_t *page = kalloc_data(GTA4L_CANARY_BYTES, Z_WAITOK);
@@ -42,7 +42,7 @@
 +		return ENOMEM;
 +	}
 +	gta4l_canary_fill(page);
-+	int error = vnode_open(GTA4L_CANARY_PATH,
++	int error = vnode_open(path,
 +	    O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, 0600, 0, &vp, ctx);
 +	int resid = 0;
 +	if (!error) {
@@ -71,6 +71,12 @@
 +	}
 +	kfree_data(page, GTA4L_CANARY_BYTES);
 +	return error;
++}
++
++static int
++gta4l_canary_write(vfs_context_t ctx)
++{
++	return gta4l_canary_write_path(GTA4L_CANARY_PATH, ctx);
 +}
 +
 +static int
@@ -145,6 +151,19 @@
 +	} else if (mode == 2) {
 +		error = gta4l_canary_check(ctx);
 +		gta4l_data_canary_state = (error == ENOENT) ? 3 : error ? 4 : 2;
++	} else if (mode == 3) {
++		/* Continuous stress: rewrite and fsync the same file until reset or
++		 * the deadline panic. The file content is unchanged, so the store
++		 * audit is the evidence; the next boot rechecks the canary. */
++		gta4l_data_canary_state = 7;
++		for (;;) {
++			error = gta4l_canary_write_path(
++			    "/private/var/db/gta4l-stress.bin", ctx);
++			if (error) {
++				gta4l_data_canary_state = 5;
++				break;
++			}
++		}
 +	} else {
 +		gta4l_data_canary_state = 6;
 +	}
@@ -153,7 +172,7 @@
  /* Creates the missing parent directories of an addon path with the mkdir syscall, /private/var/ngpu itself included (a Data seed
   * that never had add-gpu-plugin-data.py applied has none). The scratch is one 4 KiB page; the mount arguments end below 0xa00. */
  static int
-@@ -8770,6 +8916,7 @@
+@@ -8770,6 +8935,7 @@
  	if (!error) gta4l_owner_data_mount = data_mount;
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
@@ -161,7 +180,7 @@
  done:
  	if (data_root) vnode_put(data_root);
  	native_owner_data_status = error;
-@@ -10267,6 +10414,13 @@
+@@ -10267,6 +10433,13 @@
  	    abn4, lc1, lc2, lw1, lw2, lo,
  	    (unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts),
  	    ln, ls, bs, tl, sbo, brk);
