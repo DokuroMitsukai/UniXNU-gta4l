@@ -323,10 +323,13 @@ high pages.
 S6g grow, tree, policy, plain-framebuffer files and packed metadata; the 6 GiB
 payload builds with the strict launchd and skip-setup gates. `runScratch()`
 refuses a Data layout above 2 GiB before any I/O, so the legacy scratch page
-cannot be written inside an expanded store. The final BOOT image `8eab7690`
-(payload `6163ccd3`, kernel `52ad5d60`) passed 29 preflight gates and the
+cannot be written inside an expanded store. The first 6 GiB image `8eab7690`
+failed before XNU at the UEFI boot menu with `Out of Resources`: it used the
+board default `owned_memory_size` `0x7fe00000`. The same image was rebuilt
+with the working verifier value `0x7c000000` as `7b02ca8d` (payload
+`6f138bfc`, kernel `52ad5d60`), passed 29 preflight gates and the
 exact-kernel storage-ABI audit, and was written once to BOOT. Full p69
-`1ccaff9d` matched the image plus the unchanged tail; protected partitions
+`b9267576` matched the image plus the unchanged tail; protected partitions
 and vroots were unchanged. It is not booted; the owner starts the single
 6 GiB boot.
 
