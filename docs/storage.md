@@ -233,8 +233,11 @@ record copy on a read-write open before serving reads and fails the open if the
 repair write fails; read-only opens make no writes. Kernel `6bf11cf9` passes the
 stack gate and the storage-ABI audit. Page 145,742 had one record copy on media before the
 repair boot. Repair image `da3e9502` (payload `00e1f617`, kernel `6bf11cf9`) was written once
-with full p69 `91019e33` and the same protected hashes. It is not booted; the open must repair
-the missing record copy and the summary must report `cn=2`. No power-loss test has run. UniXNU `a6e330c` is local
+with full p69 `91019e33` and the same protected hashes. The boot reported `cn=2/0`. Close-out found 140,648 committed pages with both
+copies for every page, including 145,742, and no missing or rolled-back page
+among the 140,578 pre-repair pages. The canary, BOOT and tail, protected
+partitions, scratch guards and padded SHNGROOT matched. A fresh private
+post-repair backup holds 140,648 pages. No power-loss test has run. UniXNU `a6e330c` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
