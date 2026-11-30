@@ -228,8 +228,11 @@ the other 140,577 had both, and no invalid records or conflicting ties were
 found. A fresh private backup of the extent holds the 140,578 pages. RamBlock
 `8235d2c` restores an in-memory record when its media write fails, so a live
 open cannot serve an uncommitted page; host cases cover a failed overwrite and
-a new page whose second record write fails. Kernel `dba55159` passes the stack
-gate and the storage-ABI audit. No power-loss test has run. UniXNU `a6e330c` is local
+a new page whose second record write fails. `f0ac855` repairs a single valid
+record copy on a read-write open before serving reads and fails the open if the
+repair write fails; read-only opens make no writes. Kernel `6bf11cf9` passes the
+stack gate and the storage-ABI audit. Page 145,742 still has one record copy on
+media because no repair kernel has booted. No power-loss test has run. UniXNU `a6e330c` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
