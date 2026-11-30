@@ -251,8 +251,13 @@ inactive slot 0 holding the canary, and all 140,648 pages retained. This
 qualifies the page-slot-before-record boundary for this test, not physical
 power-loss durability. The second cut image `5e8f2e97` (payload `31504012`,
 kernel `e68dd0ce`, store cut 2) was written once with full p69 `740993f1`
-and the same protected hashes. It is not booted; the expected marker is
-`GTA4L-STORE-CUT mode=2`. UniXNU `f7c2a16` is local
+and the same protected hashes. The boot produced `GTA4L-STORE-CUT mode=2
+block=1`. Page 9 advanced from `(4,1)` to `(5,0)`: copy 0 current, copy 1 still
+valid and old, slot 0 holding the canary and slot 1 the old page. Page 0 also
+advanced from an earlier boot and kept both copies. No record copy was missing,
+all 140,648 pages remained, and the header, BOOT and tail, protected regions,
+scratch guards and padded SHNGROOT matched. This qualifies the record-copy
+boundary with one current and one old copy, not power-loss durability. UniXNU `f7c2a16` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
