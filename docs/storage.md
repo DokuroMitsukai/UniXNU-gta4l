@@ -174,13 +174,37 @@ new page gets both copies. Host tests pass for torn page writes, torn record
 blocks and cross-page record rollback; no case reloads a mixed page.
 
 The v2 kernel `54d0e512` built with RamBlock `ce85921` and passed the final
-QEMU storage-ABI audit (`out/gta4l/storage-abi-v2-final`); it is not booted.
-The v2 format is **not yet hardware-qualified**, and the larger store extent
-has not been owner-approved for initialization. UniXNU commit `7953dc6`
-(local, not pushed) pins `components.toml` and the submodule gitlink to the
-fork at `ce85921`; no PR to UniXNU was opened, so an external clean build
-needs that pin published and the fork branch kept. Persistent Data remains off. The scratch transport result
-and APFS recovery behavior are separate qualifications.
+QEMU storage-ABI audit (`out/gta4l/storage-abi-v2-final`). Its first
+write-enabled initialization boot is described below.
+
+### Initialization attempt and stack fix
+
+The first initialization image (`e16f3035`, kernel `54d0e512`) reached XNU and
+panicked with `Invalid kernel stack pointer (probable overflow)` in the
+exception entry. The backtrace resolves to
+`storeVerifyGpt -> storeOpen -> native_ufs_store_open -> attachStore`. In that
+kernel `attachStore` held 8,336 bytes (the inlined v2 open buffers), `storeOpen`
+4,848 and `storeVerifyGpt` 1,168: 14,544 bytes of the 16 KiB kernel stack. The
+pre-flight stack gate had parsed `sub sp, sp, #0x2, lsl #12` as 2 bytes and so
+missed the frame; it now applies the shift and bounds the whole Data mount
+chain.
+
+The read-only close-out, with userdata unmounted, hashed the complete 2.008 GiB
+extent as all zero (`9d0905e9...`), with the v2 header and every record block
+zero. BOOT and its tail, both GPT copies, RECOVERY, EFS, sec_efs, the manifest,
+both VerifiedRoot objects and the scratch page and guards all matched. The
+panic wrote nothing to the store.
+
+RamBlock `614b4ff` keeps the page buffers off the stack and makes attach fail
+closed: a requested mode that cannot open or restore its store leaves Data
+unpublished. Mode 3 resumes through the direct store path. The v2 kernel
+`42687547` (RamBlock `614b4ff`, local UniXNU pin `a6e330c`) passes the stack gate
+and the storage-ABI audit `out/gta4l/storage-abi-v2-stackfix`; it is not booted.
+The extent is owner-approved and the next image is an explicit initialization.
+UniXNU `a6e330c` is local and not pushed, and no UniXNU PR was opened, so an
+external clean build needs that pin published and the fork branch kept.
+Persistent Data remains off. The scratch transport result and APFS recovery
+behavior are separate qualifications.
 
 Multi-block CMD25, discard, partition switching and DMA writes remain out of
 scope.

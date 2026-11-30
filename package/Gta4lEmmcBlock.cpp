@@ -12348,16 +12348,27 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 		return 0;
 	}
 	if (mode >= 2u) {
-		uint8_t header[GTA4L_EMMC_STORE_BLOCK_BYTES];
+		uint8_t *header;
 		uint32_t hindex;
 		int headerState;
 
+		header = (uint8_t *)IOMallocAligned(
+		    GTA4L_EMMC_STORE_BLOCK_BYTES, PAGE_SIZE);
+		if (header == nullptr) {
+			if (why != nullptr) {
+				*why = "header memory";
+			}
+			IOLockUnlock(gate);
+			return 0;
+		}
 		for (hindex = 0u;
 		    hindex < GTA4L_EMMC_STORE_SECTORS_PER_BLOCK; hindex++) {
 			if (gta4l_emmc_read_block(&host,
 			    storePlan.first_lba + hindex,
 			    header + hindex * GTA4L_EMMC_STORE_SECTOR_BYTES) !=
 			    GTA4L_EMMC_OK) {
+				IOFreeAligned(header,
+				    GTA4L_EMMC_STORE_BLOCK_BYTES);
 				if (why != nullptr) {
 					*why = "header read";
 				}
@@ -12366,7 +12377,9 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 			}
 		}
 		headerState = gta4l_emmc_store_header_state(header,
-		    sizeof(header), pages, native_ram_block_seed_sha256);
+		    GTA4L_EMMC_STORE_BLOCK_BYTES, pages,
+		    native_ram_block_seed_sha256);
+		IOFreeAligned(header, GTA4L_EMMC_STORE_BLOCK_BYTES);
 		if (!gta4l_emmc_store_mode_allows(mode, headerState)) {
 			if (why != nullptr) {
 				if (headerState ==

@@ -325,9 +325,13 @@ def policy():
     check('(mode == 3u) ? 2u : mode' in adapter,
           'policy: resume maps to the RamBlock read-write path')
     check('gta4l_emmc_store_header_state(header,' in adapter and
-          'sizeof(header), pages' in adapter and
+          'GTA4L_EMMC_STORE_BLOCK_BYTES, pages' in adapter and
           'native_ram_block_seed_sha256' in adapter,
           'policy: storeOpen classifies the exact overlay header')
+    check('header = (uint8_t *)IOMallocAligned(' in adapter and
+          'IOFreeAligned(header,' in adapter and
+          'uint8_t header[GTA4L_EMMC_STORE_BLOCK_BYTES]' not in adapter,
+          'policy: storeOpen keeps the header off the kernel stack')
     check('gta4l_emmc_store_mode_allows(mode, headerState)' in adapter,
           'policy: storeOpen enforces the initialize/resume policy')
     check('reset not allowed' in adapter,
