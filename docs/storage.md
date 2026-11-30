@@ -203,7 +203,11 @@ and the storage-ABI audit `out/gta4l/storage-abi-v2-stackfix`; it is not booted.
 The extent is owner-approved. The initialization image `0d25c914` (payload
 `633a52c9`) was written once to BOOT; full p69 `45be512f` matched the image
 plus unchanged tail and the protected partitions, manifest and vroots matched.
-It is not booted; the owner starts the single boot. UniXNU `a6e330c` is local
+It is not booted; the owner starts the single boot. The initialization left
+56,049 committed pages at epoch 1, including the persisted APFS container and
+volume superblock pages. The separate resume-only image `819fa659` (payload
+`76ce66f2`, mode 3) was written once; full p69 `06e11606` matched and the same
+protected regions matched. It is not booted. UniXNU `a6e330c` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
