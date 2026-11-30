@@ -200,9 +200,12 @@ closed: a requested mode that cannot open or restore its store leaves Data
 unpublished. Mode 3 resumes through the direct store path. The v2 kernel
 `42687547` (RamBlock `614b4ff`, local UniXNU pin `a6e330c`) passes the stack gate
 and the storage-ABI audit `out/gta4l/storage-abi-v2-stackfix`; it is not booted.
-The extent is owner-approved and the next image is an explicit initialization.
-UniXNU `a6e330c` is local and not pushed, and no UniXNU PR was opened, so an
-external clean build needs that pin published and the fork branch kept.
+The extent is owner-approved. The initialization image `0d25c914` (payload
+`633a52c9`) was written once to BOOT; full p69 `45be512f` matched the image
+plus unchanged tail and the protected partitions, manifest and vroots matched.
+It is not booted; the owner starts the single boot. UniXNU `a6e330c` is local
+and not pushed, and no UniXNU PR was opened, so an external clean build needs
+that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
 behavior are separate qualifications.
 
