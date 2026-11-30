@@ -243,7 +243,10 @@ unchanged, the selected slot matching the post-repair backup, the inactive slot
 holding exactly the canary content, and all 140,648 pages retained. This is the
 intended page-boundary state but not a clean planned test. RamBlock `63f56f5`
 makes the owner mandatory; kernel `e68dd0ce` passes the stack gate and the
-storage-ABI audit. No fixed cut image has booted. UniXNU `f7c2a16` is local
+storage-ABI audit. The fixed page-boundary image `053ee168` (payload
+`956c4e63`, kernel `e68dd0ce`) was written once with full p69 `61b2a673` and
+the same protected hashes. It is not booted; the expected marker is
+`GTA4L-STORE-CUT mode=1`. UniXNU `f7c2a16` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
