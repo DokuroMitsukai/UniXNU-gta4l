@@ -266,7 +266,10 @@ page 380 changed, with both record copies valid (sequences 21,893 and 21,892),
 and its selected slot held the canary content. The original canary, epoch 1,
 BOOT and tail, protected regions and padded SHNGROOT matched. This qualifies
 forced-reset recovery during about 21,893 write+fsync cycles, not physical
-power loss or a torn 4 KiB block. UniXNU `f7c2a16` is local
+power loss or a torn 4 KiB block. The plain verifier `2bb9e370` (payload
+`d355d2bd`, kernel `bf85fd13`, mode 3 plus canary check) was written once with
+full p69 `4aa05fb4` and the same protected hashes. It is not booted; `cn=2`
+proves Data mounts and the original canary reads back after the reset. UniXNU `f7c2a16` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
