@@ -237,7 +237,7 @@ with full p69 `91019e33` and the same protected hashes. The boot reported `cn=2/
 copies for every page, including 145,742, and no missing or rolled-back page
 among the 140,578 pre-repair pages. The canary, BOOT and tail, protected
 partitions, scratch guards and padded SHNGROOT matched. A fresh private
-post-repair backup holds 140,648 pages. No power-loss test has run. UniXNU `a6e330c` is local
+post-repair backup holds 140,648 pages. No physical power-loss test has run. The deterministic first cut image e0df6952b87503a7ed8cad90ef969fd52780785d1daada4f0e2eef4fe93afade (payload a57dfa13, kernel a13f42d4, mode 3, canary write, gta4l-store-cut=1) was written once to BOOT; full p69 acae25f6dcfea920f2710ce5f44f46e477fbeeb838516ed50c6886257d4561a8 matched the image plus unchanged tail, and the same protected regions matched. It is not booted; the expected panic is GTA4L-STORE-CUT mode=1 after a page-slot write and before its record. UniXNU `a6e330c` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
