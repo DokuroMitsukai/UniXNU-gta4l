@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8100,6 +8100,145 @@
+@@ -8100,6 +8100,146 @@
  	int close_error = vnode_close(vp, FWRITE, ctx);
  	return error ? error : close_error;
  }
@@ -101,16 +101,17 @@
 +		}
 +	}
 +	if (!error) {
-+		for (uint32_t i = 16; i < 48; i++) {
-+			if (page[i] != native_owner_data_seed_sha256[i - 16]) {
-+				error = EAUTH;
-+				break;
-+			}
-+		}
-+		for (uint32_t i = 48; !error && i < GTA4L_CANARY_BYTES; i++) {
-+			if (page[i] != gta4l_canary_byte(i)) {
-+				error = EAUTH;
-+			}
++		uint8_t got[32], want[32];
++		SHA256_CTX hash;
++		SHA256_Init(&hash);
++		SHA256_Update(&hash, page, GTA4L_CANARY_BYTES);
++		SHA256_Final(got, &hash);
++		gta4l_canary_fill(page);
++		SHA256_Init(&hash);
++		SHA256_Update(&hash, page, GTA4L_CANARY_BYTES);
++		SHA256_Final(want, &hash);
++		if (memcmp(got, want, sizeof(got))) {
++			error = EAUTH;
 +		}
 +	}
 +	if (vp) {
@@ -146,7 +147,7 @@
  /* Creates the missing parent directories of an addon path with the mkdir syscall, /private/var/ngpu itself included (a Data seed
   * that never had add-gpu-plugin-data.py applied has none). The scratch is one 4 KiB page; the mount arguments end below 0xa00. */
  static int
-@@ -8770,6 +8909,7 @@
+@@ -8770,6 +8910,7 @@
  	if (!error) gta4l_owner_data_mount = data_mount;
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
@@ -154,7 +155,7 @@
  done:
  	if (data_root) vnode_put(data_root);
  	native_owner_data_status = error;
-@@ -10267,6 +10407,13 @@
+@@ -10267,6 +10408,13 @@
  	    abn4, lc1, lc2, lw1, lw2, lo,
  	    (unsigned long long)((gta4l_tramp_aborts > 99) ? 99 : gta4l_tramp_aborts),
  	    ln, ls, bs, tl, sbo, brk);

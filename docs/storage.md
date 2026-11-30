@@ -215,7 +215,13 @@ nonzero slot for an uncommitted page. An opt-in canary patch writes one fixed
 only when armed. Kernel `12d2f583` passes the stack gate and the storage-ABI
 audit; the canary-write image `7ab3f840` (payload `a6e37605`) was written once
 with full p69 `18569d0b` and the same protected hashes. It is not booted.
-UniXNU `a6e330c` is local
+The write boot reported `cn=1/0`; the close-out found the exact 4 KiB canary
+content (`0ce24788...`) in page slot 19, kept all 89,563 baseline pages, grew
+to 136,481 committed pages with none missing, and matched the full padded
+SHNGROOT. The verifier hashes all 4,096 bytes, has a 300-second fallback and
+cannot create the file; image `c4356257` (payload `95227448`) was written once
+with full p69 `d90e60fa` and the same protected hashes. It is not booted;
+`cn=2` is the expected verifier result. UniXNU `a6e330c` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
