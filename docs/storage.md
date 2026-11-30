@@ -280,7 +280,12 @@ slot 1 no longer matching the stress pattern (the verifier checked the
 original canary, not the stress file); the scratch page and both guards
 unchanged; and BOOT plus tail, both GPT copies, RECOVERY, EFS, sec_efs, the
 manifest and the full padded SHNGROOT including both VerifiedRoot objects
-matching their baselines. UniXNU `f7c2a16` is local and not pushed, and no
+matching their baselines. A fresh read-only backup taken after that audit
+holds all 143,168 pages and 129,008 nonzero selected slots with no stray
+nonzero slot; its extent SHA-256 `e06fdf46…` matched a second full device
+read. A host reconstruction from the original seed and selected slots mounts
+read-only on macOS and its canary matches `0ce24788…`; it is the migration
+baseline, not a qualified 6 GiB image. UniXNU `f7c2a16` is local and not pushed, and no
 UniXNU PR was opened, so an external clean build needs that pin published and
 the fork branch kept.
 
