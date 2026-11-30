@@ -98,9 +98,10 @@ controller lock. The modes are distinct:
 
 Both write modes read and classify the 4 KiB overlay header before arming and
 require `EXT_CSD` to report the card write cache disabled. The default is `0`,
-so the Data volume stays volatile unless the argument is present. The scratch
-transport is hardware-qualified; the persistent store is not, and a failed
-write latches the store closed for the rest of the boot.
+so the Data volume stays volatile unless the argument is present. Modes 2 and
+3 are hardware-qualified for the tested 1 GiB extent; a failed write latches
+the store closed for the rest of the boot, and a failed attach leaves Data
+unpublished.
 
 Before either mode opens, the adapter reads and validates both GPT copies
 (protective MBR, header and entry-array CRCs, matching geometry) and requires
@@ -167,7 +168,7 @@ simulation allowed four of eight sectors, reopened read-only and loaded a
 half-new/half-old page with the presence bit still set.
 
 The v2 overlay in the `gta4lunix/RamBlock` fork `persist/v2-double-buffer`
-(at `ce85921`) replaces the bitmap with two 16-byte commit records per page in
+(at `63f56f5`) replaces the bitmap with two 16-byte commit records per page in
 separate halves of a record area and two 4 KiB page slots. A write goes to the
 alternate slot, then the record copy that does not hold the current record; a
 new page gets both copies. Host tests pass for torn page writes, torn record
@@ -268,12 +269,32 @@ BOOT and tail, protected regions and padded SHNGROOT matched. This qualifies
 forced-reset recovery during about 21,893 write+fsync cycles, not physical
 power loss or a torn 4 KiB block. The plain verifier `2bb9e370` (payload
 `d355d2bd`, kernel `bf85fd13`, mode 3 plus canary check) was written once with
-full p69 `4aa05fb4` and the same protected hashes. It is not booted; `cn=2`
-proves Data mounts and the original canary reads back after the reset. UniXNU `f7c2a16` is local
-and not pushed, and no UniXNU PR was opened, so an external clean build needs
-that pin published and the fork branch kept.
-Persistent Data remains off. The scratch transport result and APFS recovery
-behavior are separate qualifications.
+full p69 `4aa05fb4` and the same protected hashes. The owner booted it once:
+it reported `cn=2/0`, reached `launchd`, and stopped at the expected
+300-second diagnostic deadline. The final read-only TWRP close-out found
+epoch 1 unchanged; 143,168 committed pages, all with two valid record copies
+and no conflicting ties; all 140,648 baseline pages retained with no rollback
+(7,113 advanced and 2,520 new); the original canary page at sequence 5, slot 0
+matching the exact 4 KiB canary digest; the stress page at sequence 21,894,
+slot 1 no longer matching the stress pattern (the verifier checked the
+original canary, not the stress file); the scratch page and both guards
+unchanged; and BOOT plus tail, both GPT copies, RECOVERY, EFS, sec_efs, the
+manifest and the full padded SHNGROOT including both VerifiedRoot objects
+matching their baselines. UniXNU `f7c2a16` is local and not pushed, and no
+UniXNU PR was opened, so an external clean build needs that pin published and
+the fork branch kept.
+
+This hardware-qualifies the opt-in persistent Data store for the tested 1 GiB
+configuration: initialization, resume, a 4 KiB APFS file across boots, repair
+of a missing record copy, two deterministic commit boundaries, and APFS mount
+plus canary read after one forced reset. It does not qualify physical
+power-loss durability, a torn 4 KiB media write, repeated interruption or
+stale-slot fallback, or an interruption between both record writes for a
+first-ever page. The record sequences show repeated commits, not an exact
+count of completed `fsync` calls. Persistent Data remains off unless
+`gta4l-data-persist=2` (new store) or `=3` (resume) is explicitly present.
+The scratch transport result and APFS recovery behavior are separate
+qualifications.
 
 Multi-block CMD25, discard, partition switching and DMA writes remain out of
 scope.
