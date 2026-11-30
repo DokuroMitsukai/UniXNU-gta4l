@@ -301,6 +301,27 @@ count of completed `fsync` calls. Persistent Data remains off unless
 The scratch transport result and APFS recovery behavior are separate
 qualifications.
 
+### 6 GiB host candidate (not installed)
+
+The opt-in 6 GiB layout is prepared and host-verified but not installed or
+device-qualified. The current 1 GiB Data reconstruction grew on macOS to a
+6,442,450,944-byte APFS container with the same volume UUID; the accessible
+tree and original canary were unchanged and `fsck_apfs -n` passed. A prepared
+v2 overlay over the pristine 6 GiB seed decodes with 262,144 records, no
+high-page records and zero mismatches across all 1,572,864 pages. The install
+scope is 2,096 MiB below the old store: 48 MiB of records, the first-1 GiB
+slots and the 4 KiB header last. The complete destination range read back as
+zero, and the old store header and protected partitions are untouched.
+
+`scripts/build-gta4l-diagnostic-payload.py` now pins the approved S5z23 ->
+S6g grow, tree, policy, plain-framebuffer files and packed metadata; the 6 GiB
+payload builds with the strict launchd and skip-setup gates. `runScratch()`
+refuses a Data layout above 2 GiB before any I/O, so the legacy scratch page
+cannot be written inside an expanded store. The final BOOT candidate
+`8eab7690` (payload `6163ccd3`, kernel `52ad5d60`) passes 29 preflight gates
+and the exact-kernel storage-ABI audit. No Data or BOOT write has been
+approved or performed.
+
 Multi-block CMD25, discard, partition switching and DMA writes remain out of
 scope.
 

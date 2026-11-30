@@ -12624,6 +12624,8 @@ Gta4lEmmcBlock::storeGptCheck(void)
 	return valid;
 }
 
+extern volatile uint64_t native_ram_block_bytes;
+
 void
 Gta4lEmmcBlock::runScratch(void)
 {
@@ -12661,6 +12663,16 @@ Gta4lEmmcBlock::runScratch(void)
 	uint32_t word;
 	int wr;
 
+	/*
+	 * The expanded 4/6 GiB layouts place the legacy scratch page inside the
+	 * persistent store. Refuse it even when persistence is off this boot;
+	 * otherwise a diagnostic could overwrite store pages.
+	 */
+	if (native_ram_block_bytes > (2ULL << 30)) {
+		IOLog("GTA4L-EMMC SCRATCH: refused: %llu-byte Data layout overlaps\n",
+		    (unsigned long long)native_ram_block_bytes);
+		return;
+	}
 	if ((gate == nullptr) || (capacityBlocks == 0u)) {
 		stage = 1u;
 		rc = 1u;

@@ -4,6 +4,10 @@
 
 #include "Gta4lEmmcBlockTestSupport.h"
 
+#if defined(GTA4L_EMMC_BLOCK_HOST_TEST)
+volatile uint64_t native_ram_block_bytes = 0;
+#endif
+
 gta4l_test_state gta4l_test;
 static uint8_t gta4l_test_table_shadow[GTA4L_EMMC_BLOCK_DMA_TABLE_BYTES];
 static uint8_t gta4l_test_buffer_shadow[
