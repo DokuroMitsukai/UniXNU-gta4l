@@ -257,7 +257,11 @@ valid and old, slot 0 holding the canary and slot 1 the old page. Page 0 also
 advanced from an earlier boot and kept both copies. No record copy was missing,
 all 140,648 pages remained, and the header, BOOT and tail, protected regions,
 scratch guards and padded SHNGROOT matched. This qualifies the record-copy
-boundary with one current and one old copy, not power-loss durability. UniXNU `f7c2a16` is local
+boundary with one current and one old copy, not power-loss durability. The stress
+image `4e602d05` (payload `d0c458c1`, kernel `bf85fd13`, mode 3) was written
+once with full p69 `2be69f9e`; it rewrites a separate stress file continuously
+and leaves the original canary untouched. It is not booted; the owner
+force-resets about four minutes after power-on. UniXNU `f7c2a16` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
