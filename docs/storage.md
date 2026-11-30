@@ -221,7 +221,15 @@ to 136,481 committed pages with none missing, and matched the full padded
 SHNGROOT. The verifier hashes all 4,096 bytes, has a 300-second fallback and
 cannot create the file; image `c4356257` (payload `95227448`) was written once
 with full p69 `d90e60fa` and the same protected hashes. It is not booted;
-`cn=2` is the expected verifier result. UniXNU `a6e330c` is local
+The verifier reported `cn=2/0`. The final audit matched the canary page in
+its selected slot and kept all 89,563 pre-canary pages. The store had 140,578
+committed pages; page 145,742 had only record copy 0 (sequence 1, slot 0),
+the other 140,577 had both, and no invalid records or conflicting ties were
+found. A fresh private backup of the extent holds the 140,578 pages. RamBlock
+`8235d2c` restores an in-memory record when its media write fails, so a live
+open cannot serve an uncommitted page; host cases cover a failed overwrite and
+a new page whose second record write fails. Kernel `dba55159` passes the stack
+gate and the storage-ABI audit. No power-loss test has run. UniXNU `a6e330c` is local
 and not pushed, and no UniXNU PR was opened, so an external clean build needs
 that pin published and the fork branch kept.
 Persistent Data remains off. The scratch transport result and APFS recovery
