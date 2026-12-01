@@ -56,7 +56,8 @@ media.
 - **Persistence is unusably slow.** The first 6 GiB resume boot
   (`7b02ca8d`, 2026-12-01) reached SpringBoard, but the UI updated about once
   every few seconds; the same regression appeared with the first 1 GiB
-  write-enabled boot. One boot committed 41,055 4 KiB pages. Each update
+  write-enabled boot. One boot committed 78,044 writes to 41,055 distinct
+  pages. Each update
   writes the page slot, re-reads and rewrites a whole 4 KiB record block, and
   every 512-byte sector is a separate CMD24/PIO transfer followed by a fixed
   1 ms CMD13 poll. The RamBlock lock is held across the whole request and the
@@ -315,8 +316,9 @@ This hardware-qualifies the opt-in persistent Data store for the tested 1 GiB
 configuration: initialization, resume, a 4 KiB APFS file across boots, repair
 of a missing record copy, two deterministic commit boundaries, and APFS mount
 plus canary read after one forced reset. The installed 6 GiB overlay adds one
-real iPadOS boot with 41,055 page writes, all records valid, no page lost and
-no write outside the store; it is qualified for durability and layout, not
+real iPadOS boot with 78,044 commits to 41,055 distinct pages, all records
+valid, no page lost and no change in any checked protected region; it is
+qualified for durability and layout, not
 for performance. The store does not qualify physical power-loss durability, a
 torn 4 KiB media write, repeated interruption or stale-slot fallback, or an
 interruption between both record writes for a first-ever page. The record
@@ -381,7 +383,8 @@ The read-only post-boot TWRP audit, with userdata unmounted, found:
   sec_efs `3a265d58` and the full padded SHNGROOT `ae6e18e7` all matching
   their pre-boot hashes.
 
-One boot committed 41,055 page updates, which is consistent with the observed
+One boot committed 78,044 writes to 41,055 distinct pages, which is consistent
+with the observed
 boot and UI stalls: each update costs a slot write plus a whole-record-block
 re-read and rewrite, all in single-sector CMD24/PIO with a fixed 1 ms CMD13
 poll per sector. This qualifies the 6 GiB extent for layout and durability,
