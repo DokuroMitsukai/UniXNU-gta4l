@@ -1,9 +1,13 @@
-# eMMC storage (read-only)
+# eMMC storage
 
 The port reads iPadOS from the tablet's eMMC with a native SDHCI v5 driver.
-**The driver is read-only.** It never issues a media write command
-(CMD24/CMD25), the block device refuses writes, and Data lives in a RAM seed.
-A write path, persistence and TRIM are future work.
+The default block device is read-only and Data lives in a RAM seed. Persistent
+Data is opt-in: `gta4l-data-persist=3` resumes a private overlay store inside
+userdata, and only the store backend may write. The port never issues CMD25,
+never discards and never switches partitions. The store is hardware-qualified
+for durability at both 1 GiB and 6 GiB; **its performance is not qualified**
+and is currently far below the volatile RAM seed (see
+[performance](#performance-and-limits)).
 
 ## Stack
 
@@ -49,8 +53,22 @@ media.
 - A four-slot run cache (`gta4l-emmc-runcache=1`) served sequential requests
   from RAM but measured slower on hardware (first frame 349 → 372 s); it is
   off by default.
-- No HS200 tuning is implemented: the card sends no CRC status token for the
-  CMD19 tuning pattern, so the tuning completion rule is unresolved.
+- **Persistence is unusably slow.** The first 6 GiB resume boot
+  (`7b02ca8d`, 2026-12-01) reached SpringBoard, but the UI updated about once
+  every few seconds; the same regression appeared with the first 1 GiB
+  write-enabled boot. One boot committed 41,055 4 KiB pages. Each update
+  writes the page slot, re-reads and rewrites a whole 4 KiB record block, and
+  every 512-byte sector is a separate CMD24/PIO transfer followed by a fixed
+  1 ms CMD13 poll. The RamBlock lock is held across the whole request and the
+  shared controller gate across each store call, so root reads queue behind
+  Data writes. Fixes, in order: fail-closed controller recovery, time-based
+  polling with backoff, sector-granular record writes, releasing the
+  controller gate between store blocks, DDR52, then larger requests and a
+  locking redesign.
+- No HS200 tuning is implemented. eMMC HS200 tuning uses CMD21 (a read), not
+  the CMD19 bus test; the missing pieces are the DLL/CDR setup and the tuning
+  loop. CMD19 has no CRC status token by design and is unrelated to HS200
+  completion.
 - No write, flush, TRIM, RPMB, CQE, ICE or boot-partition access.
 
 ## Data store plan
@@ -64,12 +82,16 @@ root image stay read-only.
 `package/Gta4lEmmcStore.c` owns the layout and authorization policy. It is a
 pure helper with no controller access: it places one 4096-byte v2 header, two
 16-byte commit records per page in separate halves of a record area, and two
-4 KiB page slots per page immediately below a 1024 MiB tail reserve, keeps a
-4 MiB guard after the root image, and converts a relative store request into
-absolute sectors only when the complete request is inside the plan and the
-store is explicitly open. For the reference geometry and the 1 GiB seed the
-interval is 526,337 4 KiB blocks at LBA 54,763,472–58,974,167 (about
-2.008 GiB). The scratch page at LBA `0x03000000` stays below the store.
+4 KiB page slots per page below a 1024 MiB tail reserve, keeps a 4 MiB guard
+after the root image, and converts a relative store request into absolute
+sectors only when the complete request is inside the plan and the store is
+explicitly open. For the installed 6 GiB geometry the interval is 3,158,017
+4 KiB blocks at LBA 33,710,032–58,974,167 (12.05 GiB): a 4 KiB header, a
+48 MiB record area and 12 GiB of page slots for 1,572,864 pages. The earlier
+1 GiB extent (526,337 blocks at LBA 54,763,472–58,974,167) lies inside the new
+store and is no longer a valid fallback. The scratch page at LBA `0x03000000`
+is also inside the 6 GiB slot area, so the scratch diagnostic must not run on
+this layout; retiring it is part of the performance work.
 
 `scripts/audit-gta4l-emmc-data-store.py` checks `board.toml [userdata]` and a
 `userdata-root.json` report, prints the interval and refuses inconsistent
@@ -98,10 +120,10 @@ controller lock. The modes are distinct:
 
 Both write modes read and classify the 4 KiB overlay header before arming and
 require `EXT_CSD` to report the card write cache disabled. The default is `0`,
-so the Data volume stays volatile unless the argument is present. Modes 2 and
-3 are hardware-qualified for the tested 1 GiB extent; a failed write latches
-the store closed for the rest of the boot, and a failed attach leaves Data
-unpublished.
+so the Data volume stays volatile unless the argument is present. Mode 2 is
+hardware-qualified for the 1 GiB extent; mode 3 is qualified for both the
+1 GiB and the installed 6 GiB extent. A failed write latches the store closed
+for the rest of the boot, and a failed attach leaves Data unpublished.
 
 Before either mode opens, the adapter reads and validates both GPT copies
 (protective MBR, header and entry-array CRCs, matching geometry) and requires
@@ -292,14 +314,16 @@ the fork branch kept.
 This hardware-qualifies the opt-in persistent Data store for the tested 1 GiB
 configuration: initialization, resume, a 4 KiB APFS file across boots, repair
 of a missing record copy, two deterministic commit boundaries, and APFS mount
-plus canary read after one forced reset. It does not qualify physical
-power-loss durability, a torn 4 KiB media write, repeated interruption or
-stale-slot fallback, or an interruption between both record writes for a
-first-ever page. The record sequences show repeated commits, not an exact
-count of completed `fsync` calls. Persistent Data remains off unless
-`gta4l-data-persist=2` (new store) or `=3` (resume) is explicitly present.
-The scratch transport result and APFS recovery behavior are separate
-qualifications.
+plus canary read after one forced reset. The installed 6 GiB overlay adds one
+real iPadOS boot with 41,055 page writes, all records valid, no page lost and
+no write outside the store; it is qualified for durability and layout, not
+for performance. The store does not qualify physical power-loss durability, a
+torn 4 KiB media write, repeated interruption or stale-slot fallback, or an
+interruption between both record writes for a first-ever page. The record
+sequences show repeated commits, not an exact count of completed `fsync`
+calls. Persistent Data remains off unless `gta4l-data-persist=2` (new store)
+or `=3` (resume) is explicitly present. The scratch transport result and APFS
+recovery behavior are separate qualifications.
 
 ### 6 GiB migration installed; first boot pending
 
@@ -330,8 +354,38 @@ with the working verifier value `0x7c000000` as `7b02ca8d` (payload
 `6f138bfc`, kernel `52ad5d60`), passed 29 preflight gates and the
 exact-kernel storage-ABI audit, and was written once to BOOT. Full p69
 `b9267576` matched the image plus the unchanged tail; protected partitions
-and vroots were unchanged. It is not booted; the owner starts the single
-6 GiB boot.
+and vroots were unchanged.
+
+### First 6 GiB boot and post-boot audit
+
+The owner booted `7b02ca8d` once and iPadOS reached SpringBoard with the 6 GiB
+Data volume mounted. Settings reported about 7 GB total and 3.18 GB free. That
+is the 6,442,450,944-byte APFS container the seed presents, not the 23.5 GB
+userdata partition: the partition holds the 9.5 GB padded root image and the
+12.05 GiB store, and a 22 GB Data volume would need about 44 GB of page slots
+at two 4 KiB slots per page. The UI was unusably slow (see
+[performance](#performance-and-limits)); the slowdown is not caused by the
+6 GiB expansion.
+
+The read-only post-boot TWRP audit, with userdata unmounted, found:
+
+- the header unchanged at epoch 1 (`e2a11fdd`);
+- value 1,572,864 pages in the header and 264,290 committed pages on media,
+  every one with two valid record copies;
+- 38,909 low pages advanced (sequence increased), 2,146 new pages in
+  `1376256..1508489` (5.25–5.75 GiB into the volume), 0 regressed, 0 missing
+  and 0 invalid records;
+- the migrated canary page unchanged (`0ce24788`);
+- both GPT copies valid and userdata still `15203328..61071326`;
+- BOOT full p69 `b9267576`, RECOVERY `14e11370`, EFS `51fa824c`,
+  sec_efs `3a265d58` and the full padded SHNGROOT `ae6e18e7` all matching
+  their pre-boot hashes.
+
+One boot committed 41,055 page updates, which is consistent with the observed
+boot and UI stalls: each update costs a slot write plus a whole-record-block
+re-read and rewrite, all in single-sector CMD24/PIO with a fixed 1 ms CMD13
+poll per sector. This qualifies the 6 GiB extent for layout and durability,
+not for performance.
 
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes
