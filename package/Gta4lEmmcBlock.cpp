@@ -135,6 +135,7 @@ static volatile uint64_t g_stats_c24_count, g_stats_c24_us, g_stats_c24_max_us;
 static volatile uint64_t g_stats_open_us;
 static uint32_t g_stats_deadline_s, g_stats_interval_s;
 static uint32_t g_stats_started __attribute__((unused));
+static uint32_t g_stats_armed __attribute__((unused));
 
 extern "C" {
 extern volatile uint64_t native_ram_block_reads;
@@ -243,13 +244,13 @@ gta4l_stats_sample(uint32_t seconds)
 	line->open_us = __atomic_load_n(&g_stats_open_us, __ATOMIC_RELAXED);
 }
 
+/* Runs on the report thread after the windows are published, so the panic
+ * path is the one already proven by the scratch and deadline images. */
 static void __attribute__((unused))
-gta4l_stats_entry(void *context, wait_result_t waitResult)
+gta4l_stats_run(void)
 {
 	uint32_t elapsed = 0u;
 
-	(void)context;
-	(void)waitResult;
 	while ((elapsed + g_stats_interval_s) <= g_stats_deadline_s) {
 		IOSleep(g_stats_interval_s * 1000u);
 		elapsed += g_stats_interval_s;
@@ -300,7 +301,6 @@ gta4l_stats_entry(void *context, wait_result_t waitResult)
 		}
 	}
 	panic("%s", g_stats_text);
-	thread_terminate(current_thread());
 }
 
 
@@ -15743,7 +15743,6 @@ Gta4lEmmcBlock::runReport()
 		    (__atomic_exchange_n(&g_stats_started, 1u,
 		    __ATOMIC_RELAXED) == 0u)) {
 			uint32_t interval = 30u;
-			thread_t statsThread = nullptr;
 			(void)PE_parse_boot_argn("gta4l-emmc-stats-interval",
 			    &interval, sizeof(interval));
 			if (interval == 0u) {
@@ -15755,12 +15754,7 @@ Gta4lEmmcBlock::runReport()
 			g_stats_deadline_s = statsSeconds;
 			g_stats_interval_s = interval;
 			g_stats_count = 0u;
-			if (kernel_thread_start(gta4l_stats_entry, nullptr,
-			    &statsThread) == KERN_SUCCESS) {
-				thread_deallocate(statsThread);
-			} else {
-				IOLog("GTA4L-EMMC STATS: thread start failed\n");
-			}
+			g_stats_armed = 1u;
 		}
 	}
 #endif
@@ -15783,6 +15777,9 @@ Gta4lEmmcBlock::runReport()
 	}
 	if (windowsMode) {
 		runWindows();
+		if (g_stats_armed != 0u) {
+			gta4l_stats_run();
+		}
 		return;
 	}
 	if (speedMode) {
