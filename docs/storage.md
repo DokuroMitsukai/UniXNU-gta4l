@@ -25,9 +25,10 @@ build the archives. The adapter's 190-slot vtable is bound to the original
 (`scripts/audit-gta4l-storage-interface.py`; see
 [building.md](building.md#4-kernel)).
 
-The only data the core ever sends to the card is the JEDEC CMD19 bus-test
-pattern during a width switch. It goes to the card's test buffer, not to the
-media.
+The core sends data to the card only through the opt-in store's
+single-sector CMD24/PIO writes, and the JEDEC CMD19 bus-test pattern during a
+width switch. The CMD19 pattern goes to the card's test buffer, not to the
+media; nothing else is sent.
 
 ## Root path
 
@@ -53,24 +54,40 @@ media.
 - A four-slot run cache (`gta4l-emmc-runcache=1`) served sequential requests
   from RAM but measured slower on hardware (first frame 349 → 372 s); it is
   off by default.
-- **Persistence is unusably slow.** The first 6 GiB resume boot
-  (`7b02ca8d`, 2026-12-01) reached SpringBoard, but the UI updated about once
-  every few seconds; the same regression appeared with the first 1 GiB
-  write-enabled boot. One boot committed 78,044 writes to 41,055 distinct
-  pages. Each update
-  writes the page slot, re-reads and rewrites a whole 4 KiB record block, and
-  every 512-byte sector is a separate CMD24/PIO transfer followed by a fixed
-  1 ms CMD13 poll. The RamBlock lock is held across the whole request and the
-  shared controller gate across each store call, so root reads queue behind
-  Data writes. Fixes, in order: fail-closed controller recovery, time-based
-  polling with backoff, sector-granular record writes, releasing the
-  controller gate between store blocks, DDR52, then larger requests and a
-  locking redesign.
+- **Persistence was unusably slow; the first fixes are in.** The first 6 GiB
+  resume boot (`7b02ca8d`, 2026-12-01) reached SpringBoard, but the UI updated
+  about once every few seconds; the same regression appeared with the first
+  1 GiB write-enabled boot. One boot committed 78,044 writes to 41,055
+  distinct pages. Each update wrote the page slot, re-read and rewrote a whole
+  4 KiB record block, and every 512-byte sector was a separate CMD24/PIO
+  transfer followed by a fixed 1 ms CMD13 poll. The RamBlock lock was held
+  across the whole request and the shared controller gate across each store
+  call, so root reads queued behind Data writes.
+  - Phase 1 (`518e8bc6`): `wait_tran` backoff under an elapsed-time budget,
+    clock-gated 40 µs settle, CMD/DAT recovery, per-block gate release,
+    retired scratch writer, no record re-read. Boot 7 min 35 s; UI still slow,
+    then faster after about 8 min.
+  - L5 (`9c8d28cb`): record commits write only the 512-byte sector holding the
+    changed record. An overwrite costs 9 CMD24 instead of 16, a new page 10
+    instead of 24. At `t=900`: 5.08 ms of write-call time per commit (about
+    8.7 ms before), 0.551 ms per CMD24, longest RamBlock hold 8.5 s instead of
+    20.2 s.
+  - A Display Zoom setting later blocked scanout entirely (see
+    [Display Zoom](#display-zoom-not-l5-blocked-the-ui)); after it was removed,
+    the same L5 image reached the lock screen in 5 min 50 s, against 5 min 30 s
+    with volatile Data.
+  - Still to come: CMD18/ADMA store reads with batched open, a locking redesign
+    so reads of persisted pages do not wait behind writes, `CMD23 + CMD25` for
+    page slots, larger requests, then DDR52. The remaining L5 durability gates
+    (host crash model at every sector boundary and the two hardware store-cut
+    images) and the next steps are recorded in the porting record.
 - No HS200 tuning is implemented. eMMC HS200 tuning uses CMD21 (a read), not
   the CMD19 bus test; the missing pieces are the DLL/CDR setup and the tuning
   loop. CMD19 has no CRC status token by design and is unrelated to HS200
   completion.
-- No write, flush, TRIM, RPMB, CQE, ICE or boot-partition access.
+- Writes exist only through the opt-in store: single-sector CMD24/PIO for
+  4 KiB page slots and 512-byte record sectors. No flush, TRIM, RPMB, CQE,
+  ICE, boot-partition access, CMD25 or partition switching.
 
 ## Data store plan
 
@@ -402,10 +419,76 @@ written once to BOOT on 2026-12-01 after a 29/29 preflight at rung `t2-touch`
 and an exact-kernel storage-ABI audit (`out/gta4l/storage-abi-phase1`,
 190 slots/181 bindings). Full p69 after the write is `40aa6a8b`, matching the
 image plus the unchanged tail; RECOVERY, EFS, sec_efs, the manifest and both
-vroots are unchanged. The owner starts the single boot. It contains the
-`wait_tran` backoff, the clock-gated 40 µs settle, CMD/DAT recovery after
-transfer errors, per-block gate release, the retired scratch writer and the
-RamBlock `c6b7b69` fixes. No store-format change.
+vroots are unchanged. The owner booted it once: iPadOS reached SpringBoard in
+7 min 35 s; the UI was as slow as earlier persistence boots until about 8 min,
+then became faster but still below the volatile seed. The read-only audit
+found 264,786 committed pages (496 new, 30,756 advanced, 0 regressed or
+missing), the canary intact, and BOOT, RECOVERY, EFS, sec_efs, both GPT copies,
+the manifest, both vroots and the full padded SHNGROOT unchanged. The boot made
+45,040 commits to 31,252 pages. No store-format change.
+
+### Phase 0 counters
+
+The next image (`00686e20`, kernel `b2967216`, p69 `77a875e1`) added a stats
+ring sampled from the report thread: store calls and blocks, single-sector CMD24
+count/time, controller-gate wait/hold and store-open time, plus RamBlock lock
+wait/hold and request bytes.
+
+- Mode 0 with the 1 GiB volatile seed (`2f8fb25d`): lock screen at 5 min 30 s,
+  store untouched; `lw=0.44 s`, `lh=2.02 s`, `lmx=174 ms` at `t=840`.
+- Mode 3 with the 6 GiB store: lock screen at 6–7 min. At `t=900`:
+  `wbk=81,602`, `c24=652,808 = 8 × wbk`, `cus=355.4 s` (0.544 ms per CMD24),
+  `lh=417.1 s`, `lmx=20.2 s`; the store open used about 18 s of controller time
+  for 12,288 single-block record reads. Audit: 264,977 pages (all two valid
+  records), 46,438 commits, 191 new pages, canary intact.
+- A 12-row × 90 s ring is clipped on screen; later stats boots used at most
+  10 rows.
+
+### L5 sector-granular record writes
+
+`PersistOverlay::writeRun` now writes only the 512-byte sector holding the
+changed 16-byte record (RamBlock `ecf11fa`; board `b813065`). First hardware
+result (`9c8d28cb`, kernel `cd68c34c`, p69 `74ac7aab`, stats ring):
+`wbk=37,043`, record sectors `44,960`, `c24=341,304 = 8 × 37,043 + 44,960`
+exactly; 0.551 ms per CMD24 and **5.08 ms of write-call time per commit**
+(Phase 0: about 8.7 ms). New pages implied 7,917, matched exactly by the audit
+(275,300 pages, 37,686 commits, all records valid, canary and protected regions
+unchanged). The longest RamBlock hold fell from 20.2 s to 8.5 s. The host crash
+model at every sector boundary and the two store-cut images are still owed.
+
+### Display Zoom, not L5, blocked the UI
+
+Both L5 boots and an old-kernel A/B (`00686e20`, kernel `b2967216`) showed no
+lock screen. The A/B made 34,304 commits to 11,359 new pages, so L5 was not
+required for the failure. A read-only reconstruction of the store (2.35 GB of
+slots pulled compressed through TWRP) passed `fsck_apfs -n` clean, and its
+`launchd` log showed SpringBoard and backboardd alive. A `gta4l-deadline=600`
+boot (`761d41b0`, kernel `cd68c34c`, p69 `4bc8f978`) reported SpringBoard and
+backboardd idle in port-set receive and **14,895 swap validations, 0 accepted,
+14,895 rejected, 0 frames**.
+
+The cause was `mobile/Library/Preferences/com.apple.iokit.IOMobileGraphicsFamily.plist`
+holding `canvas_width=1536, canvas_height=2048` (Display Zoom enabled), which
+`NativeLegacyDisplay::validateSwap` rejects because it accepts only full-screen
+1200×2000 frames; the power log's `canvasRatio` was 1.31072, matching
+(1536×2048)/(1200×2000). Under the owner's standing write approval, a 58-page,
+10-record-sector store patch deleted the plist. The first slot-write pass
+omitted `skip=` in its generated `dd` commands and wrote page 0 to all 58
+slots; readback caught it before any boot, the slots were rewritten, and the
+post-patch audit showed exactly 58 advanced pages, 0 unexpected, all records
+valid. The next boot of the same deadline image reached the lock screen in
+**5 min 50 s** (5 min 30 s mode-0 baseline; 6–7 min Phase 0; 7 min 35 s
+Phase 1). Its post-boot audit: 299,585 pages, 28,691 commits (7,288 new), all
+records valid, canary and protected regions unchanged.
+
+### Daily L5 image
+
+`out/gta4l/daily-l5-20261201/boot.img` (`e2ee0473`, payload `53fd7f08`, kernel
+`cd68c34c`) uses `gta4l-data-persist=3` only: no deadline, stats ring or sample
+argument. It passed the 29-gate preflight at rung `t2-touch` against the
+exact-kernel storage-ABI audit `storage-abi-l5`, and was written once to BOOT:
+full p69 `62439e09` matched the image plus the unchanged tail, with RECOVERY,
+EFS, sec_efs, the manifest and both vroots unchanged. Not booted.
 
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes
