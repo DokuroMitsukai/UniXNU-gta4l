@@ -104,6 +104,11 @@ confirmation.
 clean R1 check and a CMD13 `TRAN` + `READY_FOR_DATA` confirmation. The CMD19
 bus-test timeout exception does not apply to it.
 
+A commit writes the page slot first, then the 512-byte sector that holds its
+16-byte record. Earlier commits rewrote the whole 4 KiB record block; the
+format is unchanged and the other 255 records in that block are untouched.
+This is implemented and host-tested but not yet booted.
+
 The RamBlock persistence callbacks are implemented in the block adapter:
 `native_ufs_store_open` builds the same plan from the verified manifest and
 the requested window size, and the read/write/sync hooks run through the

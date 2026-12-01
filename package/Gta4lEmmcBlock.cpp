@@ -1078,6 +1078,8 @@ public:
 	    void *destination);
 	int storeWrite(uint64_t relativeBlock, uint32_t blocks,
 	    const void *source);
+	int storeWriteSector(uint64_t relativeBlock, uint32_t sector,
+	    const void *source);
 	int storeSync(void);
 	unsigned storeGptCheck(void);
 	bool storeVerifyGpt(void);
@@ -12754,6 +12756,66 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 }
 
 int
+Gta4lEmmcBlock::storeWriteSector(uint64_t relativeBlock, uint32_t sector,
+    const void *source)
+{
+	uint64_t first = 0u;
+	uint64_t last = 0u;
+	uint64_t lba;
+	uint32_t reason = GTA4L_EMMC_STORE_OK;
+	uint64_t t0;
+	uint64_t t1;
+	uint64_t w0;
+	uint64_t w1;
+	int rc;
+
+	if ((source == nullptr) ||
+	    (sector >= GTA4L_EMMC_STORE_SECTORS_PER_BLOCK) ||
+	    (gate == nullptr)) {
+		return 0;
+	}
+	gta4l_stats_add(&g_stats_sw_calls, 1u);
+	t0 = gta4l_stats_now_us();
+	IOLockLock(gate);
+	t1 = gta4l_stats_now_us();
+	gta4l_stats_add(&g_stats_gate_wait_us, t1 - t0);
+	if ((storeArmed != 2u) || storeWriteFailed ||
+	    (gta4l_emmc_store_extent(&storePlan, relativeBlock, 1u,
+	    storeArmed, &first, &last, &reason) == 0)) {
+		gta4l_stats_hold(t1);
+		IOLockUnlock(gate);
+		return 0;
+	}
+	lba = first + sector;
+	/* Second bound check, immediately before the media command. */
+	if ((lba > 0xFFFFFFFFull) ||
+	    (gta4l_emmc_store_sector(&storePlan, lba, 1u, storeArmed,
+	    &reason) == 0)) {
+		gta4l_stats_hold(t1);
+		IOLockUnlock(gate);
+		return 0;
+	}
+	w0 = gta4l_stats_now_us();
+	rc = gta4l_emmc_write_sector(&host, (uint32_t)lba,
+	    source);
+	w1 = gta4l_stats_now_us();
+	gta4l_stats_add(&g_stats_c24_count, 1u);
+	gta4l_stats_add(&g_stats_c24_us, w1 - w0);
+	gta4l_stats_max(&g_stats_c24_max_us, w1 - w0);
+	if (rc != GTA4L_EMMC_OK) {
+		storeWriteFailed = true;
+		IOLog("GTA4L-EMMC STORE: media write failed at lba %llu; "
+		    "writes disabled\n", (unsigned long long)lba);
+		gta4l_stats_hold(t1);
+		IOLockUnlock(gate);
+		return 0;
+	}
+	gta4l_stats_hold(t1);
+	IOLockUnlock(gate);
+	return 1;
+}
+
+int
 Gta4lEmmcBlock::storeSync(void)
 {
 	return ((storeArmed == 2u) && !storeWriteFailed) ? 1 : 0;
@@ -13173,6 +13235,15 @@ native_ufs_store_write(uint64_t relativeBlock, uint32_t blocks,
 {
 	return (gta4l_store_owner != nullptr) ?
 	    gta4l_store_owner->storeWrite(relativeBlock, blocks, source) : 0;
+}
+
+extern "C" int
+native_ufs_store_write_sector(uint64_t relativeBlock, uint32_t sector,
+    const void *source)
+{
+	return (gta4l_store_owner != nullptr) ?
+	    gta4l_store_owner->storeWriteSector(relativeBlock, sector,
+	    source) : 0;
 }
 
 extern "C" int
