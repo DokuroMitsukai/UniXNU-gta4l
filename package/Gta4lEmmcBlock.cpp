@@ -12433,7 +12433,16 @@ Gta4lEmmcBlock::storeRead(uint64_t relativeBlock, uint32_t blocks,
 		IOLockUnlock(gate);
 		return 0;
 	}
+	IOLockUnlock(gate);
 	for (index = 0u; index < blocks; index++) {
+		/* Root and Data reads share this controller. Holding the gate
+		 * across a whole 32-block run kept verified-root reads behind
+		 * every 4 KiB store block, so take it one block at a time. */
+		IOLockLock(gate);
+		if (storeArmed == 0u) {
+			IOLockUnlock(gate);
+			return 0;
+		}
 		for (sector = 0u;
 		    sector < GTA4L_EMMC_STORE_SECTORS_PER_BLOCK; sector++) {
 			if (gta4l_emmc_read_block(&host,
@@ -12447,8 +12456,8 @@ Gta4lEmmcBlock::storeRead(uint64_t relativeBlock, uint32_t blocks,
 				return 0;
 			}
 		}
+		IOLockUnlock(gate);
 	}
-	IOLockUnlock(gate);
 	return 1;
 }
 
@@ -12474,7 +12483,16 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 		IOLockUnlock(gate);
 		return 0;
 	}
+	IOLockUnlock(gate);
 	for (index = 0u; index < blocks; index++) {
+		/* One block under the gate, then let a verified-root read in.
+		 * The extent is fixed for the boot and RamBlock serializes
+		 * store calls, so only the closed latch can change here. */
+		IOLockLock(gate);
+		if ((storeArmed != 2u) || storeWriteFailed) {
+			IOLockUnlock(gate);
+			return 0;
+		}
 		for (sector = 0u;
 		    sector < GTA4L_EMMC_STORE_SECTORS_PER_BLOCK; sector++) {
 			lba = first + (uint64_t)index *
@@ -12493,8 +12511,8 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 				return 0;
 			}
 		}
+		IOLockUnlock(gate);
 	}
-	IOLockUnlock(gate);
 	return 1;
 }
 
@@ -12629,6 +12647,19 @@ extern volatile uint64_t native_ram_block_bytes;
 void
 Gta4lEmmcBlock::runScratch(void)
 {
+	/*
+	 * Retired. The legacy scratch LBA 0x03000000 now lies inside the
+	 * installed 6 GiB page-slot area, so writing it can destroy live Data.
+	 * The size guard that used to protect the expanded layouts read
+	 * native_ram_block_bytes, which is still 0 when this report thread runs
+	 * (and after a failed RamBlock start), so it could pass when it must
+	 * not. Refuse unconditionally; the boot argument is no longer wired to
+	 * this function.
+	 */
+	IOLog("GTA4L-EMMC SCRATCH: retired; refusing LBA %llu\n",
+	    (unsigned long long)GTA4L_EMMC_SCRATCH_LBA);
+	return;
+#if 0
 	uint8_t *original = nullptr;
 	uint8_t *pattern = nullptr;
 	uint8_t *readback = nullptr;
@@ -12663,16 +12694,6 @@ Gta4lEmmcBlock::runScratch(void)
 	uint32_t word;
 	int wr;
 
-	/*
-	 * The expanded 4/6 GiB layouts place the legacy scratch page inside the
-	 * persistent store. Refuse it even when persistence is off this boot;
-	 * otherwise a diagnostic could overwrite store pages.
-	 */
-	if (native_ram_block_bytes > (2ULL << 30)) {
-		IOLog("GTA4L-EMMC SCRATCH: refused: %llu-byte Data layout overlaps\n",
-		    (unsigned long long)native_ram_block_bytes);
-		return;
-	}
 	if ((gate == nullptr) || (capacityBlocks == 0u)) {
 		stage = 1u;
 		rc = 1u;
@@ -12866,6 +12887,7 @@ done:
 	    rc, stage, ph, fed, c13a, c13t, t13a, t13t, (unsigned)lba, sok,
 	    flba, ferr, fr1, fpresent, fnormal, ferror, pw, pr, rw, rr, gd,
 	    cc);
+#endif /* 0 */
 }
 
 extern "C" unsigned
@@ -15481,8 +15503,10 @@ Gta4lEmmcBlock::runReport()
 
 		if (PE_parse_boot_argn("gta4l-emmc-scratch", &scratchValue,
 		    sizeof(scratchValue)) && (scratchValue == 1u)) {
-			runScratch();
-			return;
+			/* The scratch page is inside the 6 GiB store. Keep the
+			 * boot usable instead of returning without windows. */
+			IOLog("GTA4L-EMMC SCRATCH: retired; ignoring the boot "
+			    "argument\n");
 		}
 	}
 #endif

@@ -1626,22 +1626,16 @@ def main() -> int:
              '\t\t    GTA4L_EMMC_PRESENT_DAT_INHIBIT)) == 0) {\n',
              'Gta4lEmmc.c', (), 'recover-deadline-inhibit'),
             ('deadline-tran-wrong-code',
-             '\tfor (index = 0; index < iterations; index++) {\n'
+             '\tfor (;;) {\n'
              '\t\tif (gta4l_emmc_deadline_check(host) != '
              'GTA4L_EMMC_OK) {\n'
              '\t\t\treturn GTA4L_EMMC_ERR_DEADLINE;\n'
-             '\t\t}\n'
-             '\t\thost->cmd13_attempts++;\n'
-             '\t\tresult = gta4l_emmc_send_command(host, '
-             'GTA4L_EMMC_CMD13,\n',
-             '\tfor (index = 0; index < iterations; index++) {\n'
+             '\t\t}\n',
+             '\tfor (;;) {\n'
              '\t\tif (gta4l_emmc_deadline_check(host) != '
              'GTA4L_EMMC_OK) {\n'
              '\t\t\treturn GTA4L_EMMC_ERR_CARD_NOT_READY;\n'
-             '\t\t}\n'
-             '\t\thost->cmd13_attempts++;\n'
-             '\t\tresult = gta4l_emmc_send_command(host, '
-             'GTA4L_EMMC_CMD13,\n',
+             '\t\t}\n',
              'Gta4lEmmc.c', (), 'recover-deadline-tran'),
             ('deadline-skip-read',
              '\tfor (step = 0; step < iterations; step++) {\n'
@@ -1879,7 +1873,9 @@ def main() -> int:
              'static void\n'
              'gta4l_emmc_low_clk_settle(struct gta4l_emmc_host *host)\n'
              '{\n'
-             '\tgta4l_emmc_delay(host, GTA4L_EMMC_LOW_CLK_SETTLE_US);\n'
+             '\tif (host->clock_hz <= GTA4L_EMMC_LOW_CLK_HZ) {\n'
+             '\t\tgta4l_emmc_delay(host, GTA4L_EMMC_LOW_CLK_SETTLE_US);\n'
+             '\t}\n'
              '}\n',
              'static void\n'
              'gta4l_emmc_low_clk_settle(struct gta4l_emmc_host *host)\n'

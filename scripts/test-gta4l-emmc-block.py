@@ -2768,10 +2768,12 @@ def check_adapter_source():
         'adapter must report media-state changes'
     assert 'doAsyncReadWrite' in adapter, \
         'adapter must implement the storage request entry point'
-    assert 'native_ram_block_bytes > (2ULL << 30)' in adapter, \
-        'scratch must refuse an expanded Data layout'
-    assert 'GTA4L-EMMC SCRATCH: refused' in adapter, \
-        'scratch refusal must be reported'
+    assert 'GTA4L-EMMC SCRATCH: retired' in adapter, \
+        'scratch diagnostic must be retired inside the 6 GiB store'
+    assert 'refusing LBA %llu' in adapter, \
+        'scratch retirement must name the refused LBA'
+    assert 'runScratch();' not in adapter, \
+        'the scratch boot argument must not call the retired writer'
     assert 'media->open(this, 0, kIOStorageAccessReader)' in adapter, \
         'report media must be opened read-only before the media-path read'
     assert 'media->close(this, 0)' in adapter, \

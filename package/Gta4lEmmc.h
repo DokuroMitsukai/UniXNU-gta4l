@@ -145,6 +145,8 @@ extern "C" {
  * card clock is <= 400 kHz. Samsung's sdhci.c applies 40 us for the same
  * vendor version; the old timer storm stretched every gap and hid this. */
 #define GTA4L_EMMC_LOW_CLK_SETTLE_US          40u
+#define GTA4L_EMMC_LOW_CLK_HZ             400000u
+#define GTA4L_EMMC_HS_CLOCK_HZ          50000000u
 /* CMD6 is sent as R1, so CC can precede the card's DAT0 busy indication. Let
  * the card enter the busy state before the DAT0 wait and the readback. */
 #define GTA4L_EMMC_CMD6_SETTLE_US           1000u
@@ -267,6 +269,10 @@ extern "C" {
  * media being in doubt. Retry only consecutive command timeouts, and only
  * within the existing status-poll budget; other errors stay terminal. */
 #define GTA4L_EMMC_CMD13_MAX_TIMEOUTS      3u
+/* Linux __mmc_poll_for_busy starts at 32 us and doubles to 32 ms. The old
+ * fixed 1 ms sleep was paid on every sector even when the card was ready. */
+#define GTA4L_EMMC_CMD13_MIN_DELAY_US      32u
+#define GTA4L_EMMC_CMD13_MAX_DELAY_US   32000u
 #define GTA4L_EMMC_DATA_TIMEOUT_US         1000000u
 /* One bounded secondary window after an error-free data-bound expiry: ready
  * blocks are drained and TC is re-checked. It is reported separately so an
@@ -558,6 +564,7 @@ struct gta4l_emmc_host {
 	uint32_t mci_version;
 	uint8_t  ext_csd_rev;
 	uint8_t  bus_width;
+	uint32_t clock_hz;       /* card clock currently programmed by this driver */
 	uint8_t  partition_config;
 	uint8_t  data_sector_size_code;
 	uint8_t  data_sector_size_4k;

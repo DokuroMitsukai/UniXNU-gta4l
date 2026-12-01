@@ -67,11 +67,15 @@ gta4l_emmc_delay(struct gta4l_emmc_host *host, uint32_t microseconds)
 }
 
 /* Low-speed interrupt-clear settle: after a status clear at 400 kHz the
- * controller may need up to 40 us before it admits the next command. */
+ * controller may need up to 40 us before it admits the next command. At the
+ * operational HS clock the same delay was paid on every CMD17/CMD18 and every
+ * CMD24 completion for no benefit, so gate it on the programmed clock. */
 static void
 gta4l_emmc_low_clk_settle(struct gta4l_emmc_host *host)
 {
-	gta4l_emmc_delay(host, GTA4L_EMMC_LOW_CLK_SETTLE_US);
+	if (host->clock_hz <= GTA4L_EMMC_LOW_CLK_HZ) {
+		gta4l_emmc_delay(host, GTA4L_EMMC_LOW_CLK_SETTLE_US);
+	}
 }
 
 static void
@@ -1425,7 +1429,9 @@ gta4l_emmc_pio_write_block(struct gta4l_emmc_host *host, const uint8_t *bytes,
 	uint32_t word;
 
 	/* One budget for the whole block, not one per word: a controller
-	 * that stops granting space must end at the data bound. */
+	 * that stops granting space must end at the data bound. The per-word
+	 * Buffer Write Enable check is kept: this controller has latched BWR
+	 * mid-block before, and the check costs less than the CMD13 poll. */
 	for (byte = 0; byte < length; byte += 4u) {
 		host->write_phase = 1;
 		for (;;) {
@@ -1766,6 +1772,8 @@ gta4l_emmc_switch_clock(struct gta4l_emmc_host *host, uint32_t config_bits,
 	    (uint16_t)(clock | GTA4L_EMMC_CLOCK_CARD_EN));
 	gta4l_emmc_barrier(host);
 	gta4l_emmc_delay(host, GTA4L_EMMC_CARD_CLOCK_SETTLE_US);
+	host->clock_hz = (config_bits == GTA4L_EMMC_RCG_50M_CFG) ?
+	    GTA4L_EMMC_HS_CLOCK_HZ : GTA4L_EMMC_LOW_CLK_HZ;
 	if (clock_after != 0) {
 		*clock_after = gta4l_emmc_read16(host, GTA4L_EMMC_SPACE_SDHCI,
 		    GTA4L_EMMC_REG_CLOCK_CONTROL);
@@ -1800,6 +1808,7 @@ gta4l_emmc_configure_clock(struct gta4l_emmc_host *host)
 	gta4l_emmc_log(host, GTA4L_EMMC_LOG_CLOCK, config,
 	    gta4l_emmc_read16(host, GTA4L_EMMC_SPACE_SDHCI,
 	    GTA4L_EMMC_REG_CLOCK_CONTROL));
+	host->clock_hz = GTA4L_EMMC_LOW_CLK_HZ;
 	return GTA4L_EMMC_OK;
 }
 
@@ -2211,17 +2220,37 @@ static int
 gta4l_emmc_wait_tran(struct gta4l_emmc_host *host)
 {
 	uint32_t response[4];
+	uint32_t index = 0;
 	uint32_t iterations = GTA4L_EMMC_CMD_TIMEOUT_US /
 	    GTA4L_EMMC_CMD13_ATTEMPT_US;
-	uint32_t index;
 	uint32_t consecutive = 0;
+	uint32_t delay_us = GTA4L_EMMC_CMD13_MIN_DELAY_US;
+	uint64_t start = 0;
+	uint64_t budget = 0;
+	int timed;
 	int result;
 
 	host->cmd13_attempts = 0;
 	host->cmd13_timeouts = 0;
-	for (index = 0; index < iterations; index++) {
+	timed = (host->counter_hz != 0u) && (host->ops->counter != 0);
+	if (timed) {
+		start = gta4l_emmc_counter(host);
+		budget = ((uint64_t)GTA4L_EMMC_CMD_TIMEOUT_US *
+		    host->counter_hz) / 1000000u;
+		if (budget == 0u) {
+			budget = 1u;
+		}
+	}
+	for (;;) {
 		if (gta4l_emmc_deadline_check(host) != GTA4L_EMMC_OK) {
 			return GTA4L_EMMC_ERR_DEADLINE;
+		}
+		if (timed &&
+		    ((gta4l_emmc_counter(host) - start) >= budget)) {
+			/* The old loop counted attempts, so a card that answered
+			 * PRG promptly ran out after about ten polls (10 ms).
+			 * The budget is now the elapsed time, as in Linux. */
+			return GTA4L_EMMC_ERR_CARD_NOT_READY;
 		}
 		host->cmd13_attempts++;
 		result = gta4l_emmc_send_command(host, GTA4L_EMMC_CMD13,
@@ -2251,9 +2280,70 @@ gta4l_emmc_wait_tran(struct gta4l_emmc_host *host)
 		    ((response[0] & GTA4L_EMMC_R1_READY_FOR_DATA) != 0)) {
 			return GTA4L_EMMC_OK;
 		}
-		gta4l_emmc_delay(host, 1000);
+		if (!timed && (++index >= iterations)) {
+			return GTA4L_EMMC_ERR_CARD_NOT_READY;
+		}
+		gta4l_emmc_delay(host, delay_us);
+		if (delay_us < GTA4L_EMMC_CMD13_MAX_DELAY_US) {
+			delay_us <<= 1;
+			if (delay_us > GTA4L_EMMC_CMD13_MAX_DELAY_US) {
+				delay_us = GTA4L_EMMC_CMD13_MAX_DELAY_US;
+			}
+		}
 	}
-	return GTA4L_EMMC_ERR_CARD_NOT_READY;
+}
+
+static int gta4l_emmc_send_stop(struct gta4l_emmc_host *host);
+
+/* Bring the host back to a usable command state after a data or command
+ * error. A failed CMD24 can leave the card in RCV and a latched DAT inhibit
+ * behind, and the store and root reads share this controller. Linux resets
+ * both lines after any command or data error. Nothing is replayed: the
+ * caller keeps its original error and a failed store write stays latched. */
+static void
+gta4l_emmc_recover_after_error(struct gta4l_emmc_host *host)
+{
+	uint32_t present;
+	uint32_t readback;
+	uint32_t iterations;
+	uint32_t step;
+
+	present = gta4l_emmc_read32(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_PRESENT_STATE);
+	if ((present & GTA4L_EMMC_PRESENT_DAT_INHIBIT) != 0u) {
+		/* The stop entry wait ignores DAT inhibit by design. */
+		(void)gta4l_emmc_send_stop(host);
+	}
+	iterations = gta4l_emmc_poll_iterations(GTA4L_EMMC_RESET_TIMEOUT_US);
+	gta4l_emmc_write8(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_SOFTWARE_RESET, GTA4L_EMMC_RESET_CMD);
+	gta4l_emmc_barrier(host);
+	readback = gta4l_emmc_read8(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_SOFTWARE_RESET);
+	for (step = 1; (readback != 0u) && (step < iterations); step++) {
+		if (gta4l_emmc_deadline_check(host) != GTA4L_EMMC_OK) {
+			break;
+		}
+		gta4l_emmc_delay(host, GTA4L_EMMC_POLL_STEP_US);
+		readback = gta4l_emmc_read8(host, GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_SOFTWARE_RESET);
+	}
+	gta4l_emmc_write8(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_SOFTWARE_RESET, GTA4L_EMMC_RESET_DATA);
+	gta4l_emmc_barrier(host);
+	readback = gta4l_emmc_read8(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_SOFTWARE_RESET);
+	for (step = 1; (readback != 0u) && (step < iterations); step++) {
+		if (gta4l_emmc_deadline_check(host) != GTA4L_EMMC_OK) {
+			break;
+		}
+		gta4l_emmc_delay(host, GTA4L_EMMC_POLL_STEP_US);
+		readback = gta4l_emmc_read8(host, GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_SOFTWARE_RESET);
+	}
+	gta4l_emmc_clear_interrupts(host);
+	/* Best effort: leave the card in TRAN for the next request. */
+	(void)gta4l_emmc_wait_tran(host);
 }
 
 int
@@ -2275,6 +2365,7 @@ gta4l_emmc_write_sector(struct gta4l_emmc_host *host, uint32_t lba,
 	    GTA4L_EMMC_CMD_INDEX, buffer, GTA4L_EMMC_BLOCK_BYTES,
 	    &response);
 	if (result != GTA4L_EMMC_OK) {
+		gta4l_emmc_recover_after_error(host);
 		return result;
 	}
 	if ((response & GTA4L_EMMC_R1_ERROR_MASK) != 0) {
@@ -2282,7 +2373,11 @@ gta4l_emmc_write_sector(struct gta4l_emmc_host *host, uint32_t lba,
 		return GTA4L_EMMC_ERR_CARD_STATUS;
 	}
 	host->write_phase = 3;
-	return gta4l_emmc_wait_tran(host);
+	result = gta4l_emmc_wait_tran(host);
+	if (result != GTA4L_EMMC_OK) {
+		gta4l_emmc_recover_after_error(host);
+	}
+	return result;
 }
 
 int
@@ -4065,6 +4160,7 @@ gta4l_emmc_read_block(struct gta4l_emmc_host *host, uint64_t block,
 	    (uint32_t)block, GTA4L_EMMC_CMD_RESP_SHORT | GTA4L_EMMC_CMD_CRC |
 	    GTA4L_EMMC_CMD_INDEX, buffer, GTA4L_EMMC_BLOCK_BYTES, &response);
 	if (result != GTA4L_EMMC_OK) {
+		gta4l_emmc_recover_after_error(host);
 		return result;
 	}
 	if ((response & GTA4L_EMMC_R1_ERROR_MASK) != 0) {
@@ -4632,6 +4728,9 @@ gta4l_emmc_read_multi(struct gta4l_emmc_host *host, uint64_t start_lba,
 	}
 	if ((result == GTA4L_EMMC_OK) && (stop_result != GTA4L_EMMC_OK)) {
 		result = stop_result;
+	}
+	if (result != GTA4L_EMMC_OK) {
+		gta4l_emmc_recover_after_error(host);
 	}
 	return result;
 }

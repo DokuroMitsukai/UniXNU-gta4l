@@ -61,6 +61,7 @@ The `emmc-block-3-root-data` personality adds:
 | `gta4l-emmc-runcache=1` | Four-slot verified-read run cache (slower on hardware) |
 | `gta4l-data-canary=1\|2\|3` | Diagnostic canary write, full 4 KiB check, or continuous stress loop |
 | `gta4l-store-cut=1\|2` | Diagnostic stop after a page-slot write or after a record write |
+| `gta4l-emmc-scratch=1` | Retired. The legacy scratch LBA lies inside the 6 GiB store; the argument is logged and ignored |
 
 `board.toml` keeps `gta4l-touch-hid=0` in the release argument list; the HID
 path is enabled only in the diagnostic image above.
