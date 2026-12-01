@@ -264,6 +264,10 @@ extern "C" {
 #define GTA4L_EMMC_CLOCK_TIMEOUT_US        150000u
 #define GTA4L_EMMC_POWER_TIMEOUT_US        500000u
 #define GTA4L_EMMC_CMD_TIMEOUT_US          1000000u
+/* Busy wait after a write or a mode switch: Linux uses a 10 s software
+ * timeout for eMMC write-busy (block.c MMC_BLK_TIMEOUT_MS) because internal
+ * GC/erase stalls can exceed 1 s. Ordinary command timeouts stay at 1 s. */
+#define GTA4L_EMMC_WRITE_TIMEOUT_US       10000000u
 #define GTA4L_EMMC_CMD1_ATTEMPT_US         100000u
 #define GTA4L_EMMC_CMD13_ATTEMPT_US        100000u
 /* A status read may miss its command completion without the card or the
@@ -371,6 +375,12 @@ extern "C" {
 #define GTA4L_EMMC_EXT_CSD_DATA_SECTOR_SIZE_OFF 61u
 #define GTA4L_EMMC_EXT_CSD_PARTITION_CONFIG_OFF 179u
 #define GTA4L_EMMC_EXT_CSD_CACHE_CTRL_OFF  32u
+/* Device and reliable-write properties used by the DDR/multi-block plan:
+ * DEVICE_TYPE (196), WR_REL_PARAM (166), WR_REL_SET (167), REL_WR_SEC_C (222). */
+#define GTA4L_EMMC_EXT_CSD_WR_REL_PARAM_OFF 166u
+#define GTA4L_EMMC_EXT_CSD_WR_REL_SET_OFF   167u
+#define GTA4L_EMMC_EXT_CSD_DEVICE_TYPE_OFF  196u
+#define GTA4L_EMMC_EXT_CSD_REL_WR_SEC_C_OFF 222u
 #define GTA4L_EMMC_EXT_CSD_HS_TIMING_OFF   185u
 #define GTA4L_EMMC_EXT_CSD_SEC_COUNT_OFF   212u
 #define GTA4L_EMMC_EXT_CSD_REV_OFF         192u

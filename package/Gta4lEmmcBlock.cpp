@@ -12492,6 +12492,12 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	    ((uint32_t)ext_csd[250] << 8) |
 	    ((uint32_t)ext_csd[251] << 16) |
 	    ((uint32_t)ext_csd[252] << 24);
+	IOLog("GTA4L-EMMC STORE: ext_csd device_type=%u wr_rel_param=%u "
+	    "wr_rel_set=%u rel_wr_sec_c=%u\n",
+	    ext_csd[GTA4L_EMMC_EXT_CSD_DEVICE_TYPE_OFF],
+	    ext_csd[GTA4L_EMMC_EXT_CSD_WR_REL_PARAM_OFF],
+	    ext_csd[GTA4L_EMMC_EXT_CSD_WR_REL_SET_OFF],
+	    ext_csd[GTA4L_EMMC_EXT_CSD_REL_WR_SEC_C_OFF]);
 	if ((ramMode == 2u) && (storeCacheCtrl != 0u)) {
 		if (why != nullptr) {
 			*why = "cache enabled";
@@ -12724,6 +12730,16 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 			if (lba > 0xFFFFFFFFull) {
 				storeWriteFailed = true;
 				IOLog("GTA4L-EMMC STORE: media write failed at "
+				    "lba %llu; writes disabled\n",
+				    (unsigned long long)lba);
+				gta4l_stats_hold(t1);
+				IOLockUnlock(gate);
+				return 0;
+			}
+			if (gta4l_emmc_store_sector(&storePlan, lba, 1u,
+			    storeArmed, &reason) == 0) {
+				storeWriteFailed = true;
+				IOLog("GTA4L-EMMC STORE: sector bound failed at "
 				    "lba %llu; writes disabled\n",
 				    (unsigned long long)lba);
 				gta4l_stats_hold(t1);

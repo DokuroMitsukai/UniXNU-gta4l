@@ -1607,6 +1607,8 @@ gta4l_emmc_write_data(struct gta4l_emmc_host *host, uint32_t index,
 				host->write_phase = 2;
 			}
 		}
+		normal = gta4l_emmc_read16(host, GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_NORMAL_INT_STATUS);
 		if ((command_done != 0) && (data_done != 0) &&
 		    ((normal & GTA4L_EMMC_INT_TC) != 0)) {
 			error = gta4l_emmc_read16(host, GTA4L_EMMC_SPACE_SDHCI,
@@ -2217,16 +2219,15 @@ gta4l_emmc_validate_response(const uint32_t response[4])
 }
 
 static int
-gta4l_emmc_wait_tran(struct gta4l_emmc_host *host)
+gta4l_emmc_wait_tran_budget(struct gta4l_emmc_host *host, uint32_t budget_us)
 {
 	uint32_t response[4];
 	uint32_t index = 0;
-	uint32_t iterations = GTA4L_EMMC_CMD_TIMEOUT_US /
-	    GTA4L_EMMC_CMD13_ATTEMPT_US;
+	uint32_t iterations = budget_us / GTA4L_EMMC_CMD13_ATTEMPT_US;
 	uint32_t consecutive = 0;
 	uint32_t delay_us = GTA4L_EMMC_CMD13_MIN_DELAY_US;
 	uint64_t start = 0;
-	uint64_t budget = 0;
+	uint64_t budget_ticks = 0;
 	int timed;
 	int result;
 
@@ -2235,10 +2236,10 @@ gta4l_emmc_wait_tran(struct gta4l_emmc_host *host)
 	timed = (host->counter_hz != 0u) && (host->ops->counter != 0);
 	if (timed) {
 		start = gta4l_emmc_counter(host);
-		budget = ((uint64_t)GTA4L_EMMC_CMD_TIMEOUT_US *
+		budget_ticks = ((uint64_t)budget_us *
 		    host->counter_hz) / 1000000u;
-		if (budget == 0u) {
-			budget = 1u;
+		if (budget_ticks == 0u) {
+			budget_ticks = 1u;
 		}
 	}
 	for (;;) {
@@ -2246,7 +2247,7 @@ gta4l_emmc_wait_tran(struct gta4l_emmc_host *host)
 			return GTA4L_EMMC_ERR_DEADLINE;
 		}
 		if (timed &&
-		    ((gta4l_emmc_counter(host) - start) >= budget)) {
+		    ((gta4l_emmc_counter(host) - start) >= budget_ticks)) {
 			/* The old loop counted attempts, so a card that answered
 			 * PRG promptly ran out after about ten polls (10 ms).
 			 * The budget is now the elapsed time, as in Linux. */
@@ -2294,6 +2295,20 @@ gta4l_emmc_wait_tran(struct gta4l_emmc_host *host)
 }
 
 static int gta4l_emmc_send_stop(struct gta4l_emmc_host *host);
+
+/* Ordinary switch/repair waits keep the 1 s command budget. Only a media
+ * write uses the 10 s eMMC busy budget (internal GC/erase can stall). */
+static int
+gta4l_emmc_wait_tran(struct gta4l_emmc_host *host)
+{
+	return gta4l_emmc_wait_tran_budget(host, GTA4L_EMMC_CMD_TIMEOUT_US);
+}
+
+static int
+gta4l_emmc_wait_tran_write(struct gta4l_emmc_host *host)
+{
+	return gta4l_emmc_wait_tran_budget(host, GTA4L_EMMC_WRITE_TIMEOUT_US);
+}
 
 /* Bring the host back to a usable command state after a data or command
  * error. A failed CMD24 can leave the card in RCV and a latched DAT inhibit
@@ -2370,10 +2385,11 @@ gta4l_emmc_write_sector(struct gta4l_emmc_host *host, uint32_t lba,
 	}
 	if ((response & GTA4L_EMMC_R1_ERROR_MASK) != 0) {
 		host->card_status = response;
+		gta4l_emmc_recover_after_error(host);
 		return GTA4L_EMMC_ERR_CARD_STATUS;
 	}
 	host->write_phase = 3;
-	result = gta4l_emmc_wait_tran(host);
+	result = gta4l_emmc_wait_tran_write(host);
 	if (result != GTA4L_EMMC_OK) {
 		gta4l_emmc_recover_after_error(host);
 	}
@@ -4165,6 +4181,7 @@ gta4l_emmc_read_block(struct gta4l_emmc_host *host, uint64_t block,
 	}
 	if ((response & GTA4L_EMMC_R1_ERROR_MASK) != 0) {
 		gta4l_emmc_log(host, GTA4L_EMMC_LOG_ERROR, 2, response);
+		gta4l_emmc_recover_after_error(host);
 		return GTA4L_EMMC_ERR_CARD_STATUS;
 	}
 	gta4l_emmc_log(host, GTA4L_EMMC_LOG_READ, (uint32_t)block,
@@ -4517,6 +4534,8 @@ gta4l_emmc_read_multi(struct gta4l_emmc_host *host, uint64_t start_lba,
 				    GTA4L_EMMC_REG_PRESENT_STATE);
 			}
 		}
+		normal = gta4l_emmc_read16(host, GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_NORMAL_INT_STATUS);
 		if ((command_done != 0) && (done == count) &&
 		    ((normal & GTA4L_EMMC_INT_TC) != 0)) {
 			error = gta4l_emmc_read16(host,
@@ -5020,5 +5039,12 @@ gta4l_emmc_read_multi_adma(struct gta4l_emmc_host *host, uint64_t start_lba,
 	    GTA4L_EMMC_REG_HOST_CONTROL,
 	    (uint8_t)(host_control & ~GTA4L_EMMC_HOST_CONTROL_DMA_MASK));
 	gta4l_emmc_barrier(host);
+	if ((fault != 0) ||
+	    (result_code == GTA4L_EMMC_ERR_CARD_STATUS)) {
+		/* Leave the card in TRAN after an ADMA data fault or an R1
+		 * error, using the same bounded CMD12/SRST/CMD13 path as the
+		 * PIO transfers. Nothing is replayed. */
+		gta4l_emmc_recover_after_error(host);
+	}
 	return result->transport_result;
 }

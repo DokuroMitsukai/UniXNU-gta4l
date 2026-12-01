@@ -488,7 +488,16 @@ records valid, canary and protected regions unchanged.
 argument. It passed the 29-gate preflight at rung `t2-touch` against the
 exact-kernel storage-ABI audit `storage-abi-l5`, and was written once to BOOT:
 full p69 `62439e09` matched the image plus the unchanged tail, with RECOVERY,
-EFS, sec_efs, the manifest and both vroots unchanged. Not booted.
+EFS, sec_efs, the manifest and both vroots unchanged.
+
+The follow-up fix image (`60d515b4`, payload `3f662849`, kernel `7334f61e`,
+p69 `a178c431`) adds R1/ADMA error recovery, scopes the 10 s busy budget to
+media writes only, re-reads `NORMAL_INT_STATUS` before the transfer-complete
+check in both data paths, adds the sector bound check to 4 KiB page-slot
+writes, logs `EXT_CSD[196,166,167,222]` at store open, and requires
+`native_ufs_store_write_sector` before a store attaches (RamBlock `a9d2df0`).
+It passed the 29-gate preflight against `storage-abi-fix1` and was written
+once to BOOT with full readback; not booted.
 
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes
