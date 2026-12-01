@@ -387,6 +387,18 @@ re-read and rewrite, all in single-sector CMD24/PIO with a fixed 1 ms CMD13
 poll per sector. This qualifies the 6 GiB extent for layout and durability,
 not for performance.
 
+### Phase 1 latency image written once
+
+The first fix image (`518e8bc6`, kernel `52263db3`, payload `98e3a92e`) was
+written once to BOOT on 2026-12-01 after a 29/29 preflight at rung `t2-touch`
+and an exact-kernel storage-ABI audit (`out/gta4l/storage-abi-phase1`,
+190 slots/181 bindings). Full p69 after the write is `40aa6a8b`, matching the
+image plus the unchanged tail; RECOVERY, EFS, sec_efs, the manifest and both
+vroots are unchanged. The owner starts the single boot. It contains the
+`wait_tran` backoff, the clock-gated 40 µs settle, CMD/DAT recovery after
+transfer errors, per-block gate release, the retired scratch writer and the
+RamBlock `c6b7b69` fixes. No store-format change.
+
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes
 remain single-sector CMD24/PIO.
