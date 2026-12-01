@@ -125,6 +125,185 @@ struct gta4l_window_activity {
 };
 struct gta4l_window_activity gta4l_window_activity[2];
 
+/* Phase 0 timing counters. The store path is synchronous, so these are
+ * accumulated without a lock; the sampling thread only reads them. */
+static volatile uint64_t g_stats_sr_calls, g_stats_sr_blocks;
+static volatile uint64_t g_stats_sw_calls, g_stats_sw_blocks;
+static volatile uint64_t g_stats_gate_wait_us, g_stats_gate_hold_us;
+static volatile uint64_t g_stats_gate_hold_max_us;
+static volatile uint64_t g_stats_c24_count, g_stats_c24_us, g_stats_c24_max_us;
+static volatile uint64_t g_stats_open_us;
+static uint32_t g_stats_deadline_s, g_stats_interval_s;
+static uint32_t g_stats_started __attribute__((unused));
+
+extern "C" {
+extern volatile uint64_t native_ram_block_reads;
+extern volatile uint64_t native_ram_block_writes;
+extern volatile uint64_t native_ram_block_read_bytes;
+extern volatile uint64_t native_ram_block_write_bytes;
+extern volatile uint64_t native_ram_block_lock_wait_ns;
+extern volatile uint64_t native_ram_block_lock_hold_ns;
+extern volatile uint64_t native_ram_block_lock_hold_max_ns;
+#ifdef GTA4L_EMMC_BLOCK_HOST_TEST
+/* The host harness does not link RamBlock; the counters stay zero. */
+volatile uint64_t native_ram_block_reads;
+volatile uint64_t native_ram_block_writes;
+volatile uint64_t native_ram_block_read_bytes;
+volatile uint64_t native_ram_block_write_bytes;
+volatile uint64_t native_ram_block_lock_wait_ns;
+volatile uint64_t native_ram_block_lock_hold_ns;
+volatile uint64_t native_ram_block_lock_hold_max_ns;
+#endif
+}
+
+static uint64_t
+gta4l_stats_now_us(void)
+{
+	uint64_t hz = gta4l_emmc_platform_counter_hz();
+	uint64_t now = gta4l_emmc_platform_counter();
+
+	return (hz != 0u) ? ((now * 1000000ull) / hz) : 0ull;
+}
+
+static void
+gta4l_stats_add(volatile uint64_t *value, uint64_t amount)
+{
+	__atomic_fetch_add(value, amount, __ATOMIC_RELAXED);
+}
+
+static void
+gta4l_stats_max(volatile uint64_t *value, uint64_t amount)
+{
+	uint64_t prior = __atomic_load_n(value, __ATOMIC_RELAXED);
+
+	while ((amount > prior) &&
+	    !__atomic_compare_exchange_n(value, &prior, amount, 0,
+	    __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+	}
+}
+
+/* Close one controller-gate hold that started at t1 (microseconds). */
+static void __attribute__((unused))
+gta4l_stats_hold(uint64_t t1)
+{
+	uint64_t hold = gta4l_stats_now_us() - t1;
+
+	gta4l_stats_add(&g_stats_gate_hold_us, hold);
+	gta4l_stats_max(&g_stats_gate_hold_max_us, hold);
+}
+
+struct gta4l_stats_line {
+	uint64_t t;
+	uint64_t ram_r, ram_w, ram_rb, ram_wb;
+	uint64_t sr_calls, sr_blocks, sw_calls, sw_blocks;
+	uint64_t c24, c24_us, c24_max;
+	uint64_t gate_wait, gate_hold, gate_max;
+	uint64_t lock_wait, lock_hold, lock_max;
+	uint64_t open_us;
+};
+
+#define GTA4L_STATS_RING 16
+static struct gta4l_stats_line g_stats_ring[GTA4L_STATS_RING];
+static uint32_t g_stats_count;
+static char g_stats_text[4096];
+
+static void
+gta4l_stats_sample(uint32_t seconds)
+{
+	struct gta4l_stats_line *line;
+
+	if (g_stats_count >= GTA4L_STATS_RING) {
+		return;
+	}
+	line = &g_stats_ring[g_stats_count++];
+	line->t = seconds;
+	line->ram_r = __atomic_load_n(&native_ram_block_reads, __ATOMIC_RELAXED);
+	line->ram_w = __atomic_load_n(&native_ram_block_writes, __ATOMIC_RELAXED);
+	line->ram_rb = __atomic_load_n(&native_ram_block_read_bytes,
+	    __ATOMIC_RELAXED);
+	line->ram_wb = __atomic_load_n(&native_ram_block_write_bytes,
+	    __ATOMIC_RELAXED);
+	line->sr_calls = __atomic_load_n(&g_stats_sr_calls, __ATOMIC_RELAXED);
+	line->sr_blocks = __atomic_load_n(&g_stats_sr_blocks, __ATOMIC_RELAXED);
+	line->sw_calls = __atomic_load_n(&g_stats_sw_calls, __ATOMIC_RELAXED);
+	line->sw_blocks = __atomic_load_n(&g_stats_sw_blocks, __ATOMIC_RELAXED);
+	line->c24 = __atomic_load_n(&g_stats_c24_count, __ATOMIC_RELAXED);
+	line->c24_us = __atomic_load_n(&g_stats_c24_us, __ATOMIC_RELAXED);
+	line->c24_max = __atomic_load_n(&g_stats_c24_max_us, __ATOMIC_RELAXED);
+	line->gate_wait = __atomic_load_n(&g_stats_gate_wait_us, __ATOMIC_RELAXED);
+	line->gate_hold = __atomic_load_n(&g_stats_gate_hold_us, __ATOMIC_RELAXED);
+	line->gate_max = __atomic_load_n(&g_stats_gate_hold_max_us,
+	    __ATOMIC_RELAXED);
+	line->lock_wait = __atomic_load_n(&native_ram_block_lock_wait_ns,
+	    __ATOMIC_RELAXED) / 1000u;
+	line->lock_hold = __atomic_load_n(&native_ram_block_lock_hold_ns,
+	    __ATOMIC_RELAXED) / 1000u;
+	line->lock_max = __atomic_load_n(&native_ram_block_lock_hold_max_ns,
+	    __ATOMIC_RELAXED) / 1000u;
+	line->open_us = __atomic_load_n(&g_stats_open_us, __ATOMIC_RELAXED);
+}
+
+static void __attribute__((unused))
+gta4l_stats_entry(void *context, wait_result_t waitResult)
+{
+	uint32_t elapsed = 0u;
+
+	(void)context;
+	(void)waitResult;
+	while ((elapsed + g_stats_interval_s) <= g_stats_deadline_s) {
+		IOSleep(g_stats_interval_s * 1000u);
+		elapsed += g_stats_interval_s;
+		gta4l_stats_sample(elapsed);
+	}
+	if (elapsed < g_stats_deadline_s) {
+		IOSleep((g_stats_deadline_s - elapsed) * 1000u);
+		gta4l_stats_sample(g_stats_deadline_s);
+	}
+	{
+		uint32_t i;
+		size_t used = 0u;
+
+		used += (size_t)snprintf(g_stats_text + used,
+		    sizeof(g_stats_text) - used,
+		    "GTA4L-EMMC-STATS n=%u interval=%us\n", g_stats_count,
+		    g_stats_interval_s);
+		for (i = 0u; (i < g_stats_count) && (used < sizeof(g_stats_text));
+		    i++) {
+			const struct gta4l_stats_line *l = &g_stats_ring[i];
+
+			used += (size_t)snprintf(g_stats_text + used,
+			    sizeof(g_stats_text) - used,
+			    "t=%llu rr=%llu rw=%llu rb=%llu wb=%llu "
+			    "sr=%llu sb=%llu sw=%llu wbk=%llu "
+			    "c24=%llu cus=%llu cmx=%llu "
+			    "gw=%llu gh=%llu gmx=%llu "
+			    "lw=%llu lh=%llu lmx=%llu op=%llu\n",
+			    (unsigned long long)l->t,
+			    (unsigned long long)l->ram_r,
+			    (unsigned long long)l->ram_w,
+			    (unsigned long long)l->ram_rb,
+			    (unsigned long long)l->ram_wb,
+			    (unsigned long long)l->sr_calls,
+			    (unsigned long long)l->sr_blocks,
+			    (unsigned long long)l->sw_calls,
+			    (unsigned long long)l->sw_blocks,
+			    (unsigned long long)l->c24,
+			    (unsigned long long)l->c24_us,
+			    (unsigned long long)l->c24_max,
+			    (unsigned long long)l->gate_wait,
+			    (unsigned long long)l->gate_hold,
+			    (unsigned long long)l->gate_max,
+			    (unsigned long long)l->lock_wait,
+			    (unsigned long long)l->lock_hold,
+			    (unsigned long long)l->lock_max,
+			    (unsigned long long)l->open_us);
+		}
+	}
+	panic("%s", g_stats_text);
+	thread_terminate(current_thread());
+}
+
+
 static void
 gta4l_window_parent(const char *label, uint64_t lba, uint32_t nblks,
     int verify, int error)
@@ -12221,6 +12400,7 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	uint32_t reason = GTA4L_EMMC_STORE_OK;
 	unsigned mode = storeMode();
 	unsigned ramMode;
+	uint64_t openBegin = gta4l_stats_now_us();
 	int result;
 
 	ramMode = (mode == 3u) ? 2u : mode;
@@ -12408,6 +12588,8 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	    "cache=%u/%u\n", mode, ramMode, (unsigned long long)blocks,
 	    (unsigned long long)storePlan.first_lba, storeCacheCtrl,
 	    storeCacheSize);
+	__atomic_store_n(&g_stats_open_us,
+	    gta4l_stats_now_us() - openBegin, __ATOMIC_RELAXED);
 	IOLockUnlock(gate);
 	return 1;
 }
@@ -12426,20 +12608,37 @@ Gta4lEmmcBlock::storeRead(uint64_t relativeBlock, uint32_t blocks,
 	if ((destination == nullptr) || (blocks == 0u) || (gate == nullptr)) {
 		return 0;
 	}
-	IOLockLock(gate);
-	if ((storeArmed == 0u) ||
-	    (gta4l_emmc_store_extent(&storePlan, relativeBlock, blocks,
-	    storeArmed, &first, &last, &reason) == 0)) {
+	gta4l_stats_add(&g_stats_sr_calls, 1u);
+	gta4l_stats_add(&g_stats_sr_blocks, blocks);
+	{
+		uint64_t t0 = gta4l_stats_now_us();
+		uint64_t t1;
+
+		IOLockLock(gate);
+		t1 = gta4l_stats_now_us();
+		gta4l_stats_add(&g_stats_gate_wait_us, t1 - t0);
+		if ((storeArmed == 0u) ||
+		    (gta4l_emmc_store_extent(&storePlan, relativeBlock, blocks,
+		    storeArmed, &first, &last, &reason) == 0)) {
+			gta4l_stats_hold(t1);
+			IOLockUnlock(gate);
+			return 0;
+		}
+		gta4l_stats_hold(t1);
 		IOLockUnlock(gate);
-		return 0;
 	}
-	IOLockUnlock(gate);
 	for (index = 0u; index < blocks; index++) {
 		/* Root and Data reads share this controller. Holding the gate
 		 * across a whole 32-block run kept verified-root reads behind
 		 * every 4 KiB store block, so take it one block at a time. */
+		uint64_t t0 = gta4l_stats_now_us();
+		uint64_t t1;
+
 		IOLockLock(gate);
+		t1 = gta4l_stats_now_us();
+		gta4l_stats_add(&g_stats_gate_wait_us, t1 - t0);
 		if (storeArmed == 0u) {
+			gta4l_stats_hold(t1);
 			IOLockUnlock(gate);
 			return 0;
 		}
@@ -12452,10 +12651,12 @@ Gta4lEmmcBlock::storeRead(uint64_t relativeBlock, uint32_t blocks,
 			    GTA4L_EMMC_STORE_BLOCK_BYTES +
 			    sector * GTA4L_EMMC_STORE_SECTOR_BYTES) !=
 			    GTA4L_EMMC_OK) {
+				gta4l_stats_hold(t1);
 				IOLockUnlock(gate);
 				return 0;
 			}
 		}
+		gta4l_stats_hold(t1);
 		IOLockUnlock(gate);
 	}
 	return 1;
@@ -12476,41 +12677,77 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 	if ((source == nullptr) || (blocks == 0u) || (gate == nullptr)) {
 		return 0;
 	}
-	IOLockLock(gate);
-	if ((storeArmed != 2u) || storeWriteFailed ||
-	    (gta4l_emmc_store_extent(&storePlan, relativeBlock, blocks,
-	    storeArmed, &first, &last, &reason) == 0)) {
+	gta4l_stats_add(&g_stats_sw_calls, 1u);
+	gta4l_stats_add(&g_stats_sw_blocks, blocks);
+	{
+		uint64_t t0 = gta4l_stats_now_us();
+		uint64_t t1;
+
+		IOLockLock(gate);
+		t1 = gta4l_stats_now_us();
+		gta4l_stats_add(&g_stats_gate_wait_us, t1 - t0);
+		if ((storeArmed != 2u) || storeWriteFailed ||
+		    (gta4l_emmc_store_extent(&storePlan, relativeBlock, blocks,
+		    storeArmed, &first, &last, &reason) == 0)) {
+			gta4l_stats_hold(t1);
+			IOLockUnlock(gate);
+			return 0;
+		}
+		gta4l_stats_hold(t1);
 		IOLockUnlock(gate);
-		return 0;
 	}
-	IOLockUnlock(gate);
 	for (index = 0u; index < blocks; index++) {
 		/* One block under the gate, then let a verified-root read in.
 		 * The extent is fixed for the boot and RamBlock serializes
 		 * store calls, so only the closed latch can change here. */
+		uint64_t t0 = gta4l_stats_now_us();
+		uint64_t t1;
+
 		IOLockLock(gate);
+		t1 = gta4l_stats_now_us();
+		gta4l_stats_add(&g_stats_gate_wait_us, t1 - t0);
 		if ((storeArmed != 2u) || storeWriteFailed) {
+			gta4l_stats_hold(t1);
 			IOLockUnlock(gate);
 			return 0;
 		}
 		for (sector = 0u;
 		    sector < GTA4L_EMMC_STORE_SECTORS_PER_BLOCK; sector++) {
+			uint64_t w0;
+			uint64_t w1;
+			int rc;
+
 			lba = first + (uint64_t)index *
 			    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK + sector;
-			if ((lba > 0xFFFFFFFFull) ||
-			    (gta4l_emmc_write_sector(&host, (uint32_t)lba,
-			    bytes + (uint64_t)index *
-			    GTA4L_EMMC_STORE_BLOCK_BYTES +
-			    sector * GTA4L_EMMC_STORE_SECTOR_BYTES) !=
-			    GTA4L_EMMC_OK)) {
+			if (lba > 0xFFFFFFFFull) {
 				storeWriteFailed = true;
 				IOLog("GTA4L-EMMC STORE: media write failed at "
 				    "lba %llu; writes disabled\n",
 				    (unsigned long long)lba);
+				gta4l_stats_hold(t1);
+				IOLockUnlock(gate);
+				return 0;
+			}
+			w0 = gta4l_stats_now_us();
+			rc = gta4l_emmc_write_sector(&host, (uint32_t)lba,
+			    bytes + (uint64_t)index *
+			    GTA4L_EMMC_STORE_BLOCK_BYTES +
+			    sector * GTA4L_EMMC_STORE_SECTOR_BYTES);
+			w1 = gta4l_stats_now_us();
+			gta4l_stats_add(&g_stats_c24_count, 1u);
+			gta4l_stats_add(&g_stats_c24_us, w1 - w0);
+			gta4l_stats_max(&g_stats_c24_max_us, w1 - w0);
+			if (rc != GTA4L_EMMC_OK) {
+				storeWriteFailed = true;
+				IOLog("GTA4L-EMMC STORE: media write failed at "
+				    "lba %llu; writes disabled\n",
+				    (unsigned long long)lba);
+				gta4l_stats_hold(t1);
 				IOLockUnlock(gate);
 				return 0;
 			}
 		}
+		gta4l_stats_hold(t1);
 		IOLockUnlock(gate);
 	}
 	return 1;
@@ -15497,6 +15734,36 @@ Gta4lEmmcBlock::runReport()
 		report.speed_segments = 1u;
 		report.speed_capacity = capacityBlocks;
 	}
+#if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
+	{
+		uint32_t statsSeconds = 0u;
+
+		if (PE_parse_boot_argn("gta4l-emmc-stats", &statsSeconds,
+		    sizeof(statsSeconds)) && (statsSeconds != 0u) &&
+		    (__atomic_exchange_n(&g_stats_started, 1u,
+		    __ATOMIC_RELAXED) == 0u)) {
+			uint32_t interval = 30u;
+			thread_t statsThread = nullptr;
+			(void)PE_parse_boot_argn("gta4l-emmc-stats-interval",
+			    &interval, sizeof(interval));
+			if (interval == 0u) {
+				interval = 30u;
+			}
+			if (interval > statsSeconds) {
+				interval = statsSeconds;
+			}
+			g_stats_deadline_s = statsSeconds;
+			g_stats_interval_s = interval;
+			g_stats_count = 0u;
+			if (kernel_thread_start(gta4l_stats_entry, nullptr,
+			    &statsThread) == KERN_SUCCESS) {
+				thread_deallocate(statsThread);
+			} else {
+				IOLog("GTA4L-EMMC STATS: thread start failed\n");
+			}
+		}
+	}
+#endif
 #if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
 	{
 		uint32_t scratchValue = 0u;

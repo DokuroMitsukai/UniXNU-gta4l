@@ -307,6 +307,15 @@ def check_archive_imports(undefined):
         # not in the candidate kernel used for the archive import check.
         if name.lstrip('_') == 'gta4l_s5z26_probe_line':
             continue
+        # Phase 0: RamBlock exports these timing counters and is linked into
+        # the kernel being built, after this archive.
+        if name.lstrip('_') in (
+            'native_ram_block_read_bytes',
+            'native_ram_block_write_bytes',
+            'native_ram_block_lock_wait_ns',
+            'native_ram_block_lock_hold_ns',
+            'native_ram_block_lock_hold_max_ns'):
+            continue
         checked.add(name.lstrip('_'))
     missing = sorted(checked - kernel_exports)
     if missing:

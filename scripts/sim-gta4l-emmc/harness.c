@@ -397,6 +397,9 @@ struct sim {
 	int recover_final_read_timeout;
 	int recover_final_read_no_brr;
 	int cmd13_never_ready;
+	uint32_t cmd13_ready_after;
+	int write_latch_inhibit;
+	uint32_t reset_cmd_count;
 	int cmd13_timeout_once;
 	int cmd13_timeout_all;
 	uint32_t cmd13_timeout_count;
@@ -1056,6 +1059,14 @@ sim_write8(void *context, uint32_t space, uint32_t offset, uint8_t value)
 						    GTA4L_EMMC_REG_HOST_CONTROL2 +
 						    1u] = 0;
 					}
+				}
+			} else if ((value & GTA4L_EMMC_RESET_CMD) != 0) {
+				/* The command reset is self-clearing and frees the
+				 * command line; the data reset is separate. */
+				if (!sim->reset_timeout) {
+					sim->sdhci[offset] = 0;
+					sim->cmd_inhibit = 0;
+					sim->reset_cmd_count++;
 				}
 			} else if ((value & GTA4L_EMMC_RESET_DATA) != 0) {
 				/* The data-circuit reset is self-clearing and
@@ -1743,6 +1754,13 @@ sim_command(struct sim *sim, uint16_t command)
 			sim->cmd13_timeout_count++;
 			break;
 		}
+		if (sim->cmd13_ready_after != 0u) {
+			/* Not ready for the first N polls, then ready. The old
+			 * ten-attempt bound failed this even when the card was
+			 * making progress. */
+			sim->cmd13_ready_after--;
+			response = 0x00000800u;
+		}
 		if (sim->cmd13_never_ready != 0) {
 			/* The card reports TRAN but never READY_FOR_DATA,
 			 * so a TRAN poll can only end at its own bound. */
@@ -1853,6 +1871,10 @@ sim_command(struct sim *sim, uint16_t command)
 		sim_set_response(sim, &response, 1);
 		if (sim->write_data_crc != 0) {
 			sim->error_int |= GTA4L_EMMC_INT_ERR_DATA_CRC;
+			if (sim->write_latch_inhibit != 0) {
+				sim->cmd_inhibit = 1;
+				sim->bus_test_dat_inhibit = 1;
+			}
 			break;
 		}
 		if (sim->write_data_timeout != 0) {
@@ -3418,6 +3440,8 @@ main(int argc, char **argv)
 	    scenario_is(scenario, "write-sector-cmd13-retry") ||
 	    scenario_is(scenario, "write-sector-cmd13-stuck") ||
 	    scenario_is(scenario, "write-sector-never-ready") ||
+	    scenario_is(scenario, "write-sector-cmd13-slow-ready") ||
+	    scenario_is(scenario, "write-sector-recover-crc") ||
 	    scenario_is(scenario, "write-sector-out-of-range")) {
 		static const uint8_t pattern[4] = {0x5a, 0x3c, 0xa5, 0xc3};
 		uint8_t sector[GTA4L_EMMC_BLOCK_BYTES];
@@ -3441,6 +3465,12 @@ main(int argc, char **argv)
 			sim.cmd13_timeout_all = 1;
 		} else if (scenario_is(scenario, "write-sector-never-ready")) {
 			sim.cmd13_never_ready = 1;
+		} else if (scenario_is(scenario,
+		    "write-sector-cmd13-slow-ready")) {
+			sim.cmd13_ready_after = 20u;
+		} else if (scenario_is(scenario, "write-sector-recover-crc")) {
+			sim.write_data_crc = 1;
+			sim.write_latch_inhibit = 1;
 		} else if (scenario_is(scenario, "write-sector-out-of-range")) {
 			lba = sim.sector_count;
 		}
@@ -3521,6 +3551,30 @@ main(int argc, char **argv)
 		} else if (scenario_is(scenario, "write-sector-never-ready")) {
 			check(result == GTA4L_EMMC_ERR_CARD_NOT_READY,
 			    "never-ready card was not reported");
+		} else if (scenario_is(scenario,
+		    "write-sector-cmd13-slow-ready")) {
+			check(result == GTA4L_EMMC_OK,
+			    "slow-ready card did not recover");
+			check(host.cmd13_attempts == 21u,
+			    "slow-ready poll count mismatch");
+			check(sim.cmd24_count == 1u,
+			    "slow-ready replayed CMD24");
+		} else if (scenario_is(scenario, "write-sector-recover-crc")) {
+			uint8_t recovered[GTA4L_EMMC_BLOCK_BYTES];
+
+			check(result == GTA4L_EMMC_ERR_DATA_CRC,
+			    "recovery scenario did not hit the CRC");
+			check(sim.reset_cmd_count != 0u,
+			    "recovery did not reset the command circuit");
+			check(sim.cmd_inhibit == 0 &&
+			    sim.bus_test_dat_inhibit == 0,
+			    "recovery left an inhibit latched");
+			check(sim.cmd24_count == 1u,
+			    "recovery replayed CMD24");
+			sim.write_data_crc = 0;
+			check(gta4l_emmc_read_block(&host, 0x100u,
+			    recovered) == GTA4L_EMMC_OK,
+			    "read after recovery failed");
 		} else {
 			check(result == GTA4L_EMMC_ERR_ARG,
 			    "out-of-range CMD24 was not refused");

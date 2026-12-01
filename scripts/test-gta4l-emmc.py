@@ -39,6 +39,8 @@ SCENARIOS = [
     'write-sector-fifo-partial',
     'write-sector-cmd13-retry',
     'write-sector-cmd13-stuck',
+    'write-sector-cmd13-slow-ready',
+    'write-sector-recover-crc',
     'write-sector-never-ready',
     'write-sector-out-of-range',
     'read-without-init',
