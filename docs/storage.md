@@ -76,11 +76,15 @@ media; nothing else is sent.
     [Display Zoom](#display-zoom-not-l5-blocked-the-ui)); after it was removed,
     the same L5 image reached the lock screen in 5 min 50 s, against 5 min 30 s
     with volatile Data.
-  - Still to come: CMD18/ADMA store reads with batched open, a locking redesign
-    so reads of persisted pages do not wait behind writes, `CMD23 + CMD25` for
-    page slots, larger requests, then DDR52. The remaining L5 durability gates
-    (host crash model at every sector boundary and the two hardware store-cut
-    images) and the next steps are recorded in the porting record.
+  - L3 (`c44bc65` in RamBlock, board image `c384d64d`): the record area is read
+    in 8-block runs at open and adjacent slots merge, and `storeRead` uses
+    CMD18 in 32 KiB batches. At `t=90`: `sr=1,669` calls for `sb=12,421`
+    blocks instead of one call per block.
+  - Still to come: a locking redesign so reads of persisted pages do not wait
+    behind writes, `CMD23 + CMD25` for page slots, larger requests, then
+    DDR52. The remaining L5 durability gates (host crash model at every
+    sector boundary and the two hardware store-cut images) and the next steps
+    are recorded in the porting record.
 - No HS200 tuning is implemented. eMMC HS200 tuning uses CMD21 (a read), not
   the CMD19 bus test; the missing pieces are the DLL/CDR setup and the tuning
   loop. CMD19 has no CRC status token by design and is unrelated to HS200
@@ -505,7 +509,33 @@ check in both data paths, adds the sector bound check to 4 KiB page-slot
 writes, logs `EXT_CSD[196,166,167,222]` at store open, and requires
 `native_ufs_store_write_sector` before a store attaches (RamBlock `a9d2df0`).
 It passed the 29-gate preflight against `storage-abi-fix1` and was written
-once to BOOT with full readback; not booted.
+once to BOOT with full readback and booted by the owner: lock screen in
+**5 min 16 s**. The post-boot audit found 304,900 pages, 25,940 commits and
+5,315 new pages for that boot, all records valid with no regressions, and
+BOOT, GPT, RECOVERY, EFS, sec_efs, the manifest, both vroots and the padded
+SHNGROOT unchanged.
+
+### L3 store reads
+
+RamBlock `c44bc65` reads the 12,288-block record area in 8-block runs at open
+(1,536 calls instead of 12,288) and merges adjacent selected slots in
+`readRun`; the board routes `storeRead` through CMD18 in 32 KiB batches
+(8 blocks). The measurement image (`c384d64d`, payload `46452029`, kernel
+`d7160e13`, p69 `91e6005f`) reached the lock screen and at `t=90` reported
+`sr=1,669` calls and `sb=12,421` blocks: calls are 10,752 below blocks, exactly
+the 12,288 open reads now served by 1,536 calls. At `t=900`, `c24=329,270`
+averaged 0.554 ms with a 107 ms maximum, so the write path was unchanged.
+
+The stats line's `op=10,685` times only the controller `storeOpen` (10.7 ms),
+not RamBlock's record scan, so this image does not measure the store-open
+duration; the call count and the removed single-block reads are the evidence.
+The post-boot audit found 312,723 pages, all with two valid record copies, no
+bad CRCs and no regressed or missing pages; 123,074 sequence advances since
+the post-patch snapshot, +68,443 of them across the two boots since the
+304,900-page audit. The canary page now carries sequence 2 in slot 1 because
+the store-cut image rewrote it; its content is the deterministic fill for the
+6 GiB seed hash `b4a50481…`, replacing the 1 GiB seed hash `6533d83e…` that
+the earlier fixed hash recorded.
 
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes

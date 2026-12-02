@@ -12610,7 +12610,6 @@ Gta4lEmmcBlock::storeRead(uint64_t relativeBlock, uint32_t blocks,
 	uint64_t last = 0u;
 	uint32_t reason = GTA4L_EMMC_STORE_OK;
 	uint32_t index;
-	uint32_t sector;
 	uint8_t *bytes = (uint8_t *)destination;
 
 	if ((destination == nullptr) || (blocks == 0u) || (gate == nullptr)) {
@@ -12635,13 +12634,23 @@ Gta4lEmmcBlock::storeRead(uint64_t relativeBlock, uint32_t blocks,
 		gta4l_stats_hold(t1);
 		IOLockUnlock(gate);
 	}
-	for (index = 0u; index < blocks; index++) {
-		/* Root and Data reads share this controller. Holding the gate
-		 * across a whole 32-block run kept verified-root reads behind
-		 * every 4 KiB store block, so take it one block at a time. */
+	for (index = 0u; index < blocks; ) {
+		/* One CMD18 for up to eight 4 KiB blocks (32 KiB). The previous
+		 * path issued eight CMD17 per block, so the 6 GiB record-area
+		 * open alone paid 98,304 single-block reads. The gate is still
+		 * released between batches so verified-root reads interleave. */
+		const uint32_t kBatchBlocks = 8u;
+		struct gta4l_emmc_multi_result multi;
 		uint64_t t0 = gta4l_stats_now_us();
 		uint64_t t1;
+		uint32_t batch = blocks - index;
+		uint32_t sectors;
+		int rc;
 
+		if (batch > kBatchBlocks) {
+			batch = kBatchBlocks;
+		}
+		sectors = batch * GTA4L_EMMC_STORE_SECTORS_PER_BLOCK;
 		IOLockLock(gate);
 		t1 = gta4l_stats_now_us();
 		gta4l_stats_add(&g_stats_gate_wait_us, t1 - t0);
@@ -12650,22 +12659,22 @@ Gta4lEmmcBlock::storeRead(uint64_t relativeBlock, uint32_t blocks,
 			IOLockUnlock(gate);
 			return 0;
 		}
-		for (sector = 0u;
-		    sector < GTA4L_EMMC_STORE_SECTORS_PER_BLOCK; sector++) {
-			if (gta4l_emmc_read_block(&host,
-			    first + (uint64_t)index *
-			    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK + sector,
-			    bytes + (uint64_t)index *
-			    GTA4L_EMMC_STORE_BLOCK_BYTES +
-			    sector * GTA4L_EMMC_STORE_SECTOR_BYTES) !=
-			    GTA4L_EMMC_OK) {
-				gta4l_stats_hold(t1);
-				IOLockUnlock(gate);
-				return 0;
-			}
-		}
+		rc = gta4l_emmc_read_multi_result(&host,
+		    first + (uint64_t)index *
+		    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK, sectors,
+		    bytes + (uint64_t)index * GTA4L_EMMC_STORE_BLOCK_BYTES,
+		    &multi);
 		gta4l_stats_hold(t1);
 		IOLockUnlock(gate);
+		if ((rc != GTA4L_EMMC_OK) ||
+		    (multi.transport_result != GTA4L_EMMC_OK) ||
+		    (multi.requested_blocks != sectors) ||
+		    (multi.completed_blocks != sectors) ||
+		    (multi.stop_attempted == 0u) ||
+		    (multi.stop_result != 0)) {
+			return 0;
+		}
+		index += batch;
 	}
 	return 1;
 }
@@ -12706,8 +12715,9 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 	}
 	for (index = 0u; index < blocks; index++) {
 		/* One block under the gate, then let a verified-root read in.
-		 * The extent is fixed for the boot and RamBlock serializes
-		 * store calls, so only the closed latch can change here. */
+		 * The extent is fixed for the boot, so only the closed latch can
+		 * change here; RamBlock releases its own lock between page
+		 * commits, so store calls from two Data requests can interleave. */
 		uint64_t t0 = gta4l_stats_now_us();
 		uint64_t t1;
 
