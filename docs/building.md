@@ -5,6 +5,20 @@ boot image. The shared steps follow UniXNU [Building](https://unixnu.com/buildin
 only the gta4l additions are described here. Paths are relative to the
 directory that holds the four checkouts listed in the README.
 
+This is a **diagnostic rebuild from staged inputs**, not the one-command
+release that UniXNU [packaging](https://unixnu.com/porting/packaging) requires
+of every device repository. `scripts/package.sh` is present but does not yet
+produce a flashable image (section 7). Besides the inputs that come from the
+tablet or are built here, a fresh checkout must stage four files that no
+repository carries and that this page cannot regenerate as qualified inputs:
+
+- the packed Data seed and its companion files (section 6);
+- the Legacy display reference (section 3);
+- a pre-fix or deliberately broken `kern_exec.c` for the preflight's G1
+  negative control (section 6);
+- a qualified baseline boot image (section 5). A baseline built from source is
+  a new, unqualified boot chain until the owner boots it.
+
 ## 1. Host
 
 Linux x86_64 with glibc is the build host for everything on this page: the
@@ -24,7 +38,7 @@ that changes.
 | Storage-ABI audit, host tests, preflight | yes | not recorded |
 | Diagnostic image from a qualified seed | yes | yes |
 | Create, repair or grow the Data seed | not yet (apfsprogs, go-apfs-v2 untested) | yes |
-| Release `package.sh --os 17` | not recorded | the tracked CI runner |
+| Release `package.sh --os 17` | not recorded | `package.yml` workflow, never run |
 
 - `python3` must be Python 3.11 or later (`tomllib`). If the distribution
   `python3` is older, put a `python3` shim for 3.11 first in `PATH`.
@@ -64,10 +78,17 @@ commit that file.
 
 ## 2. Sources and the IPSW
 
+Check out `gta4lunix/UniXNU` at `5bf5fe8d955a75e0d7720bfcff1c10270671d1c6` and
+`gta4lunix/Mu-Silicium` at `4a6084d995c1f60f371ba621d592d864eb737b8a`. These
+are the revisions `.github/workflows/package.yml` pins, and they were the tips
+of both `main` branches when this was written. A build from other revisions
+is not the documented one; record them with its results.
+
 ```sh
 cd UniXNU
 ./unixnu defconfig gta4l_defconfig -D ../UniXNU-gta4l
 ./unixnu fetch -D ../UniXNU-gta4l          # submodules, feeds, unixnu.lock
+./unixnu ipsw info -D ../UniXNU-gta4l      # first line: 17.7.11 (21H461) ...
 ./unixnu ipsw fetch -D ../UniXNU-gta4l     # the IPSW members board.toml lists
 ./unixnu status --json -D ../UniXNU-gta4l  # check revisions, overrides, patch order
 ./unixnu tree -D ../UniXNU-gta4l
@@ -80,15 +101,31 @@ stores the members under `UniXNU/out/ipsw/21H461/` (the two disk images
 `044-76034-038.dmg` and `044-76040-038.dmg` and the decompressed kernelcache),
 not the whole IPSW.
 
-Then build the userdata root image, which section 3 signs:
+Then build the userdata root image in two passes. `board.toml` lists the
+signed `OS.vroot` and `SystemOS.vroot` objects under `[userdata] objects`, and
+`unixnu build userdata` stops with `userdata object source not found` while
+they do not exist. They are signed from the windows of a userdata image, so
+pass 1 builds the windows alone from a copy of this checkout without the
+`objects` list:
 
 ```sh
-./unixnu build userdata -D ../UniXNU-gta4l
+GTA4L_NOOBJ="$(mktemp -d)"
+git -C ../UniXNU-gta4l archive HEAD | tar -x -C "$GTA4L_NOOBJ"
+sed -i '/^objects = \[/,/^\]/d' "$GTA4L_NOOBJ/board.toml"
+./unixnu build userdata --dry-run -D "$GTA4L_NOOBJ"   # OS 4918 MiB, SystemOS 3150 MiB
+./unixnu build userdata -D "$GTA4L_NOOBJ"
 ```
 
+The copy has the same board name, profile and defconfig, so it writes the
+same `$OUT/userdata/userdata-root.img` (manifest version 1). Section 3 signs
+that image; pass 2 follows there. Pass `-D ../UniXNU-gta4l` again on the next
+command, because `-D` is remembered, then delete the copy.
+
 On Linux the disk images are read with UniXNU `scripts/unixnu/udif.py` and
-`lzfse` instead of `hdiutil`; the output is `$OUT/userdata/userdata-root.img`
-(the SHNGROOT layout described in [flashing.md](flashing.md)).
+`lzfse` instead of `hdiutil`. The iPadOS 17.7.11 members are plain UDIF and
+raw images, not AEA, so no macOS `aea` step is involved. The final output is
+`$OUT/userdata/userdata-root.img` (the SHNGROOT layout described in
+[flashing.md](flashing.md)).
 
 ## 3. Board inputs
 
@@ -99,17 +136,30 @@ vendor firmware, Apple code or signatures made with a private key.
 | Input | Path | Produce it with |
 | --- | --- | --- |
 | Touch firmware | `out/gta4l/firmware-hx83102e/Himax_firmware_djn_jdi.bin` (131,072 bytes, SHA-256 `bb4ae597…`) | Copy `/vendor/firmware/Himax_firmware_djn_jdi.bin` from the tablet's stock vendor partition, read-only: with the tablet in TWRP and `/vendor` visible, `adb pull /vendor/firmware/Himax_firmware_djn_jdi.bin out/gta4l/firmware-hx83102e/`. The builder checks the hash. Other panels: see [touch-firmware-dump.md](touch-firmware-dump.md). |
-| VerifiedRoot windows | `out/gta4l/s5-policies/` (`Gta4lEmmcBlockPolicies.h`, `objects/OS.vroot`, `objects/SystemOS.vroot`) | `python3 scripts/build-gta4l-window-policies.py --image $OUT/userdata/userdata-root.img --key-dir KEYDIR --output out/gta4l/s5-policies`; add `--generate-key` once to create the owner key in `KEYDIR`. Build the userdata image first with `./unixnu build userdata`. Keep `KEYDIR` private and outside every repository. |
+| VerifiedRoot windows | `out/gta4l/s5-policies/` (`Gta4lEmmcBlockPolicies.h`, `objects/OS.vroot`, `objects/SystemOS.vroot`) | `python3 scripts/build-gta4l-window-policies.py --image $OUT/userdata/userdata-root.img --key-dir KEYDIR --output out/gta4l/s5-policies`; add `--generate-key` once to create the owner key in `KEYDIR`. `--image` is the pass-1 image from section 2. Keep `KEYDIR` private and outside every repository. |
 | Storage-ABI audit | any directory, passed as `GTA4L_STORAGE_ABI_DIR` | `python3 scripts/audit-gta4l-storage-interface.py --kernel $OUT/kernel/kernel.macho --out out/gta4l/storage-abi-<sha12> --qemu qemu-system-aarch64 --firmware "$QEMU_EFI"`. It boots the kernel in QEMU TCG for several minutes and must end with `PASS: 190 ordinary iOS storage slots; 181 kernel bindings (167 inherited + 14 pure virtual)` and `candidate <sha256>`, where the hash is the audited `kernel.macho`. Section 4 shows when to run it. |
 | Legacy display reference | `out/gta4l/legacy-class-reference/` (`native-owner-mobile-graphics-candidate.{macho,json}`, `gdb-stop.json`) | One reference serves every kernel of this OS build. It was recorded once from a board kernel with a QEMU TCG metaclass stop (commit `df8b594`) and `scripts/qemu-smoke.py` writes `gdb-stop.json` during that run, so the recording itself is a Linux/QEMU procedure. The recording is maintainer-local today, so a fresh checkout stages the recorded files rather than creating them. |
+
+Pass 2 rebuilds userdata from this checkout so the image carries the
+objects (manifest version 2):
+
+```sh
+cd UniXNU
+./unixnu build userdata -D ../UniXNU-gta4l
+```
+
+The windows come first in the layout and the objects follow them, so the
+window offsets and digests are the same in both passes and the signatures
+stay valid. The pass-2 image is the one [flashing.md](flashing.md) installs.
 
 The signed windows are installation state: the tablet's userdata must carry
 the same `OS.vroot` and `SystemOS.vroot` objects that the kernel embeds.
 A kernel signed with a different key cannot read another installation's root.
 
-Order on a new machine: touch firmware and the signed windows first (the
-kernel archives read both), then the two-pass kernel build of section 4,
-which produces the storage audits. The display reference is staged once.
+Order on a new machine: touch firmware, userdata pass 1, the signed
+windows and userdata pass 2 first (the kernel archives read the firmware and
+the policies), then the two-pass kernel build of section 4, which produces
+the storage audits. The display reference is staged once.
 
 Everything in the table except the Data seed is produced on Linux: the touch
 firmware comes from the tablet over `adb`, the windows come from the userdata
@@ -160,30 +210,56 @@ from `out/gta4l/legacy-class-reference/`). The preflight in section 6 runs
 both again, so a manual run is only for early feedback. Both expect the
 `UniXNU/` checkout next to this one.
 
-## 5. Firmware and the baseline boot image
+## 5. Package, firmware and the baseline boot image
 
 ```sh
+./unixnu build package -D ../UniXNU-gta4l
 ./unixnu build firmware --uefi ../Mu-Silicium -D ../UniXNU-gta4l
 ```
 
-This builds `Platforms/Samsung/gta4lPkg` from `gta4lunix/Mu-Silicium` with the
-board's `[firmware]` values; `scripts/prepare-gta4l-boot-dtb.py` stages the
-boot DTB. The diagnostic packager in section 6 keeps the header, firmware,
-BootShim and DTB of a *baseline* boot image byte for byte and replaces only
-the ramdisk. Make a baseline once with `./unixnu build payload` and
-`./unixnu bootimg`; pass its hash and size to the packager with
-`--baseline-sha256` and `--baseline-bytes`. The release payload is too large
-for BOOT, so the baseline itself is never flashed.
+`build package` builds the EDK II package (`$OUT/package/Build/Out/AARCH64-DEBUG/UniXNU.efi`
+and the other UniXNU drivers). `build firmware` builds
+`Platforms/Samsung/gta4lPkg` from `gta4lunix/Mu-Silicium` with the board's
+`[firmware]` values; `scripts/prepare-gta4l-boot-dtb.py` stages the boot DTB.
 
-The packager also checks the baseline's boot-kernel section, firmware and DTB
-against pinned values; its defaults are the hardware-tested v5 baseline
-(SHA-256 `ce4d76e8…`, 85,688,320 bytes). Recent images use the T5 baseline
-(SHA-256 `b395e477…`, also 85,688,320 bytes) with the same firmware
-`1e8a3132…` and DTB `dc4c719d…`, so only `--baseline-sha256` changes. A
-baseline whose firmware or DTB differs needs `--expected-firmware-sha256` and
-`--expected-dtb-sha256` as well, and is a new documented baseline, not a
-routine rebuild. `scripts/check-gta4l-boot-image.py` must pass on every
-packaged image.
+The diagnostic packager in section 6 keeps the header and boot-kernel section
+(gzip of BootShim and firmware, with the boot DTB appended) of a *baseline*
+boot image byte for byte and replaces only the ramdisk. It requires the
+baseline to match pinned values: a version-1 header with an 83,886,080-byte
+(80 MiB) ramdisk, boot-kernel section `a4b054e0…`, firmware `1e8a3132…` and
+DTB `dc4c719d…`. Two hardware-tested baselines carry exactly these:
+
+| Baseline | SHA-256 | Bytes | Packager option |
+| --- | --- | --- | --- |
+| v5 | `ce4d76e8…` | 85,688,320 | default |
+| T5 (current images) | `b395e477…` | 85,688,320 | `--baseline-sha256 b395e477fb354c9d33fcd97656582c9c3b9f471d680c4f42c464fd6948712d85` |
+
+Both are maintainer-staged inputs. The firmware they carry has not been
+rebuilt from a public clone, and an FD built elsewhere differs at least in its
+debug paths (section 5a), so a fresh `build firmware` is not expected to
+reproduce `1e8a3132…`.
+
+Without a staged baseline, pack a new one from the fresh firmware and an
+80 MiB diagnostic payload (section 6). `bootimg` writes the ramdisk size into
+the DTB's `linux,initrd-end`, so a baseline packed with the default 192 MiB
+payload has a different header and DTB and the packager refuses it:
+
+```sh
+cd UniXNU
+./unixnu bootimg --uefi ../Mu-Silicium -D ../UniXNU-gta4l \
+  --ramdisk ../UniXNU-gta4l/out/gta4l/image/payload.img \
+  -o ../UniXNU-gta4l/out/gta4l/image/baseline.img
+cd ../UniXNU-gta4l
+python3 -B scripts/check-gta4l-boot-image.py --json \
+  --baseline out/gta4l/image/baseline.img --candidate out/gta4l/image/baseline.img
+```
+
+Pass the new image's `image_sha256` and `image_bytes` as `--baseline-sha256`
+and `--baseline-bytes`, and its `kernel_sha256`, `firmware_sha256` and
+`dtb_sha256` as `--expected-kernel-sha256`, `--expected-firmware-sha256` and
+`--expected-dtb-sha256`. Record those values with the image: a new baseline
+is a new boot chain, and only an owner boot qualifies it.
+`scripts/check-gta4l-boot-image.py` must pass on every packaged image.
 
 ## 5a. Firmware artifacts and build paths
 
@@ -387,12 +463,18 @@ scripts/package.sh --os 17 --uefi ../Mu-Silicium      # full release flow
 ```
 
 The board's 192 MiB packed payload makes `boot.img` larger than the
-100,663,296-byte BOOT partition, so `verify` refuses it by design. Use the
-diagnostic image above on hardware. `.github/workflows/package.yml` runs the
-same script on a `macos-26` runner, as described in UniXNU
-[packaging](https://unixnu.com/porting/packaging); that is a choice of runner,
-not a requirement recorded here, and a Linux release run has not been
-qualified. The diagnostic path above is the Linux-supported one.
+100,663,296-byte BOOT partition, so `verify` refuses it by design. The size
+check is correct; the board does not meet it yet. Until the release payload
+fits BOOT, this repository does not meet the UniXNU packaging requirement of
+one command that produces the device's boot image from a clean checkout, and
+the porting record lists that as the packaging area's next action. Use the
+diagnostic image above on hardware.
+
+`.github/workflows/package.yml` runs the same script on a `macos-26` runner,
+as described in UniXNU [packaging](https://unixnu.com/porting/packaging). It
+has never been dispatched, it expects to stop at `verify`, and it has no
+upload step, so it publishes no artifacts. The runner choice is not a
+requirement recorded here, and a Linux release run has not been qualified.
 
 ## 8. Host tests
 

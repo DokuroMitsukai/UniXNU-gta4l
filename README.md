@@ -64,15 +64,19 @@ python3 scripts/porting-record.py check --device ../UniXNU-gta4l
 
 The kernel needs board inputs that no repository can carry (the storage-ABI
 audit, signed VerifiedRoot windows and the touch firmware), and the on-device
-image needs per-installation inputs (unique chip ID, trust cache, Data seed).
-[docs/building.md](docs/building.md) lists each one with the command that
-produces it, which inputs a fresh Linux checkout must stage, the kernel
-bootstrap order, the image recipe and the host tests.
+image needs per-installation inputs (unique chip ID, trust cache, Data seed)
+and a qualified baseline boot image. The documented on-device build is
+therefore a diagnostic rebuild from staged inputs.
+[docs/building.md](docs/building.md) lists each input with the command that
+produces it, which inputs a fresh Linux checkout must stage, the pinned
+source revisions, the userdata and kernel bootstrap order, the image recipe
+and the host tests.
 
 `scripts/package.sh` is the verbatim UniXNU template. Its default 192 MiB
 payload makes the release boot image larger than the 100,663,296-byte BOOT
-partition, so release `verify` fails by design; on-device images use the
-diagnostic builder described in docs/building.md.
+partition, so release `verify` fails by design and the UniXNU one-command
+release requirement is not met yet; on-device images use the diagnostic
+builder described in docs/building.md.
 
 ## Flashing
 
