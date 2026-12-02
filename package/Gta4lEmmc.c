@@ -4909,7 +4909,6 @@ gta4l_emmc_read_multi_adma(struct gta4l_emmc_host *host, uint64_t start_lba,
 	int completed = 0;
 	int fault = 0;
 	int result_code;
-	int stop_result;
 
 	if ((host == 0) || (result == 0) || (host->initialized == 0) ||
 	    (desc_address == 0u) || (desc_bytes == 0u) ||
@@ -4978,7 +4977,8 @@ gta4l_emmc_read_multi_adma(struct gta4l_emmc_host *host, uint64_t start_lba,
 	gta4l_emmc_write16(host, GTA4L_EMMC_SPACE_SDHCI,
 	    GTA4L_EMMC_REG_TRANSFER_MODE,
 	    GTA4L_EMMC_TM_READ | GTA4L_EMMC_TM_BLOCK_COUNT_EN |
-	    GTA4L_EMMC_TM_MULTI | GTA4L_EMMC_TM_DMA_EN);
+	    GTA4L_EMMC_TM_MULTI | GTA4L_EMMC_TM_AUTO_CMD12 |
+	    GTA4L_EMMC_TM_DMA_EN);
 	/* Capture the programmed state before the kick. HC1 must select
 	 * ADMA2; HC2 must not carry V4/64-bit; SA0 must read back the
 	 * table address. These reads are side-effect free. */
@@ -5072,11 +5072,20 @@ gta4l_emmc_read_multi_adma(struct gta4l_emmc_host *host, uint64_t start_lba,
 	result->transport_result = result_code;
 	host->multi_data_result = result_code;
 	result->completed_blocks = completed ? count : 0u;
-	stop_result = gta4l_emmc_send_stop(host);
-	result->stop_attempted = (host->multi_stop_valid != 0) ? 1u : 0u;
-	result->stop_result = (int32_t)stop_result;
-	if ((result_code == GTA4L_EMMC_OK) && (stop_result != GTA4L_EMMC_OK)) {
-		result->transport_result = stop_result;
+	/* The controller sends CMD12 itself; an auto-CMD12 failure is already
+	 * in the error status checked above. There is no explicit stop to
+	 * wait for, and the next command's inhibit wait covers DAT release. */
+	if ((result->error & GTA4L_EMMC_INT_ERR_AUTO_CMD12) != 0) {
+		result->stop_attempted = 1u;
+		result->stop_result = (int32_t)gta4l_emmc_map_error(
+		    GTA4L_EMMC_INT_ERR_AUTO_CMD12, 1);
+	} else {
+		result->stop_attempted = 1u;
+		result->stop_result = GTA4L_EMMC_OK;
+	}
+	if ((result_code == GTA4L_EMMC_OK) &&
+	    (result->stop_result != GTA4L_EMMC_OK)) {
+		result->transport_result = result->stop_result;
 	}
 	if (fault != 0) {
 		result->reset_data_result =

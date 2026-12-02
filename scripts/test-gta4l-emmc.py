@@ -1210,8 +1210,9 @@ def main() -> int:
              '\t\t\tgta4l_emmc_record_failure(host, GTA4L_EMMC_CMD18,\n',
              'Gta4lEmmc.c', (), 'multi-late-error'),
             ('adma-dma-enable-dropped',
-             '\t    GTA4L_EMMC_TM_MULTI | GTA4L_EMMC_TM_DMA_EN);\n',
-             '\t    GTA4L_EMMC_TM_MULTI);\n',
+             '\t    GTA4L_EMMC_TM_MULTI | GTA4L_EMMC_TM_AUTO_CMD12 |\n'
+             '\t    GTA4L_EMMC_TM_DMA_EN);\n',
+             '\t    GTA4L_EMMC_TM_MULTI | GTA4L_EMMC_TM_AUTO_CMD12);\n',
              'Gta4lEmmc.c', (), 'adma-success'),
             ('adma-descriptor-address-dropped',
              '\tgta4l_emmc_write32(host, GTA4L_EMMC_SPACE_SDHCI,\n'
@@ -1226,14 +1227,6 @@ def main() -> int:
              '~GTA4L_EMMC_HOST_CONTROL_DMA_MASK));\n',
              '\t/* DMA select restore removed by mutation */\n',
              'Gta4lEmmc.c', (), 'adma-success'),
-            ('adma-stop-suppressed',
-             '\tstop_result = gta4l_emmc_send_stop(host);\n'
-             '\tresult->stop_attempted = '
-             '(host->multi_stop_valid != 0) ? 1u : 0u;\n',
-             '\tstop_result = GTA4L_EMMC_OK;\n'
-             '\tresult->stop_attempted = '
-             '(host->multi_stop_valid != 0) ? 1u : 0u;\n',
-             'Gta4lEmmc.c', ('-Wno-unused-function',), 'adma-success'),
             ('mb-block-size',
              '\tgta4l_emmc_write16(host, GTA4L_EMMC_SPACE_SDHCI,\n'
              '\t    GTA4L_EMMC_REG_BLOCK_SIZE, GTA4L_EMMC_BLOCK_BYTES);\n'

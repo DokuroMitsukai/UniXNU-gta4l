@@ -1085,6 +1085,12 @@ sim_write8(void *context, uint32_t space, uint32_t offset, uint8_t value)
 					sim->sdhci[offset] = 0;
 					if (!sim->bus_test_reset_no_inhibit_clear) {
 						sim->bus_test_dat_inhibit = 0;
+						/* A data reset also ends the modeled
+						 * multi-block DAT hold; without this
+						 * an auto-CMD12 fault could not be
+						 * cleared. */
+						sim->mb_dat_inhibit = 0;
+						sim->mb_active = 0;
 					}
 				}
 			}
@@ -1531,6 +1537,13 @@ sim_adma_transfer(struct sim *sim, uint32_t argument)
 		return;
 	}
 	sim->adma_blocks_copied = total / GTA4L_EMMC_BLOCK_BYTES;
+	if (sim->auto_cmd12_seen != 0) {
+		/* The controller sends CMD12 itself after the last block. */
+		sim->mb_dat_inhibit = 0;
+		sim->mb_active = 0;
+		sim->mb_stop_count++;
+		sim->mb_stop_normal_reads = 0;
+	}
 	if (sim->adma_no_tc == 0) {
 		sim->normal_int |= GTA4L_EMMC_INT_TC;
 	}

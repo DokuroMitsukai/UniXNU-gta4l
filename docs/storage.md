@@ -587,6 +587,28 @@ post-patch snapshot, +75,516 for the P4 boot. The canary page and every
 protected region still matched. The next write step is to drop the readback
 verify and measure the end-to-end effect; read throughput is unchanged so far.
 
+### P2a: verify off and the read-side header
+
+The next image (`266954c5`, payload `5f640229`, kernel `803ed9f4`, p69
+`f4d54da0`) drops `gta4l-store-verify` and adds the EXT_CSD and
+verified-root counters to the stats header. The owner measured the lock
+screen at **4 min 27 s**, 30 s faster than the P4 verify boot (4:57); the
+slot-write counts were essentially equal (36,240 vs 36,138), so the readback
+removal is the main difference.
+
+At `t=900`: `cw=75,044` (P4: 77,026), `cus=86.4 s` (87.2 s), `cmx=129 ms`,
+`lmx=233 ms`. Cumulative controller-gate hold fell from 173.5 s to 124.2 s,
+consistent with removing the per-slot readback. The header reported
+`dt=0x57` (DDR52 capability bit set), `wrp=0x20`, `wrs=0x31`, `rws=1`,
+`vr=303,549` verified-root calls, `vs=1,151,288` 4 KiB spans and
+`vi=321,059 ms` of verified-root I/O. Auto-CMD12 and cache trimming were not
+enabled in this image, so this is the baseline for them.
+
+The audit found 322,078 pages, all with two valid record copies, no bad CRCs
+and no regressed or missing pages; 322,096 sequence advances since the
+post-patch snapshot, +36,452 for this boot. The canary page and protected
+regions still matched.
+
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes
 remain single-sector CMD24/PIO.

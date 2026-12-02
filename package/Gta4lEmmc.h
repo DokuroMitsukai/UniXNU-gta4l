@@ -199,6 +199,7 @@ extern "C" {
 /* Transfer-mode fields. */
 #define GTA4L_EMMC_TM_DMA_EN               0x0001u
 #define GTA4L_EMMC_TM_BLOCK_COUNT_EN       0x0002u
+#define GTA4L_EMMC_TM_AUTO_CMD12            0x0004u
 #define GTA4L_EMMC_TM_READ                 0x0010u
 #define GTA4L_EMMC_TM_MULTI                0x0020u
 
