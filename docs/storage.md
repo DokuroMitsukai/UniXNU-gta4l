@@ -667,11 +667,45 @@ then match the `t=900` snapshot instead of including the post-panic tail. The
 same image prints `hs=` (EXT_CSD HS_TIMING) and `clk=` (`host.clock_hz`) in
 the stats header, so the production timing is known before DDR52 is attempted.
 Image `72a5cfb2` (payload `3fdb1d9b`, kernel `d4a943b5`, p69 `9bc88d24`) is
-flashed with full readback; the owner boot and audit are pending.
+flashed with full readback and booted by the owner: lock screen **4:25**,
+wallpaper **4:40**, the same as the cache-trim boot. The stats header at
+`t=900` read:
 
-Multi-block CMD25, discard and partition switching remain out of scope. The
-one-time TWRP recovery install was separately approved; runtime Data writes
-remain single-sector CMD24/PIO.
+```text
+dt=87 wrp=20 wrs=31 rws=1 hs=1 clk=50000000 vr=301278 vs=1138019 vi=281823
+```
+
+`vi` is 281,823 ms, 12.2% below P2a (321,059 ms) and 5.1% below Auto-CMD12
+(297,041 ms) with the same read path as the cache-trim boot. `hs=1` is EXT_CSD
+HS_TIMING and `clk=50000000` is the programmed card clock.
+
+**Production timing is now known: HS, 8-bit, 50 MHz SDR.** The diagnostic
+packaging appends `gta4l-emmc-block=3 gta4l-emmc-windows=1
+gta4l-emmc-verify=1 gta4l-emmc-dma=1 gta4l-emmc-root=1` to the boot
+arguments, so the persistent-root boot takes the verified-windows start path.
+That path runs `gta4l_emmc_set_hs_timing(1)` and then the verified 8-bit
+switch, and the store only opens after they succeed. The earlier idea that
+production ran legacy 1-bit 400 kHz, and that DDR52 needed a missing
+HS+width sequence added to init, was wrong. DDR52 is a delta on the qualified
+50 MHz HS 8-bit path.
+
+The `t=900` row (last sample; the panic followed at `Gta4lEmmcBlock.cpp:328`):
+
+```text
+rr=14833 rw=6486 rb=157978112 wb=107737088 sr=38875 sb=50786
+sw=55812 wbk=26303 cw=55812 cus=65099738 cmx=103872
+gw=12053320 gh=104714589 gmx=103873 lw=185464991 lh=111001378 lmx=308876
+```
+
+`cw = sw = 55,812` means one media command per store write call (CMD23+CMD25
+page slots, single-sector records), with no readback because store verify is
+off. `cus/cw` is 1.166 ms mean command time, `cmx` 103.9 ms, and `lmx`
+309 ms — below P3's 442 ms longest RamBlock hold. Data writes were 102.8 MB
+in 900 s. The latch audit in TWRP is the remaining check: this boot's record
+advances should stop at the last sample.
+
+Discard, partition switching and write-back remain out of scope. The one-time
+TWRP recovery install was separately approved.
 
 ## Tests
 
