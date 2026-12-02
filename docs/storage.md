@@ -647,15 +647,33 @@ The payload redirects `panic()` and `panic_trap_to_debugger()` to
 `scripts/xnu-panic-screen.c`. That renderer masks interrupts on the calling
 CPU only, draws the text into the framebuffer and parks that CPU; XNU's
 `DebuggerHaltOtherCores()` path never runs. The other cores keep running
-SpringBoard, touch, APFS and RamBlock, and the next display swap paints over
-the text within a second or two. Touch therefore keeps working after a
-diagnostic panic, and the Data store keeps changing until power-off.
+SpringBoard, touch, APFS and RamBlock. The panel used to lose the text within
+a second or two because the next swap copied a compositor frame over the
+scanout; the display now stops presenting once the panic marker is set (see
+[Panic screen freeze](#panic-screen-freeze)), so the text stays. Touch still
+works after the panic; only the store writes and the presenting stop.
 
 The audits show the tail: commits beyond the last stats sample were P2a +212,
 Auto-CMD12 +305, L5 +643, and P4 about +39k (75,516 advances against 36,138
 slot writes). The store-cut tests stayed valid only as a side effect: the cut
 hook panics while its thread holds the RamBlock lock. The stats screen is a
 `t≤900` snapshot, not an end state.
+
+### Panic screen freeze
+
+`GopFramebuffer` `cb959c9` (UniXNU pin `6cb4d13`, fork branch
+`gta4l-s5z20`) checks the scanout's last row before every swap copy. When
+`0xC0FFEE11 0x5CEEDA7A` is present, `kickOnce` retires the swap without
+copying, so the compositor keeps making progress while the panic image stays
+the last content the GOP scans out. Before this, the marker only kept a
+*second* panic from overwriting the first; the next compositor swap still
+painted over the text. The marker is read from the scanout, not the client
+surface, because the panic screen writes the scanout directly. Image `p2e`
+(`8654da4a`, payload `0ce8f166`, kernel `6946c405`, p69 `fb2efa06`) carries
+the change, flashed with full readback and 96% battery. Its boot is also the
+latch dwell test: leave the frozen panic screen up for at least ten minutes,
+then power off to TWRP. An unlatched store would add about 30 record advances
+per second of dwell; the audit delta should stay at one boot's scale.
 
 ### Diagnostic-panic write latch and timing header
 
@@ -701,8 +719,17 @@ gw=12053320 gh=104714589 gmx=103873 lw=185464991 lh=111001378 lmx=308876
 page slots, single-sector records), with no readback because store verify is
 off. `cus/cw` is 1.166 ms mean command time, `cmx` 103.9 ms, and `lmx`
 309 ms — below P3's 442 ms longest RamBlock hold. Data writes were 102.8 MB
-in 900 s. The latch audit in TWRP is the remaining check: this boot's record
-advances should stop at the last sample.
+in 900 s.
+
+The read-only TWRP audit passed: **339,008 pages**, all with two valid record
+copies, 0 bad CRCs, 0 regressed or missing; 450,179 sequence advances since
+the post-patch snapshot, **+58,199 for this boot**; canary page 9 sequence 2
+slot 1 and every protected region matched. The latch is not yet proven: the
+audit increment is close to the `t=900` store counters but the counter and
+record-sequence models are not 1:1, and the dwell time between the panic and
+power-off is unknown. A controlled dwell boot decides it: leave the next
+image on the frozen panic screen for at least ten minutes; an unlatched store
+would add roughly 30 advances per second of dwell.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
