@@ -837,7 +837,14 @@ followed by a revert and a matching SDR read, and a mode capture before
 `storeOpen` so `hs/bw/ddr/clk` appear even when the store never opens.
 `gta4l-emmc-ddr52=1` is the bounded test+revert; the boot continues at SDR
 unless the revert or the compare fails. Image `p3d` (`5fced8da`, payload
-`f7140b38`, kernel `3c7217be`, p69 `b0e1e026`) is flashed and boot pending.
+`f7140b38`, kernel `3c7217be`, p69 `b0e1e026`) panicked in the test cleanup:
+the 128 KiB buffer was allocated with `IOMallocAligned` and freed with
+`IOFree`, and XNU's kmem guard panics on that mismatch (`size=131072`). The
+panic came after all three test steps, so the DDR read and the revert did not
+hang this time; whether the data matched is unknown because the bad free ran
+first. The audit found 545,483 advances, identical to p2f — zero Data writes.
+p3e frees with `IOFreeAligned`, reports a mismatch as `bad=`/`off=` before
+panicking, and sets `ddrt=1` in the header when the test passes.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.

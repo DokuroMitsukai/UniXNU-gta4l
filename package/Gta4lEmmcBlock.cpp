@@ -141,6 +141,7 @@ static volatile uint32_t g_store_device_type, g_store_wr_rel_param;
 static volatile uint32_t g_store_hs_timing;
 static volatile uint32_t g_store_bus_width;
 static volatile uint32_t g_store_ddr;
+static volatile uint32_t g_store_ddr_test;
 static volatile uint64_t g_store_clock_hz;
 static volatile uint32_t g_store_wr_rel_set, g_store_rel_wr_sec_c;
 static uint32_t g_stats_deadline_s, g_stats_interval_s;
@@ -286,12 +287,12 @@ gta4l_stats_run(void)
 		used += (size_t)snprintf(g_stats_text + used,
 		    sizeof(g_stats_text) - used,
 		    "GTA4L-EMMC-STATS n=%u interval=%us dt=%u wrp=%u wrs=%u "
-		    "rws=%u hs=%u bw=%u ddr=%u clk=%llu vr=%llu vs=%llu "
-		    "vi=%llu\n",
+		    "rws=%u hs=%u bw=%u ddr=%u ddrt=%u clk=%llu vr=%llu "
+		    "vs=%llu vi=%llu\n",
 		    g_stats_count, g_stats_interval_s, g_store_device_type,
 		    g_store_wr_rel_param, g_store_wr_rel_set,
 		    g_store_rel_wr_sec_c, g_store_hs_timing,
-		    g_store_bus_width, g_store_ddr,
+		    g_store_bus_width, g_store_ddr, g_store_ddr_test,
 		    (unsigned long long)g_store_clock_hz,
 		    (unsigned long long)verifyCalls,
 		    (unsigned long long)verifySpans,
@@ -3585,7 +3586,12 @@ Gta4lEmmcBlock::start(IOService *provider)
 				if ((ddrTest == nullptr) ||
 				    (sdrTest == nullptr)) {
 					if (ddrTest != nullptr) {
-						IOFree(ddrTest, testBytes);
+						IOFreeAligned(ddrTest,
+						    testBytes);
+					}
+					if (sdrTest != nullptr) {
+						IOFreeAligned(sdrTest,
+						    testBytes);
 					}
 					gta4l_emmc_deadline_clear(&host);
 					panic("GTA4L-EMMC DDR52: test "
@@ -3610,20 +3616,46 @@ Gta4lEmmcBlock::start(IOService *provider)
 				    (sdrRead != 0) ||
 				    (memcmp(ddrTest, sdrTest,
 				    (size_t)testBytes) != 0)) {
-					IOFree(ddrTest, testBytes);
-					IOFree(sdrTest, testBytes);
+					uint64_t bad = 0u;
+					uint64_t badOffset = 0u;
+					uint64_t index;
+
+					if ((ddrRead == 0) &&
+					    (sdrRead == 0)) {
+						for (index = 0u;
+						    index < testBytes;
+						    index++) {
+							if (ddrTest[index] !=
+							    sdrTest[index]) {
+								if (bad == 0u) {
+									badOffset =
+									    index;
+								}
+								bad++;
+							}
+						}
+					}
 					IOLog("GTA4L-EMMC DDR52 test: r=%d "
-					    "clear=%d s=%d reverted=%u\n",
+					    "clear=%d s=%d reverted=%u "
+					    "bad=%u off=%u\n",
 					    ddrRead, clearRc, sdrRead,
-					    speedDdr.reverted);
+					    speedDdr.reverted,
+					    (unsigned)bad,
+					    (unsigned)badOffset);
 					gta4l_emmc_deadline_clear(&host);
+					/* No free: the panic is the result and
+					 * keeps the two buffers for the dump. */
 					panic("GTA4L-EMMC DDR52 test failed "
-					    "r=%d clear=%d s=%d",
-					    ddrRead, clearRc, sdrRead);
+					    "r=%d clear=%d s=%d bad=%u "
+					    "off=%u",
+					    ddrRead, clearRc, sdrRead,
+					    (unsigned)bad,
+					    (unsigned)badOffset);
 					return false;
 				}
-				IOFree(ddrTest, testBytes);
-				IOFree(sdrTest, testBytes);
+				IOFreeAligned(ddrTest, testBytes);
+				IOFreeAligned(sdrTest, testBytes);
+				g_store_ddr_test = 1u;
 				IOLog("GTA4L-EMMC DDR52: 128 KiB matched "
 				    "at SDR; bus=%u hz=%u\n",
 				    host.bus_width, host.clock_hz);
