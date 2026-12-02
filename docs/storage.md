@@ -757,6 +757,28 @@ closes that race: the panic screen raises `gta4l_panic_display_request`, a
 display-owned flag outside the scanout, before it draws, then waits 500 ms for
 any in-flight copy; the presenter checks the flag before starting a copy.
 
+**Verified on p2f** (`52ab7121`, payload `ca0a5c2b`, kernel `56c8291b`, p69
+`8fb595f3`). The stats screen appeared at `t=900` and stayed up; the header
+read `dt=87 wrp=20 wrs=31 rws=1 hs=1 clk=50000000 vr=305529 vs=1147304
+vi=306905`, and the last row:
+
+```text
+rr=15174 rw=7016 rb=144600576 wb=135376896 sr=35652 sb=47520
+sw=69673 wbk=33051 cw=69673 cus=78390875 cmx=108095
+gw=12620343 gh=115290006 gmx=108096 lw=169911653 lh=122290994 lmx=312236
+```
+
+This boot wrote more than p2d (135.4 MB vs 102.8 MB), so `vi` 306,905 ms is
+not comparable to 281,823 ms; the read counts are the same and the extra write
+work displaced reads. After a 3-minute dwell the read-only audit found
+**351,540 pages**, all with two valid record copies, 0 bad CRCs, 0 regressed
+or missing, +33,051 sequence advances, and the canary and protected regions
+intact. The advance delta equals `wbk` at `t=900` exactly; unlatched writes
+would have added ~6,600 for the dwell. **The write latch and the display
+freeze are both verified.** p2d's earlier +58,199 delta remains unexplained
+by its own counters; it may have included a longer post-panic window or a
+second boot between audits, so it is not used as latch evidence.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
