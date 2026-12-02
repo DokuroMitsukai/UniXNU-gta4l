@@ -641,6 +641,34 @@ found 330,028 pages, all with two valid record copies, 0 bad CRCs and 0
 regressed or missing; 391,980 advances since the post-patch snapshot, +36,741
 for this boot; canary and protected regions matched.
 
+### Why the panic screen does not halt iPadOS
+
+The payload redirects `panic()` and `panic_trap_to_debugger()` to
+`scripts/xnu-panic-screen.c`. That renderer masks interrupts on the calling
+CPU only, draws the text into the framebuffer and parks that CPU; XNU's
+`DebuggerHaltOtherCores()` path never runs. The other cores keep running
+SpringBoard, touch, APFS and RamBlock, and the next display swap paints over
+the text within a second or two. Touch therefore keeps working after a
+diagnostic panic, and the Data store keeps changing until power-off.
+
+The audits show the tail: commits beyond the last stats sample were P2a +212,
+Auto-CMD12 +305, L5 +643, and P4 about +39k (75,516 advances against 36,138
+slot writes). The store-cut tests stayed valid only as a side effect: the cut
+hook panics while its thread holds the RamBlock lock. The stats screen is a
+`t≤900` snapshot, not an end state.
+
+### Diagnostic-panic write latch and timing header
+
+The panic screen parks only the CPU that calls it (see
+[Why the panic screen does not halt iPadOS](#why-the-panic-screen-does-not-halt-ipados)),
+so the other cores keep writing Data after a diagnostic panic. Board `8d6cf7d`
+latches store writes closed immediately before the stats panic; the audit can
+then match the `t=900` snapshot instead of including the post-panic tail. The
+same image prints `hs=` (EXT_CSD HS_TIMING) and `clk=` (`host.clock_hz`) in
+the stats header, so the production timing is known before DDR52 is attempted.
+Image `72a5cfb2` (payload `3fdb1d9b`, kernel `d4a943b5`, p69 `9bc88d24`) is
+flashed with full readback; the owner boot and audit are pending.
+
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes
 remain single-sector CMD24/PIO.
