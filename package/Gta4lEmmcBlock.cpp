@@ -11056,8 +11056,7 @@ Gta4lEmmcBlock::dmaCacheStore(uint32_t bytes)
 	}
 	report.dma_cache |= GTA4L_EMMC_BLOCK_DMA_CACHE_TABLE_STORE;
 	rc = dmaBufferDescriptor->performOperation(
-	    kIOMemoryIncoherentIOStore, 0,
-	    (IOByteCount)bytes + PAGE_SIZE);
+	    kIOMemoryIncoherentIOStore, 0, (IOByteCount)bytes);
 	if (rc != kIOReturnSuccess) {
 		return false;
 	}
@@ -11079,7 +11078,7 @@ Gta4lEmmcBlock::dmaCacheFlush(uint32_t bytes)
 	 * table is not flushed: the failure report must keep the CPU-side
 	 * image even if the Store was dropped. */
 	rc = dmaBufferDescriptor->performOperation(
-	    kIOMemoryIncoherentIOFlush, 0, (IOByteCount)bytes + PAGE_SIZE);
+	    kIOMemoryIncoherentIOFlush, 0, (IOByteCount)bytes);
 	if (rc != kIOReturnSuccess) {
 		return false;
 	}
@@ -11246,12 +11245,28 @@ Gta4lEmmcBlock::dmaCompare()
 		}
 		memset(dmaBuffer, 0xA5, bytes);
 		memset(dmaBuffer + bytes, 0, PAGE_SIZE);
+		/* Push the canary to DRAM before the transfer as the old
+		 * bytes+PAGE_SIZE Store did, so an overrun cannot be hidden by a
+		 * dirty cache line. Production reads skip this. */
+		if (dmaBufferDescriptor != nullptr) {
+			(void)dmaBufferDescriptor->performOperation(
+			    kIOMemoryIncoherentIOStore, (IOByteCount)bytes,
+			    PAGE_SIZE);
+		}
 		if (!dmaRead(lba, blocks, bytes)) {
 			return false;
 		}
 		if (memcmp(dmaPio, dmaBuffer, bytes) != 0) {
 			dmaFails++;
 			return false;
+		}
+		/* Production reads flush only the transferred bytes; this
+		 * diagnostic still checks the canary page, so invalidate it
+		 * here to make a controller overrun visible. */
+		if (dmaBufferDescriptor != nullptr) {
+			(void)dmaBufferDescriptor->performOperation(
+			    kIOMemoryIncoherentIOFlush, (IOByteCount)bytes,
+			    PAGE_SIZE);
 		}
 		for (canary = 0; canary < PAGE_SIZE; canary++) {
 			if (dmaBuffer[bytes + canary] != 0u) {
