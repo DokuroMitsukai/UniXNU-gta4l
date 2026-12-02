@@ -820,9 +820,12 @@ panicked. The fix:
   `build/gta4l-emmc-probe` and `build/gta4l-emmc-block` removed before it
   rebuilt; the next image is built that way.
 
-Image `p3b` carries the fix and the opt-in arg; boot pending. Expected header
-on success: `hs=1 bw=6 ddr=1 clk=100000000`; on a clean fallback: `bw=2 ddr=0
-clk=50000000` with the boot continuing.
+Image `p3b` (`152f92ed`, payload `f3ce360a`, kernel `9350f612`, p69
+`6b488d69`) carries the fix and the opt-in arg, with `gta4l-store-verify=1`
+still on; flashed with full readback and 100% battery, 29/29 preflight, ABI
+190/181. Boot pending. Expected header on success: `hs=1 bw=6 ddr=1
+clk=100000000`; on a clean fallback: `bw=2 ddr=0 clk=50000000` with the boot
+continuing (the opt-in means a failed attempt cannot block the boot).
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
