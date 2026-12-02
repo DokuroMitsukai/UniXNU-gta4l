@@ -105,6 +105,7 @@ extern "C" {
 /* Host Control 2 (0x3E). Preserve the reserved and vendor fields and change
  * only the UHS/tuning/1.8 V signalling fields. */
 #define GTA4L_EMMC_HOST_CONTROL2_UHS_MASK  0x0007u
+#define GTA4L_EMMC_HOST_CONTROL2_UHS_DDR50 0x0004u
 #define GTA4L_EMMC_HOST_CONTROL2_VDD_180   0x0008u
 #define GTA4L_EMMC_HOST_CONTROL2_TUNING    0x0040u
 
@@ -148,6 +149,9 @@ extern "C" {
 #define GTA4L_EMMC_LOW_CLK_SETTLE_US          40u
 #define GTA4L_EMMC_LOW_CLK_HZ             400000u
 #define GTA4L_EMMC_HS_CLOCK_HZ          50000000u
+/* DDR52: the controller runs at 2x the card clock, so the RCG is 100 MHz
+ * and the card sees 50 MHz on both edges (100 MT/s). */
+#define GTA4L_EMMC_HS_DDR_CLOCK_HZ     100000000u
 /* CMD6 is sent as R1, so CC can precede the card's DAT0 busy indication. Let
  * the card enter the busy state before the DAT0 wait and the readback. */
 #define GTA4L_EMMC_CMD6_SETTLE_US           1000u
@@ -254,6 +258,14 @@ extern "C" {
 #define GTA4L_EMMC_RCG_50M_M               0x00000000u
 #define GTA4L_EMMC_RCG_50M_N               0x00000000u
 #define GTA4L_EMMC_RCG_50M_D               0x00000000u
+
+/* 100 MHz direct-divided row for DDR52: pinned
+ * `F(100000000, P_GPLL0_OUT_AUX2, 3, 0, 0)`, source select 2, divider
+ * field 5, M/N/D zero. The controller halves it for the card. */
+#define GTA4L_EMMC_RCG_100M_CFG            0x00000205u
+#define GTA4L_EMMC_RCG_100M_M              0x00000000u
+#define GTA4L_EMMC_RCG_100M_N              0x00000000u
+#define GTA4L_EMMC_RCG_100M_D              0x00000000u
 
 /* The UEFI-derived active SDC1 pad configuration. */
 #define GTA4L_EMMC_SDC1_PAD_ACTIVE         0x00009FE4u
@@ -1059,6 +1071,32 @@ int gta4l_emmc_bus_test_reset_drain(struct gta4l_emmc_host *host,
  * SDCC1 APPS source configuration, because CLOCK_CONTROL carries only the
  * enable/stable bits and cannot name the card clock. `timing` is the value
  * requested (0 legacy, 1 high speed). */
+/* DDR52 switch: CMD6 BUS_WIDTH=6 at 50 MHz SDR 8-bit, UHS_DDR50 in
+ * HOST_CONTROL2, then the 100 MHz core clock; the post-switch EXT_CSD read
+ * proves the DDR data path. A failure reverts to 50 MHz SDR 8-bit and sets
+ * `reverted`; `reverted == 0` after an error means the bus state is unknown
+ * and the caller must fail closed. */
+struct gta4l_emmc_ddr_result {
+	uint32_t bus_before;    /* EXT_CSD byte 183 before the switch */
+	uint32_t bus_after;     /* byte 183 after the CMD6 */
+	uint32_t host2_before;  /* HOST_CONTROL2 before the timing change */
+	uint32_t host2_after;   /* HOST_CONTROL2 after the timing change */
+	uint32_t rcg_before;    /* GCC APPS CFG before the clock change */
+	uint32_t rcg_after;     /* GCC APPS CFG after the clock change */
+	uint32_t clock;         /* CLOCK_CONTROL after the clock change */
+	uint32_t switch_status; /* CMD6 R1 status */
+	int      switch_result; /* OK, a command/status error or ERR_TIMING */
+	int      clock_result;  /* OK or ERR_CLOCK */
+	int      verify_result; /* OK or the post-switch read/byte-183 error */
+	uint8_t  reverted;      /* 1 = proved back at 50 MHz SDR 8-bit */
+};
+
+int gta4l_emmc_set_ddr52(struct gta4l_emmc_host *host,
+    struct gta4l_emmc_ddr_result *result);
+
+/* HOST_CONTROL2 as the controller holds it, for the stats header. */
+uint8_t gta4l_emmc_read_host_control2(const struct gta4l_emmc_host *host);
+
 struct gta4l_emmc_hs_result {
 	uint32_t timing;        /* requested byte-185 value (0 or 1) */
 	uint32_t hs_before;     /* byte 185 read before the switch */

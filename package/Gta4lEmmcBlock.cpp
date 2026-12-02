@@ -139,6 +139,8 @@ static volatile uint64_t g_stats_open_us;
 static volatile uint32_t g_store_panic_latched;
 static volatile uint32_t g_store_device_type, g_store_wr_rel_param;
 static volatile uint32_t g_store_hs_timing;
+static volatile uint32_t g_store_bus_width;
+static volatile uint32_t g_store_ddr;
 static volatile uint64_t g_store_clock_hz;
 static volatile uint32_t g_store_wr_rel_set, g_store_rel_wr_sec_c;
 static uint32_t g_stats_deadline_s, g_stats_interval_s;
@@ -284,10 +286,12 @@ gta4l_stats_run(void)
 		used += (size_t)snprintf(g_stats_text + used,
 		    sizeof(g_stats_text) - used,
 		    "GTA4L-EMMC-STATS n=%u interval=%us dt=%u wrp=%u wrs=%u "
-		    "rws=%u hs=%u clk=%llu vr=%llu vs=%llu vi=%llu\n",
+		    "rws=%u hs=%u bw=%u ddr=%u clk=%llu vr=%llu vs=%llu "
+		    "vi=%llu\n",
 		    g_stats_count, g_stats_interval_s, g_store_device_type,
 		    g_store_wr_rel_param, g_store_wr_rel_set,
 		    g_store_rel_wr_sec_c, g_store_hs_timing,
+		    g_store_bus_width, g_store_ddr,
 		    (unsigned long long)g_store_clock_hz,
 		    (unsigned long long)verifyCalls,
 		    (unsigned long long)verifySpans,
@@ -3515,6 +3519,32 @@ Gta4lEmmcBlock::start(IOService *provider)
 				} else {
 					panicWithReport();
 				}
+				return false;
+			}
+		}
+	}
+
+	if ((speedMode || bulkMode || windowsMode) && !slowMode &&
+	    (host.bus_width == GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8)) {
+		struct gta4l_emmc_ddr_result speedDdr;
+		int ddrRc;
+
+		/* DDR52 builds on the qualified 50 MHz SDR 8-bit switch. It is
+		 * opt-in only through the existing windows/root start path and
+		 * always falls back on a failed switch or readback. */
+		bzero(&speedDdr, sizeof(speedDdr));
+		IOLockLock(gate);
+		ddrRc = gta4l_emmc_set_ddr52(&host, &speedDdr);
+		IOLockUnlock(gate);
+		if (ddrRc != GTA4L_EMMC_OK) {
+			IOLog("GTA4L-EMMC DDR52: rc=%d reverted=%u bus=%u "
+			    "clk=%u\n", ddrRc, speedDdr.reverted,
+			    speedDdr.bus_after, speedDdr.clock);
+			if (speedDdr.reverted == 0u) {
+				/* The card may still be on the DDR width:
+				 * continuing would corrupt the store. */
+				gta4l_emmc_deadline_clear(&host);
+				panicWithReport();
 				return false;
 			}
 		}
@@ -12555,6 +12585,10 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	    ((uint32_t)ext_csd[251] << 16) |
 	    ((uint32_t)ext_csd[252] << 24);
 	g_store_hs_timing = ext_csd[GTA4L_EMMC_EXT_CSD_HS_TIMING_OFF];
+	g_store_bus_width = ext_csd[GTA4L_EMMC_EXT_CSD_BUS_WIDTH_OFF] & 0x0Fu;
+	g_store_ddr = ((gta4l_emmc_read_host_control2(&host) &
+	    GTA4L_EMMC_HOST_CONTROL2_UHS_MASK) ==
+	    GTA4L_EMMC_HOST_CONTROL2_UHS_DDR50) ? 1u : 0u;
 	g_store_clock_hz = host.clock_hz;
 	g_store_device_type = ext_csd[GTA4L_EMMC_EXT_CSD_DEVICE_TYPE_OFF];
 	g_store_wr_rel_param = ext_csd[GTA4L_EMMC_EXT_CSD_WR_REL_PARAM_OFF];

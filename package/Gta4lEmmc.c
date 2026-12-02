@@ -1785,8 +1785,10 @@ gta4l_emmc_switch_clock(struct gta4l_emmc_host *host, uint32_t config_bits,
 	    (uint16_t)(clock | GTA4L_EMMC_CLOCK_CARD_EN));
 	gta4l_emmc_barrier(host);
 	gta4l_emmc_delay(host, GTA4L_EMMC_CARD_CLOCK_SETTLE_US);
-	host->clock_hz = (config_bits == GTA4L_EMMC_RCG_50M_CFG) ?
-	    GTA4L_EMMC_HS_CLOCK_HZ : GTA4L_EMMC_LOW_CLK_HZ;
+	host->clock_hz = (config_bits == GTA4L_EMMC_RCG_100M_CFG) ?
+	    GTA4L_EMMC_HS_DDR_CLOCK_HZ :
+	    ((config_bits == GTA4L_EMMC_RCG_50M_CFG) ?
+	    GTA4L_EMMC_HS_CLOCK_HZ : GTA4L_EMMC_LOW_CLK_HZ);
 	if (clock_after != 0) {
 		*clock_after = gta4l_emmc_read16(host, GTA4L_EMMC_SPACE_SDHCI,
 		    GTA4L_EMMC_REG_CLOCK_CONTROL);
@@ -3845,6 +3847,193 @@ gta4l_emmc_set_hs_timing(struct gta4l_emmc_host *host, uint32_t timing,
 	    gta4l_emmc_read16(host, GTA4L_EMMC_SPACE_SDHCI,
 	    GTA4L_EMMC_REG_CLOCK_CONTROL));
 	return GTA4L_EMMC_OK;
+}
+
+/* Prove the 50 MHz SDR 8-bit bus after a failed DDR52 switch. The card may
+ * have accepted BUS_WIDTH=6 even when the command response was lost, so the
+ * SDR width is written and read back unconditionally. Timing is cleared and
+ * the clock returned to 50 MHz before the card command, so no DDR transfer
+ * runs against an SDR host. A failed proof leaves `reverted` clear and the
+ * caller must fail closed. */
+static int
+gta4l_emmc_ddr52_revert(struct gta4l_emmc_host *host,
+    struct gta4l_emmc_ddr_result *result)
+{
+	uint8_t ext_csd[GTA4L_EMMC_EXT_CSD_BYTES];
+	uint32_t control2;
+	uint32_t clock = 0;
+	uint32_t status = 0;
+	int verified = 0;
+	int rc;
+
+	control2 = (result != 0) ? result->host2_before :
+	    gta4l_emmc_read8(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_HOST_CONTROL2);
+	gta4l_emmc_write8(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_HOST_CONTROL2, (uint8_t)control2);
+	gta4l_emmc_barrier(host);
+	rc = gta4l_emmc_switch_clock(host, GTA4L_EMMC_RCG_50M_CFG,
+	    GTA4L_EMMC_RCG_50M_M, GTA4L_EMMC_RCG_50M_N,
+	    GTA4L_EMMC_RCG_50M_D, &clock);
+	if (result != 0) {
+		result->reverted = 0;
+	}
+	if (rc != GTA4L_EMMC_OK) {
+		return rc;
+	}
+	rc = gta4l_emmc_width_cmd6(host, GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8,
+	    &status);
+	if (rc == GTA4L_EMMC_OK) {
+		rc = gta4l_emmc_read_ext_csd(host, ext_csd);
+		if ((rc == GTA4L_EMMC_OK) &&
+		    (ext_csd[GTA4L_EMMC_EXT_CSD_BUS_WIDTH_OFF] ==
+		    GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8)) {
+			host->bus_width = GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8;
+			verified = 1;
+		}
+	}
+	if (result != 0) {
+		result->reverted = (uint8_t)verified;
+	}
+	return (verified != 0) ? GTA4L_EMMC_OK : GTA4L_EMMC_ERR_BUS_WIDTH;
+}
+
+uint8_t
+gta4l_emmc_read_host_control2(const struct gta4l_emmc_host *host)
+{
+	if (host == 0) {
+		return 0;
+	}
+	return gta4l_emmc_read8((struct gta4l_emmc_host *)host,
+	    GTA4L_EMMC_SPACE_SDHCI, GTA4L_EMMC_REG_HOST_CONTROL2);
+}
+
+/* Enter DDR52 from the qualified 50 MHz HS 8-bit SDR mode. Order follows
+ * Linux mmc_select_hs_ddr(): the card switches to BUS_WIDTH=6 while the host
+ * still sends SDR at 50 MHz, then HOST_CONTROL2 selects UHS_DDR50 and the
+ * RCG doubles to 100 MHz (the controller sends 50 MHz to the card on both
+ * edges). A post-switch EXT_CSD read proves the DDR data path. Any failure
+ * reverts to 50 MHz SDR 8-bit; a failed revert leaves `reverted` clear. */
+int
+gta4l_emmc_set_ddr52(struct gta4l_emmc_host *host,
+    struct gta4l_emmc_ddr_result *result)
+{
+	uint8_t ext_csd[GTA4L_EMMC_EXT_CSD_BYTES];
+	uint32_t control2;
+	uint32_t readback;
+	uint32_t clock = 0;
+	uint32_t status = 0;
+	int rc;
+
+	if ((host == 0) || (host->initialized == 0)) {
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	if (result != 0) {
+		__builtin_memset(result, 0, sizeof(*result));
+		result->switch_result = GTA4L_EMMC_OK;
+		result->clock_result = GTA4L_EMMC_OK;
+		result->verify_result = GTA4L_EMMC_OK;
+	}
+	if (host->bus_width != GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8) {
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	control2 = gta4l_emmc_read8(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_HOST_CONTROL2);
+	if (result != 0) {
+		result->host2_before = control2;
+		result->rcg_before = gta4l_emmc_read32(host,
+		    GTA4L_EMMC_SPACE_GCC, GTA4L_EMMC_GCC_SDCC1_APPS_CFG);
+	}
+	if ((control2 & GTA4L_EMMC_HOST_CONTROL2_VDD_180) == 0u) {
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	rc = gta4l_emmc_read_ext_csd(host, ext_csd);
+	if (rc != GTA4L_EMMC_OK) {
+		if (result != 0) {
+			result->switch_result = rc;
+		}
+		return rc;
+	}
+	if (result != 0) {
+		result->bus_before = ext_csd[GTA4L_EMMC_EXT_CSD_BUS_WIDTH_OFF];
+	}
+	if (ext_csd[GTA4L_EMMC_EXT_CSD_BUS_WIDTH_OFF] !=
+	    GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8) {
+		return GTA4L_EMMC_ERR_ARG;
+	}
+
+	rc = gta4l_emmc_width_cmd6(host, GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8_DDR,
+	    &status);
+	if (result != 0) {
+		result->switch_status = status;
+	}
+	if (rc != GTA4L_EMMC_OK) {
+		goto fail;
+	}
+
+	/* No data read here: the card is already driving DDR, so the host
+	 * timing and 100 MHz clock must switch before the next transfer. The
+	 * EXT_CSD readback below is the first data on the DDR bus. */
+	control2 &= ~GTA4L_EMMC_HOST_CONTROL2_UHS_MASK;
+	control2 |= GTA4L_EMMC_HOST_CONTROL2_UHS_DDR50;
+	gta4l_emmc_write8(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_HOST_CONTROL2, (uint8_t)control2);
+	gta4l_emmc_barrier(host);
+	readback = gta4l_emmc_read8(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_HOST_CONTROL2);
+	if (result != 0) {
+		result->host2_after = readback;
+	}
+	if ((readback & GTA4L_EMMC_HOST_CONTROL2_UHS_MASK) !=
+	    GTA4L_EMMC_HOST_CONTROL2_UHS_DDR50) {
+		rc = GTA4L_EMMC_ERR_BUS_WIDTH;
+		goto fail;
+	}
+
+	rc = gta4l_emmc_switch_clock(host, GTA4L_EMMC_RCG_100M_CFG,
+	    GTA4L_EMMC_RCG_100M_M, GTA4L_EMMC_RCG_100M_N,
+	    GTA4L_EMMC_RCG_100M_D, &clock);
+	if (result != 0) {
+		result->clock = clock;
+	}
+	if (rc != GTA4L_EMMC_OK) {
+		if (result != 0) {
+			result->clock_result = rc;
+		}
+		goto fail;
+	}
+	if (result != 0) {
+		result->rcg_after = gta4l_emmc_read32(host,
+		    GTA4L_EMMC_SPACE_GCC, GTA4L_EMMC_GCC_SDCC1_APPS_CFG);
+	}
+
+	rc = gta4l_emmc_read_ext_csd(host, ext_csd);
+	if (result != 0) {
+		result->bus_after = (rc == GTA4L_EMMC_OK) ?
+		    ext_csd[GTA4L_EMMC_EXT_CSD_BUS_WIDTH_OFF] : 0u;
+	}
+	if ((rc == GTA4L_EMMC_OK) &&
+	    (ext_csd[GTA4L_EMMC_EXT_CSD_BUS_WIDTH_OFF] !=
+	    GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8_DDR)) {
+		rc = GTA4L_EMMC_ERR_TIMING;
+	}
+	if (result != 0) {
+		result->verify_result = rc;
+	}
+	if (rc == GTA4L_EMMC_OK) {
+		gta4l_emmc_log(host, GTA4L_EMMC_LOG_CLOCK,
+		    GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8_DDR,
+		    gta4l_emmc_read16(host, GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_CLOCK_CONTROL));
+		return GTA4L_EMMC_OK;
+	}
+
+fail:
+	if (result != 0) {
+		result->switch_result = rc;
+	}
+	(void)gta4l_emmc_ddr52_revert(host, result);
+	return rc;
 }
 
 /* Record the counter delta, disarm the shared deadline and return the staged
