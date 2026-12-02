@@ -609,6 +609,34 @@ and no regressed or missing pages; 322,096 sequence advances since the
 post-patch snapshot, +36,452 for this boot. The canary page and protected
 regions still matched.
 
+### Auto-CMD12 ADMA reads
+
+`read_multi_adma` now sets `AUTO_CMD12` and drops the explicit stop; an
+auto-CMD12 failure is read from the error status and carried in `stop_result`
+(board `fb3fa9a`). The image (`1f8da172`, payload `c44b54ad`, kernel
+`893250de`, p69 `a17af74f`) reached the lock screen in **4 min 30 s** against
+P2a's 4:27, which is not a meaningful boot-time change.
+
+The header still shows the effect on the read path: `vr=305,120` (P2a:
+303,549), `vs=1,147,158` (1,151,288) and `vi=297,041 ms` (321,059 ms), so
+**7.5% less verified-root I/O time for a similar request count**. At `t=900`:
+`cw=69,160`, `cus=78.9 s`, `cmx=52 ms` and `lmx=87 ms` (P2a: 233 ms). One
+pair of boots with different workloads does not prove causation, and the boot
+time did not move, so this is an I/O-time saving rather than a startup win.
+
+The audit found 325,566 pages, all with two valid record copies, no bad CRCs
+and no regressed or missing pages; 355,239 sequence advances since the
+post-patch snapshot, +33,143 for this boot. The canary page and protected
+regions still matched.
+
+### DMA cache-maintenance trim
+
+Board `83361ac` stops cleaning and invalidating the extra canary page on every
+production ADMA read; the DMA comparison diagnostic still pushes, flushes and
+checks that page. This removes one page of cache maintenance per
+verified-root read. It is committed but not built or booted; it will ride
+with the next image.
+
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes
 remain single-sector CMD24/PIO.
