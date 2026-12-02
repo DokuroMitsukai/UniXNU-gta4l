@@ -685,3 +685,9 @@ remain single-sector CMD24/PIO.
 The bring-up records (stages B, D, H, N and S5, with every hardware result)
 are in `docs/emmc-driver.md` in the maintainer-local, unpublished tag
 `archive/bringup-history-20261129`.
+
+## See also
+
+- [ios-on-switch-storage-reference.md](ios-on-switch-storage-reference.md):
+  host-agnostic ADMA2, write-fence and small-read patterns from a Tegra SD
+  port; reference only, no code reuse.

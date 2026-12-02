@@ -103,6 +103,7 @@ not published.
 | --- | --- |
 | [tb128fu-comparison.md](docs/tb128fu-comparison.md) | TB128FU (SM6225) timer, IPI and PMGR findings |
 | [native-emmc-reference-audit.md](docs/native-emmc-reference-audit.md) | Dracen-W/NativeEmmc read-only block driver |
+| [ios-on-switch-storage-reference.md](docs/ios-on-switch-storage-reference.md) | ios-on-switch-lmao: Tegra SD storage patterns (ADMA, fences, read cache) |
 | [pe-storage-stack-provenance.md](docs/pe-storage-stack-provenance.md) | dolbaras PixelExperience gta4l release: storage stack and DTBs |
 | [linuxforgta4l-org-audit.md](docs/linuxforgta4l-org-audit.md) | LinuxForGta4l organization sources ([manifest](docs/linuxforgta4l-org-audit-manifest.tsv)) |
 | [archlinux-gta4l-evidence.md](docs/archlinux-gta4l-evidence.md) | limonabisi Arch Linux on gta4l: working-stack evidence |
