@@ -634,8 +634,12 @@ regions still matched.
 Board `83361ac` stops cleaning and invalidating the extra canary page on every
 production ADMA read; the DMA comparison diagnostic still pushes, flushes and
 checks that page. This removes one page of cache maintenance per
-verified-root read. It is committed but not built or booted; it will ride
-with the next image.
+verified-root read. Image `725080bb` (payload `39ba3594`, kernel `c9c8e1fd`,
+p69 `6791c737`) reached the **lock screen at 4:20 and the wallpaper at 4:40**,
+10 s earlier than Auto-CMD12 but within one-run noise. The read-only audit
+found 330,028 pages, all with two valid record copies, 0 bad CRCs and 0
+regressed or missing; 391,980 advances since the post-patch snapshot, +36,741
+for this boot; canary and protected regions matched.
 
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes

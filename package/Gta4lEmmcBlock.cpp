@@ -133,7 +133,13 @@ static volatile uint64_t g_stats_gate_wait_us, g_stats_gate_hold_us;
 static volatile uint64_t g_stats_gate_hold_max_us;
 static volatile uint64_t g_stats_c24_count, g_stats_c24_us, g_stats_c24_max_us;
 static volatile uint64_t g_stats_open_us;
+/* Set immediately before a diagnostic panic. The panic screen parks only the
+ * calling CPU, so the other cores keep running; from the latch on, every store
+ * write fails closed and nothing changes the Data store after the snapshot. */
+static volatile uint32_t g_store_panic_latched;
 static volatile uint32_t g_store_device_type, g_store_wr_rel_param;
+static volatile uint32_t g_store_hs_timing;
+static volatile uint64_t g_store_clock_hz;
 static volatile uint32_t g_store_wr_rel_set, g_store_rel_wr_sec_c;
 static uint32_t g_stats_deadline_s, g_stats_interval_s;
 static uint32_t g_stats_started __attribute__((unused));
@@ -278,10 +284,11 @@ gta4l_stats_run(void)
 		used += (size_t)snprintf(g_stats_text + used,
 		    sizeof(g_stats_text) - used,
 		    "GTA4L-EMMC-STATS n=%u interval=%us dt=%u wrp=%u wrs=%u "
-		    "rws=%u vr=%llu vs=%llu vi=%llu\n", g_stats_count,
-		    g_stats_interval_s, g_store_device_type,
+		    "rws=%u hs=%u clk=%llu vr=%llu vs=%llu vi=%llu\n",
+		    g_stats_count, g_stats_interval_s, g_store_device_type,
 		    g_store_wr_rel_param, g_store_wr_rel_set,
-		    g_store_rel_wr_sec_c,
+		    g_store_rel_wr_sec_c, g_store_hs_timing,
+		    (unsigned long long)g_store_clock_hz,
 		    (unsigned long long)verifyCalls,
 		    (unsigned long long)verifySpans,
 		    (unsigned long long)verifyMs);
@@ -317,6 +324,7 @@ gta4l_stats_run(void)
 			    (unsigned long long)l->open_us);
 		}
 	}
+	__atomic_store_n(&g_store_panic_latched, 1u, __ATOMIC_RELEASE);
 	panic("%s", g_stats_text);
 }
 
@@ -12546,6 +12554,8 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	    ((uint32_t)ext_csd[250] << 8) |
 	    ((uint32_t)ext_csd[251] << 16) |
 	    ((uint32_t)ext_csd[252] << 24);
+	g_store_hs_timing = ext_csd[GTA4L_EMMC_EXT_CSD_HS_TIMING_OFF];
+	g_store_clock_hz = host.clock_hz;
 	g_store_device_type = ext_csd[GTA4L_EMMC_EXT_CSD_DEVICE_TYPE_OFF];
 	g_store_wr_rel_param = ext_csd[GTA4L_EMMC_EXT_CSD_WR_REL_PARAM_OFF];
 	g_store_wr_rel_set = ext_csd[GTA4L_EMMC_EXT_CSD_WR_REL_SET_OFF];
@@ -12763,6 +12773,7 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 		t1 = gta4l_stats_now_us();
 		gta4l_stats_add(&g_stats_gate_wait_us, t1 - t0);
 		if ((storeArmed != 2u) || storeWriteFailed ||
+		    (__atomic_load_n(&g_store_panic_latched, __ATOMIC_ACQUIRE) != 0u) ||
 		    (gta4l_emmc_store_extent(&storePlan, relativeBlock, blocks,
 		    storeArmed, &first, &last, &reason) == 0)) {
 			gta4l_stats_hold(t1);
@@ -12942,6 +12953,7 @@ Gta4lEmmcBlock::storeWriteSector(uint64_t relativeBlock, uint32_t sector,
 	t1 = gta4l_stats_now_us();
 	gta4l_stats_add(&g_stats_gate_wait_us, t1 - t0);
 	if ((storeArmed != 2u) || storeWriteFailed ||
+	    (__atomic_load_n(&g_store_panic_latched, __ATOMIC_ACQUIRE) != 0u) ||
 	    (gta4l_emmc_store_extent(&storePlan, relativeBlock, 1u,
 	    storeArmed, &first, &last, &reason) == 0)) {
 		gta4l_stats_hold(t1);
