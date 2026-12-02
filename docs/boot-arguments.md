@@ -62,7 +62,7 @@ The `emmc-block-3-root-data` personality adds:
 | `gta4l-data-canary=1\|2\|3` | Diagnostic canary write, full 4 KiB check, or continuous stress loop |
 | `gta4l-emmc-stats=SECONDS` | Sample store, CMD24, controller-gate and RamBlock-lock counters every interval, then panic with a 16-line ring after SECONDS |
 | `gta4l-emmc-stats-interval=SECONDS` | Sampling interval for the above, default 30 |
-| `gta4l-store-cut=1\|2` | Diagnostic stop after a page-slot write or after a record write |
+| `gta4l-store-cut=1\|2\|3` | Diagnostic stop after a page-slot write (1), after the first record-sector write (2), or before the second record copy of a first-ever page (3) |
 | `gta4l-emmc-scratch=1` | Retired. The legacy scratch LBA lies inside the 6 GiB store; the argument is logged and ignored |
 
 `board.toml` keeps `gta4l-touch-hid=0` in the release argument list; the HID

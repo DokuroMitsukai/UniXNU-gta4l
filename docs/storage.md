@@ -453,8 +453,16 @@ result (`9c8d28cb`, kernel `cd68c34c`, p69 `74ac7aab`, stats ring):
 exactly; 0.551 ms per CMD24 and **5.08 ms of write-call time per commit**
 (Phase 0: about 8.7 ms). New pages implied 7,917, matched exactly by the audit
 (275,300 pages, 37,686 commits, all records valid, canary and protected regions
-unchanged). The longest RamBlock hold fell from 20.2 s to 8.5 s. The host crash
-model at every sector boundary and the two store-cut images are still owed.
+unchanged). The longest RamBlock hold fell from 20.2 s to 8.5 s.
+
+The host crash model now cuts the medium after every 512-byte sector write of
+an overwrite (9 cuts), a first-ever page (10) and a three-page run (28). Every
+reopen served each touched page wholly old or wholly new; a first-ever page was
+either absent or complete. On hardware, mode 2 covered the record boundary (one
+new and one old valid copy) and the open-time repair of a single-copy page at
+1 GiB. The first-ever-page copy-0-only cut was not produced on hardware: the
+canary rewrite lands on an existing page and the cut is armed only during that
+write, so mode 3 never saw a first-ever page.
 
 ### Display Zoom, not L5, blocked the UI
 
