@@ -844,7 +844,13 @@ panic came after all three test steps, so the DDR read and the revert did not
 hang this time; whether the data matched is unknown because the bad free ran
 first. The audit found 545,483 advances, identical to p2f — zero Data writes.
 p3e frees with `IOFreeAligned`, reports a mismatch as `bad=`/`off=` before
-panicking, and sets `ddrt=1` in the header when the test passes.
+panicking, and sets `ddrt=1` in the header when the test passes. Image `p3e`
+(`e08c1bc4`, payload `a5f36eb5`, kernel `ecb0c15a`, p69 `00d46b22`) is
+flashed with full readback and 100% battery. Expected on a pass: the boot
+continues at SDR, the lock screen appears around 4:30–5:00, and the `t=900`
+header reads `hs=1 bw=2 ddr=0 ddrt=1 clk=50000000` with normal store counters.
+A failed read or compare panics with `r= clear= s= bad= off=`; a stall at the
+boot bar means the DDR read itself hung.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
