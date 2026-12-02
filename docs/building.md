@@ -14,8 +14,8 @@ A build from an already qualified Data seed never calls a macOS-only tool.
 macOS is needed today only for the APFS seed tools in section 6. Creating,
 repairing or growing the Data seed attaches it with `hdiutil` and, for growth,
 resizes it with `diskutil apfs resizeContainer`; no Linux replacement is
-qualified yet; [apfsprogs](https://github.com/linux-apfs/apfsprogs) is an
-untested candidate (section 6). Treat seed authoring as maintainer-only until
+qualified yet; [apfsprogs](https://github.com/linux-apfs/apfsprogs) and the
+go-apfs-v2 writer library are untested candidates (section 6). Treat seed authoring as maintainer-only until
 that changes.
 
 | Task | Linux | macOS |
@@ -23,7 +23,7 @@ that changes.
 | Kernel, firmware, payload, boot image | yes | yes (UniXNU supports it) |
 | Storage-ABI audit, host tests, preflight | yes | not recorded |
 | Diagnostic image from a qualified seed | yes | yes |
-| Create, repair or grow the Data seed | not yet (apfsprogs untested) | yes |
+| Create, repair or grow the Data seed | not yet (apfsprogs, go-apfs-v2 untested) | yes |
 | Release `package.sh --os 17` | not recorded | the tracked CI runner |
 
 - `python3` must be Python 3.11 or later (`tomllib`). If the distribution
@@ -263,6 +263,47 @@ current seed. Before any image uses it, check it with `apfsck`, verify the
 volume role, UUID, ownership, permissions and extended attributes the seed
 checks expect, pack it as `.dbr` and pass the existing seed checks and the
 preflight. Only an owner boot qualifies it.
+
+#### Untested Linux alternative: go-apfs-v2 (rebuild instead of resize)
+
+[go-apfs-v2](https://pkg.go.dev/github.com/deploymenttheory/go-apfs-v2)
+(MIT, pure Go, no kernel module) has no resize either, but its library can
+write a fresh container at a chosen size. The notes below come from reading
+the v0.18.0 source; nothing was built or run.
+
+- `pkg/apfswrite.CreateContainer(w, sizeBytes, opts)` writes a raw APFS
+  container of any size. Its options set the volume and container UUIDs, the
+  volume role and case sensitivity; each entry carries its mode, uid/gid,
+  timestamps, extended attributes and BSD flags, and hard links and
+  transparent compression are kept.
+- The `apfs` command alone is not enough: `create` formats only an empty
+  volume, and `pack <dir> --fs apfs` has no size or case-sensitivity option
+  and writes only a `.dmg`. A small Go program calling the library is needed.
+- `apfs extract IMAGE -C DIR --preserve-meta --xattrs --metadata-root META`
+  copies the current seed out with its ownership and extended attributes, so
+  the tree can be rebuilt into a larger container. Like apfsprogs, it reads
+  images directly and needs no root or mount.
+
+The idea is to grow by rebuilding: extract the current seed, rebuild it at the
+target size with the same volume UUID, Data role and case sensitivity, then
+pack it as `.dbr`. Keeping the UUID avoids the defconfig change and kernel
+rebuild, but the result is still a new seed: its hash and `seed.json` /
+`seed-build.json` change, and a persistent store bound to the old seed will
+not resume on it.
+
+Risks that must be cleared before an owner boot:
+
+- The writer targets macOS 15, 26 and 27, not iPadOS. iPadOS Data volumes can
+  carry per-file data-protection classes and iOS-specific feature flags that
+  it may not write; the current seed has not been checked for them.
+- A rebuild is not a resize: inode numbers and the on-disk layout change,
+  where `diskutil apfs resizeContainer` keeps every object.
+- The project's GitHub repository returned 404 when this was written (the
+  source is still on the Go module proxy), and it is a v0.x release.
+
+Before use, diff the rebuilt tree against the original (paths, sizes, hashes,
+mode, uid/gid, extended attributes and flags), run `apfsck`, then the seed
+checks and the preflight, as for any other new seed.
 
 ### Payload, image and preflight
 
