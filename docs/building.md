@@ -14,14 +14,16 @@ A build from an already qualified Data seed never calls a macOS-only tool.
 macOS is needed today only for the APFS seed tools in section 6. Creating,
 repairing or growing the Data seed attaches it with `hdiutil` and, for growth,
 resizes it with `diskutil apfs resizeContainer`; no Linux replacement is
-qualified yet. Treat seed authoring as maintainer-only until that changes.
+qualified yet; [apfsprogs](https://github.com/linux-apfs/apfsprogs) is an
+untested candidate (section 6). Treat seed authoring as maintainer-only until
+that changes.
 
 | Task | Linux | macOS |
 | --- | --- | --- |
 | Kernel, firmware, payload, boot image | yes | yes (UniXNU supports it) |
 | Storage-ABI audit, host tests, preflight | yes | not recorded |
 | Diagnostic image from a qualified seed | yes | yes |
-| Create, repair or grow the Data seed | not yet | yes |
+| Create, repair or grow the Data seed | not yet (apfsprogs untested) | yes |
 | Release `package.sh --os 17` | not recorded | the tracked CI runner |
 
 - `python3` must be Python 3.11 or later (`tomllib`). If the distribution
@@ -237,6 +239,30 @@ the preflight check each hash. Without a Mac, a fork can run UniXNU's hosted
 macOS workflow for seed growth and Skip Setup (UniXNU
 [Building, macOS runner](https://unixnu.com/building)); that is still macOS,
 just not a local one.
+
+#### Untested Linux alternative: apfsprogs
+
+[apfsprogs](https://github.com/linux-apfs/apfsprogs) provides `mkapfs` (an
+experimental formatter) and `apfsck` (an integrity checker); the companion
+kernel module [linux-apfs-rw](https://github.com/linux-apfs/linux-apfs-rw)
+mounts APFS with experimental write support (`-o readwrite`). Together they
+could build a Data seed on Linux without macOS. **This path has not been tried
+for gta4l and no seed made this way has booted.** Known constraints:
+
+- apfsprogs has no resize tool, so the seed must be formatted at its final
+  size instead of grown from the current seed with `seed-data-grow.py`.
+- linux-apfs-rw warns that writes can corrupt the container (especially with
+  kernel pages other than 4 KiB) and does not support encryption; only work on
+  a disposable sparse image file, never on a host disk or a tablet partition.
+- The current seed scripts call `hdiutil` and `diskutil` directly; they would
+  need a Linux variant that formats, mounts, populates and unmounts the image.
+
+A Linux-made seed is a new seed: give it a new volume UUID in
+`configs/gta4l_defconfig` and rebuild the kernel; do not reuse the pins of the
+current seed. Before any image uses it, check it with `apfsck`, verify the
+volume role, UUID, ownership, permissions and extended attributes the seed
+checks expect, pack it as `.dbr` and pass the existing seed checks and the
+preflight. Only an owner boot qualifies it.
 
 ### Payload, image and preflight
 
