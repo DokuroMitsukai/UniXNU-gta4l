@@ -562,6 +562,31 @@ deterministic fill for the 6 GiB seed hash, and BOOT, GPT, RECOVERY, EFS,
 sec_efs, the manifest, both vroots, the padded SHNGROOT and the store header
 are unchanged.
 
+### P4 CMD23 + CMD25 page-slot writes
+
+A 4 KiB page slot now leaves as one `SET_BLOCK_COUNT` and one
+`WRITE_MULTIPLE_BLOCK` data phase instead of eight single-sector CMD24s;
+record commits stay single-sector CMD24. A CMD23 refusal sends no data and
+falls back to CMD24 for that slot. The first image (`6fdad9ad`, payload
+`4493d4fd`, kernel `9a235b89`, p69 `b28bf09a`) also enabled
+`gta4l-store-verify=1`, which reads every slot back and compares it before
+its record commits; a mismatch latches writes closed.
+
+At `t=900`, with 36,138 slot writes (P3: 36,242), the media-command count fell
+from 326,206 to **77,026** and the command time from 180.5 s to **87.2 s**;
+the maximum command rose from 109 ms to 124 ms and the longest RamBlock hold
+fell from 442 ms to 247 ms. The 77,026 is `36,138` CMD25 slots plus `40,888`
+record-sector CMD24s, so it is one command per slot, not eight. CMD23 is not
+counted separately and the readback is not in `cus`, so this is not a 2x
+end-to-end claim. Writes continued through the last sample, meaning every
+readback compare passed on this boot.
+
+The audit found 319,488 pages, all with two valid record copies, no bad CRCs
+and no regressed or missing pages; 285,644 sequence advances since the
+post-patch snapshot, +75,516 for the P4 boot. The canary page and every
+protected region still matched. The next write step is to drop the readback
+verify and measure the end-to-end effect; read throughput is unchanged so far.
+
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes
 remain single-sector CMD24/PIO.
