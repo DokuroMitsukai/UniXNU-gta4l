@@ -661,19 +661,33 @@ hook panics while its thread holds the RamBlock lock. The stats screen is a
 
 ### Panic screen freeze
 
-`GopFramebuffer` `cb959c9` (UniXNU pin `6cb4d13`, fork branch
-`gta4l-s5z20`) checks the scanout's last row before every swap copy. When
-`0xC0FFEE11 0x5CEEDA7A` is present, `kickOnce` retires the swap without
-copying, so the compositor keeps making progress while the panic image stays
-the last content the GOP scans out. Before this, the marker only kept a
-*second* panic from overwriting the first; the next compositor swap still
-painted over the text. The marker is read from the scanout, not the client
-surface, because the panic screen writes the scanout directly. Image `p2e`
-(`8654da4a`, payload `0ce8f166`, kernel `6946c405`, p69 `fb2efa06`) carries
-the change, flashed with full readback and 96% battery. Its boot is also the
-latch dwell test: leave the frozen panic screen up for at least ten minutes,
-then power off to TWRP. An unlatched store would add about 30 record advances
-per second of dwell; the audit delta should stay at one boot's scale.
+`GopFramebuffer` `cb959c9` (fork branch `gta4l-s5z20`) checks the scanout's
+last row before every swap copy. When `0xC0FFEE11 0x5CEEDA7A` is present,
+`kickOnce` retires the swap without copying, so the compositor keeps making
+progress while the panic image stays the last content the GOP scans out. The
+marker is read from the scanout because the panic screen writes it directly.
+
+The first boot with that change (`p2e`: `8654da4a`, payload `0ce8f166`,
+kernel `6946c405`, p69 `fb2efa06`) showed no panic screen after more than 15
+minutes while the UI clock kept advancing. The audit found 347,969 pages
+(+8,961), all with two valid copies, 0 bad CRCs, +62,253 sequence advances,
+and the canary and protected regions intact; the store ran the whole session.
+The marker lives inside the scanout, so a swap copy that started just before
+the marker write can wipe both it and the text, after which presenting
+resumes.
+
+`GopFramebuffer` `3b7b9d7` (local UniXNU pin `b8d7cb0`) closes that race with
+`gta4l_panic_display_request`, a display-owned flag outside the scanout. The
+panic screen raises it before drawing and waits 500 ms (a fixed 24 MHz tick
+count), so an in-flight copy lands first; the presenter checks the flag before
+starting a copy. The patcher now requires the symbol, so a kernel without it
+fails the payload build instead of silently keeping the old race. The added
+code fits the panic cave with 33 bytes spare; the formatter pin moved and the
+fit check now compiles the request path in. Image `p2f` (`52ab7121`, payload
+`ca0a5c2b`, kernel `56c8291b`, p69 `8fb595f3`) is flashed with full readback
+and 95% battery. Its boot is the latch dwell test: confirm the stats screen
+appears at `t=900` and stays, leave it at least ten minutes, then power off to
+TWRP. An unlatched store would add about 30 record advances per second.
 
 ### Diagnostic-panic write latch and timing header
 
@@ -730,6 +744,18 @@ record-sequence models are not 1:1, and the dwell time between the panic and
 power-off is unknown. A controlled dwell boot decides it: leave the next
 image on the frozen panic screen for at least ten minutes; an unlatched store
 would add roughly 30 advances per second of dwell.
+
+The first attempt did not show a panic screen at all: the owner waited more
+than 15 minutes, the UI clock kept advancing, and the read-only audit found
+347,969 pages (+8,961), all with two valid copies, 0 bad CRCs, 0 regressed or
+missing, +62,253 sequence advances and the canary and protected regions
+intact. Either the sampler did not fire or the panic drew and a swap already
+in flight wiped the text and the last-row marker before the display could
+latch. The second risk is real: the marker lives inside the scanout, so a copy
+that started just before the marker write lands on top of it. The next image
+closes that race: the panic screen raises `gta4l_panic_display_request`, a
+display-owned flag outside the scanout, before it draws, then waits 500 ms for
+any in-flight copy; the presenter checks the flag before starting a copy.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
