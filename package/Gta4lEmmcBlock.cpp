@@ -3526,26 +3526,47 @@ Gta4lEmmcBlock::start(IOService *provider)
 
 	if ((speedMode || bulkMode || windowsMode) && !slowMode &&
 	    (host.bus_width == GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8)) {
-		struct gta4l_emmc_ddr_result speedDdr;
-		int ddrRc;
+		uint32_t ddr52 = 0u;
 
-		/* DDR52 builds on the qualified 50 MHz SDR 8-bit switch. It is
-		 * opt-in only through the existing windows/root start path and
-		 * always falls back on a failed switch or readback. */
-		bzero(&speedDdr, sizeof(speedDdr));
-		IOLockLock(gate);
-		ddrRc = gta4l_emmc_set_ddr52(&host, &speedDdr);
-		IOLockUnlock(gate);
-		if (ddrRc != GTA4L_EMMC_OK) {
-			IOLog("GTA4L-EMMC DDR52: rc=%d reverted=%u bus=%u "
-			    "clk=%u\n", ddrRc, speedDdr.reverted,
-			    speedDdr.bus_after, speedDdr.clock);
-			if (speedDdr.reverted == 0u) {
-				/* The card may still be on the DDR width:
-				 * continuing would corrupt the store. */
-				gta4l_emmc_deadline_clear(&host);
-				panicWithReport();
-				return false;
+		/* Opt-in until the mode is qualified: a failed DDR attempt
+		 * must never be able to break a normal boot. */
+		(void)PE_parse_boot_argn("gta4l-emmc-ddr52", &ddr52,
+		    sizeof(ddr52));
+		if (ddr52 == 1u) {
+			struct gta4l_emmc_ddr_result speedDdr;
+			int ddrRc;
+
+			bzero(&speedDdr, sizeof(speedDdr));
+			IOLockLock(gate);
+			ddrRc = gta4l_emmc_set_ddr52(&host, &speedDdr);
+			IOLockUnlock(gate);
+			if (ddrRc != GTA4L_EMMC_OK) {
+				IOLog("GTA4L-EMMC DDR52: rc=%d sw=%d clk=%d "
+				    "ver=%d reverted=%u bus=%u hz=%u\n",
+				    ddrRc, speedDdr.switch_result,
+				    speedDdr.clock_result,
+				    speedDdr.verify_result,
+				    speedDdr.reverted, speedDdr.bus_after,
+				    host.clock_hz);
+				if (speedDdr.reverted == 0u) {
+					/* The card may still be on the DDR
+					 * width: continuing would corrupt the
+					 * store. */
+					gta4l_emmc_deadline_clear(&host);
+					panic("GTA4L-EMMC DDR52 revert "
+					    "failed sw=%d clk=%d ver=%d "
+					    "bus=%u hz=%u",
+					    speedDdr.switch_result,
+					    speedDdr.clock_result,
+					    speedDdr.verify_result,
+					    speedDdr.bus_after,
+					    host.clock_hz);
+					return false;
+				}
+			} else {
+				IOLog("GTA4L-EMMC DDR52: active bus=%u "
+				    "hz=%u\n", speedDdr.bus_after,
+				    host.clock_hz);
 			}
 		}
 	}
@@ -12585,7 +12606,8 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	    ((uint32_t)ext_csd[251] << 16) |
 	    ((uint32_t)ext_csd[252] << 24);
 	g_store_hs_timing = ext_csd[GTA4L_EMMC_EXT_CSD_HS_TIMING_OFF];
-	g_store_bus_width = ext_csd[GTA4L_EMMC_EXT_CSD_BUS_WIDTH_OFF] & 0x0Fu;
+	/* Byte 183 is write-only, so report the driver's verified mode. */
+	g_store_bus_width = host.bus_width;
 	g_store_ddr = ((gta4l_emmc_read_host_control2(&host) &
 	    GTA4L_EMMC_HOST_CONTROL2_UHS_MASK) ==
 	    GTA4L_EMMC_HOST_CONTROL2_UHS_DDR50) ? 1u : 0u;

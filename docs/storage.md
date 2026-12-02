@@ -793,12 +793,36 @@ continuing on an unknown bus. The stats header prints `bw=` (EXT_CSD[183]) and
 `ddr=` (HOST_CONTROL2 UHS bits); `hs=` stays 1 in both modes.
 
 Image `p3a` (`b5fff8ba`, payload `e9326f99`, kernel `cc00ed0d`, p69
-`028f3970`) is flashed with full readback and 100% battery, 29/29 preflight,
-ABI 190/181. It enables `gta4l-store-verify=1` for this first DDR boot so
-every 4 KiB slot write is read back and compared before its record commits;
-a failed compare latches the store closed. Boot pending. Expected header on
-success: `hs=1 bw=6 ddr=1 clk=100000000`; on a clean fallback: `bw=2 ddr=0
-clk=50000000` and no data-path change.
+`028f3970`) was flashed with full readback and 100% battery, 29/29 preflight,
+ABI 190/181, with `gta4l-store-verify=1` and DDR52 on by default. It
+**panicked during startup**: `GTA4L-EMMC P5 REPORT rc=0 stop=0 mode=3`,
+`online=0`, `last_stop=2`, `wp=1`, and the last good mode was verified HS
+8-bit SDR at 50 MHz (`hs=1`, `bw=8`, `hspd=1`, `clk=50000000`). The store
+never opened (`online=0`). The read-only audit found 351,540 pages, all with
+two valid copies, 0 bad CRCs, and **545,483 advances — identical to p2f**, so
+this boot wrote nothing to Data; the canary and protected regions matched.
+
+Cause: EXT_CSD byte 183 is write-only (`W/E_P`), and the DDR entry compared
+its readback with 8. The read shows 0, so the function returned `ERR_ARG`
+before any switch; the block treated `reverted == 0` as an unproven bus and
+panicked. The fix:
+
+- No byte-183 comparison. The entry keeps a pre-switch EXT_CSD baseline, and
+  a successful DDR transfer plus identical read-only properties (bytes
+  192–511) proves the switch; `bw=` reports the driver's verified mode, not a
+  card readback.
+- The RCG readback must match the 100 MHz row; HOST_CONTROL2 must read back
+  UHS_DDR50.
+- DDR52 is now opt-in with `gta4l-emmc-ddr52=1`, so a failed attempt cannot
+  break a normal boot. A failed revert still panics, and the panic message
+  carries the switch, clock and verify results.
+- The transport archive builder missed a source change and needed
+  `build/gta4l-emmc-probe` and `build/gta4l-emmc-block` removed before it
+  rebuilt; the next image is built that way.
+
+Image `p3b` carries the fix and the opt-in arg; boot pending. Expected header
+on success: `hs=1 bw=6 ddr=1 clk=100000000`; on a clean fallback: `bw=2 ddr=0
+clk=50000000` with the boot continuing.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
