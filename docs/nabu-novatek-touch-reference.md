@@ -94,17 +94,11 @@ Design references only `[S]`.
 
 ## 6. Other references for the same chip
 
-- The owner has heard that a nabu Windows touch driver was used for a gta4l
-  Novatek panel on a Windows port. It is private and was not inspected, so
-  this is hearsay `[U]`; the register-family match above makes it plausible
-  `[C]`. A Windows driver cannot be linked into XNU; at
-  most its observed start sequence and event layout could inform ours, and
-  only with its author's permission `[C]`.
-- The limonabisi Linux tree carries an NT36523 driver tested on the
-  `nt36523_lide_hsd` panel (patch
-  `0007-Input-add-Novatek-NT36523-FocalTech-FT8201-and-Himax.patch` in
-  `limonabisi/pmaports-gta4l`) `[S]`. It is GPL-2.0-only: behavioral
-  reference only, the same rule as for the Linux sources already used here.
+The limonabisi Linux tree carries an NT36523 driver tested on the
+`nt36523_lide_hsd` panel (patch
+`0007-Input-add-Novatek-NT36523-FocalTech-FT8201-and-Himax.patch` in
+`limonabisi/pmaports-gta4l`) `[S]`. It is GPL-2.0-only: behavioral reference
+only, the same rule as for the Linux sources already used here.
 
 ## 7. Reuse decision
 
@@ -114,7 +108,7 @@ Reference only; no integration. When the Novatek panels are picked up:
    to `package/Gta4lNovatekTouch.c`.
 2. Read `ilm_length` at 0/1/2 dummy bytes before trusting any other read.
 3. Take the start sequence and event-buffer layout from a tested NT36523
-   source (Linux behavior or a permitted trace), not from this NT36532 code.
+   source (Linux behavior), not from this NT36532 code.
 
 ## 8. Credit
 
