@@ -120,6 +120,8 @@ not published.
 | [pmic-audit.md](docs/pmic-audit.md), [pm6125-register-map.md](docs/pm6125-register-map.md), [pm6125-identity-evidence.md](docs/pm6125-identity-evidence.md), [pm6125-usid-research.md](docs/pm6125-usid-research.md), [power-retention-evidence.md](docs/power-retention-evidence.md) | PM6125 identity, SPMI map and L11/L24 retention |
 | [spmi-0x28-analysis.md](docs/spmi-0x28-analysis.md) | SPMIDxe `+0x28` static analysis |
 | [s5t-key-store-abi.md](docs/s5t-key-store-abi.md) | AppleKeyStore ABI check |
+| [buttons-audit.md](docs/buttons-audit.md) | Physical keys (Power, Volume), `offline-key-events=1`, SPMI/PMIC handoff and HID path |
+| [brightness-audit.md](docs/brightness-audit.md) | Backlight path of `djn_jdi` and the other 14 panels, firmware handoff, DSI DCS `0x51` |
 
 Host cache paths in these audits are written as `$CACHE/`.
 
