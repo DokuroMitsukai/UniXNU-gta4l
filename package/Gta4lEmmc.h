@@ -59,6 +59,7 @@ extern "C" {
 #define GTA4L_EMMC_REG_CORE_VENDOR_SPEC3   0x250u
 /* The v5 offset table uses 0x25c for controllers with minor >= 0x49
  * (updated_ddr_cfg in Linux sdhci-msm). gta4l reports minor 0x72. */
+#define GTA4L_EMMC_REG_CORE_DLL_CONFIG_2   0x254u
 #define GTA4L_EMMC_REG_CORE_DDR_CONFIG     0x25Cu
 #define GTA4L_EMMC_REG_CORE_PWRCTL_STATUS  0x240u
 #define GTA4L_EMMC_REG_CORE_PWRCTL_MASK    0x244u
@@ -106,6 +107,10 @@ extern "C" {
  * only the UHS/tuning/1.8 V signalling fields. */
 #define GTA4L_EMMC_HOST_CONTROL2_UHS_MASK  0x0007u
 #define GTA4L_EMMC_HOST_CONTROL2_UHS_DDR50 0x0004u
+/* Linux sdhci-msm DDR setup: the core DDR config is restored to its POR
+ * value and DDR calibration is enabled before the DDR clock. */
+#define GTA4L_EMMC_DDR_CONFIG_POR          0x80040873u
+#define GTA4L_EMMC_DDR_CAL_EN              0x00000001u
 #define GTA4L_EMMC_HOST_CONTROL2_VDD_180   0x0008u
 #define GTA4L_EMMC_HOST_CONTROL2_TUNING    0x0040u
 
@@ -1077,8 +1082,8 @@ int gta4l_emmc_bus_test_reset_drain(struct gta4l_emmc_host *host,
  * `reverted`; `reverted == 0` after an error means the bus state is unknown
  * and the caller must fail closed. */
 struct gta4l_emmc_ddr_result {
-	uint32_t bus_before;    /* EXT_CSD byte 183 before the switch */
-	uint32_t bus_after;     /* byte 183 after the CMD6 */
+	uint32_t bus_before;    /* driver bus mode before the switch */
+	uint32_t bus_after;     /* driver bus mode after the switch/revert */
 	uint32_t host2_before;  /* HOST_CONTROL2 before the timing change */
 	uint32_t host2_after;   /* HOST_CONTROL2 after the timing change */
 	uint32_t rcg_before;    /* GCC APPS CFG before the clock change */
@@ -1088,10 +1093,19 @@ struct gta4l_emmc_ddr_result {
 	int      switch_result; /* OK, a command/status error or ERR_TIMING */
 	int      clock_result;  /* OK or ERR_CLOCK */
 	int      verify_result; /* OK or the post-switch read/byte-183 error */
+	uint32_t ddr_cfg_before;/* CORE_DDR_CONFIG before the DDR setup */
+	uint32_t dll2_before;   /* CORE_DLL_CONFIG_2 before the DDR setup */
 	uint8_t  reverted;      /* 1 = proved back at 50 MHz SDR 8-bit */
 };
 
 int gta4l_emmc_set_ddr52(struct gta4l_emmc_host *host,
+    struct gta4l_emmc_ddr_result *result);
+
+/* Leave DDR for the verified 50 MHz SDR 8-bit bus. Reads its own read-only
+ * property baseline first, clears HOST_CONTROL2, restores the DDR config,
+ * returns to 50 MHz, writes CMD6 BUS_WIDTH=2, and proves the result with a
+ * read. */
+int gta4l_emmc_clear_ddr52(struct gta4l_emmc_host *host,
     struct gta4l_emmc_ddr_result *result);
 
 /* HOST_CONTROL2 as the controller holds it, for the stats header. */

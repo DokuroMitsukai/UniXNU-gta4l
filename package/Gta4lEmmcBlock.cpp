@@ -3528,11 +3528,11 @@ Gta4lEmmcBlock::start(IOService *provider)
 	    (host.bus_width == GTA4L_EMMC_EXT_CSD_BUS_WIDTH_8)) {
 		uint32_t ddr52 = 0u;
 
-		/* Opt-in until the mode is qualified: a failed DDR attempt
-		 * must never be able to break a normal boot. */
+		/* Opt-in: 1 = bounded test that returns to SDR, 2 = keep DDR.
+		 * A failed attempt can never break a normal boot. */
 		(void)PE_parse_boot_argn("gta4l-emmc-ddr52", &ddr52,
 		    sizeof(ddr52));
-		if (ddr52 == 1u) {
+		if ((ddr52 == 1u) || (ddr52 == 2u)) {
 			struct gta4l_emmc_ddr_result speedDdr;
 			int ddrRc;
 
@@ -3563,12 +3563,98 @@ Gta4lEmmcBlock::start(IOService *provider)
 					    host.clock_hz);
 					return false;
 				}
+			} else if (ddr52 == 1u) {
+				/* Bounded test: one known block at DDR, then
+				 * back to SDR and the same block again. The
+				 * boot continues at SDR either way; a failed
+				 * revert or a read mismatch stops here where
+				 * the panic screen is available. */
+				/* 128 KiB in one CMD18 data phase: closer to
+				 * the window reads than a single block. */
+				const uint32_t testBlocks = 256u;
+				const uint64_t testBytes =
+				    (uint64_t)testBlocks * 512u;
+				uint8_t *ddrTest = (uint8_t *)IOMallocAligned(
+				    (vm_size_t)testBytes, PAGE_SIZE);
+				uint8_t *sdrTest = (uint8_t *)IOMallocAligned(
+				    (vm_size_t)testBytes, PAGE_SIZE);
+				int ddrRead = -1;
+				int sdrRead = -1;
+				int clearRc = -1;
+
+				if ((ddrTest == nullptr) ||
+				    (sdrTest == nullptr)) {
+					if (ddrTest != nullptr) {
+						IOFree(ddrTest, testBytes);
+					}
+					gta4l_emmc_deadline_clear(&host);
+					panic("GTA4L-EMMC DDR52: test "
+					    "buffer");
+					return false;
+				}
+				IOLockLock(gate);
+				ddrRead = gta4l_emmc_read_multi(&host,
+				    GTA4L_EMMC_BLOCK_REPORT_LBA,
+				    testBlocks, ddrTest);
+				IOLockUnlock(gate);
+				IOLockLock(gate);
+				clearRc = gta4l_emmc_clear_ddr52(&host,
+				    &speedDdr);
+				IOLockUnlock(gate);
+				IOLockLock(gate);
+				sdrRead = gta4l_emmc_read_multi(&host,
+				    GTA4L_EMMC_BLOCK_REPORT_LBA,
+				    testBlocks, sdrTest);
+				IOLockUnlock(gate);
+				if ((ddrRead != 0) || (clearRc != 0) ||
+				    (sdrRead != 0) ||
+				    (memcmp(ddrTest, sdrTest,
+				    (size_t)testBytes) != 0)) {
+					IOFree(ddrTest, testBytes);
+					IOFree(sdrTest, testBytes);
+					IOLog("GTA4L-EMMC DDR52 test: r=%d "
+					    "clear=%d s=%d reverted=%u\n",
+					    ddrRead, clearRc, sdrRead,
+					    speedDdr.reverted);
+					gta4l_emmc_deadline_clear(&host);
+					panic("GTA4L-EMMC DDR52 test failed "
+					    "r=%d clear=%d s=%d",
+					    ddrRead, clearRc, sdrRead);
+					return false;
+				}
+				IOFree(ddrTest, testBytes);
+				IOFree(sdrTest, testBytes);
+				IOLog("GTA4L-EMMC DDR52: 128 KiB matched "
+				    "at SDR; bus=%u hz=%u\n",
+				    host.bus_width, host.clock_hz);
 			} else {
 				IOLog("GTA4L-EMMC DDR52: active bus=%u "
 				    "hz=%u\n", speedDdr.bus_after,
 				    host.clock_hz);
 			}
 		}
+	}
+
+	if ((speedMode || bulkMode || windowsMode) && !slowMode) {
+		uint8_t modeExt[GTA4L_EMMC_EXT_CSD_BYTES];
+		uint8_t modeWidth = host.bus_width;
+
+		/* Capture the mode here as well as in storeOpen: a boot that
+		 * never opens the store must still report hs/bw/ddr/clk. The
+		 * EXT_CSD parse clobbers bus_width from the write-only byte
+		 * 183, so the saved value is used. */
+		IOLockLock(gate);
+		if (gta4l_emmc_read_ext_csd(&host, modeExt) ==
+		    GTA4L_EMMC_OK) {
+			g_store_hs_timing =
+			    modeExt[GTA4L_EMMC_EXT_CSD_HS_TIMING_OFF];
+		}
+		IOLockUnlock(gate);
+		g_store_bus_width = modeWidth;
+		g_store_ddr = ((gta4l_emmc_read_host_control2(&host) &
+		    GTA4L_EMMC_HOST_CONTROL2_UHS_MASK) ==
+		    GTA4L_EMMC_HOST_CONTROL2_UHS_DDR50) ? 1u : 0u;
+		g_store_clock_hz = host.clock_hz;
 	}
 
 	if (widthholdMode || widthpubMode) {

@@ -3886,6 +3886,14 @@ gta4l_emmc_ddr52_revert(struct gta4l_emmc_host *host,
 	    GTA4L_EMMC_REG_HOST_CONTROL2);
 	gta4l_emmc_write8(host, GTA4L_EMMC_SPACE_SDHCI,
 	    GTA4L_EMMC_REG_HOST_CONTROL2, (uint8_t)control2);
+	if (result != 0) {
+		gta4l_emmc_write32(host, GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_CORE_DDR_CONFIG,
+		    result->ddr_cfg_before);
+		gta4l_emmc_write32(host, GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_CORE_DLL_CONFIG_2,
+		    result->dll2_before);
+	}
 	gta4l_emmc_barrier(host);
 	rc = gta4l_emmc_switch_clock(host, GTA4L_EMMC_RCG_50M_CFG,
 	    GTA4L_EMMC_RCG_50M_M, GTA4L_EMMC_RCG_50M_N,
@@ -3987,7 +3995,24 @@ gta4l_emmc_set_ddr52(struct gta4l_emmc_host *host,
 
 	/* No data read here: the card is already driving DDR, so the host
 	 * timing and 100 MHz clock must switch before the next transfer. The
-	 * EXT_CSD readback below is the first data on the DDR bus. */
+	 * EXT_CSD readback below is the first data on the DDR bus. Linux
+	 * sdhci-msm restores the core DDR config to its POR value and enables
+	 * DDR calibration before the DDR clock. */
+	if (result != 0) {
+		result->ddr_cfg_before = gta4l_emmc_read32(host,
+		    GTA4L_EMMC_SPACE_SDHCI, GTA4L_EMMC_REG_CORE_DDR_CONFIG);
+		result->dll2_before = gta4l_emmc_read32(host,
+		    GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_CORE_DLL_CONFIG_2);
+	}
+	gta4l_emmc_write32(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_CORE_DDR_CONFIG, GTA4L_EMMC_DDR_CONFIG_POR);
+	gta4l_emmc_write32(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_CORE_DLL_CONFIG_2,
+	    ((result != 0) ? result->dll2_before :
+	    gta4l_emmc_read32(host, GTA4L_EMMC_SPACE_SDHCI,
+	    GTA4L_EMMC_REG_CORE_DLL_CONFIG_2)) | GTA4L_EMMC_DDR_CAL_EN);
+	gta4l_emmc_barrier(host);
 	control2 &= ~GTA4L_EMMC_HOST_CONTROL2_UHS_MASK;
 	control2 |= GTA4L_EMMC_HOST_CONTROL2_UHS_DDR50;
 	gta4l_emmc_write8(host, GTA4L_EMMC_SPACE_SDHCI,
@@ -4060,6 +4085,28 @@ fail:
 	}
 	(void)gta4l_emmc_ddr52_revert(host, baseline, result);
 	return rc;
+}
+
+int
+gta4l_emmc_clear_ddr52(struct gta4l_emmc_host *host,
+    struct gta4l_emmc_ddr_result *result)
+{
+	uint8_t baseline[GTA4L_EMMC_EXT_CSD_BYTES];
+	int rc;
+
+	if ((host == 0) || (host->initialized == 0)) {
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	rc = gta4l_emmc_read_ext_csd(host, baseline);
+	if (rc != GTA4L_EMMC_OK) {
+		if (result != 0) {
+			result->verify_result = rc;
+		}
+		/* The revert still runs; without a baseline the property
+		 * comparison cannot pass, so `reverted` stays clear. */
+		__builtin_memset(baseline, 0, sizeof(baseline));
+	}
+	return gta4l_emmc_ddr52_revert(host, baseline, result);
 }
 
 /* Record the counter delta, disarm the shared deadline and return the staged

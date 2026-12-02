@@ -821,11 +821,23 @@ panicked. The fix:
   rebuilt; the next image is built that way.
 
 Image `p3b` (`152f92ed`, payload `f3ce360a`, kernel `9350f612`, p69
-`6b488d69`) carries the fix and the opt-in arg, with `gta4l-store-verify=1`
-still on; flashed with full readback and 100% battery, 29/29 preflight, ABI
-190/181. Boot pending. Expected header on success: `hs=1 bw=6 ddr=1
-clk=100000000`; on a clean fallback: `bw=2 ddr=0 clk=50000000` with the boot
-continuing (the opt-in means a failed attempt cannot block the boot).
+`6b488d69`) was flashed with full readback and 100% battery, 29/29 preflight,
+ABI 190/181, with `gta4l-store-verify=1` and DDR52 on. It reached the stats
+panic at `t=900` — so the kernel and report thread ran — but every store field
+was zero (`dt=0 wrp=0 wrs=0 rws=0 hs=0 bw=0 ddr=0 clk=0`), `sr/sw/cw/cus=0`,
+and `wb=1.09 GB` of RAM writes. The store never opened; the root path at DDR
+crawled (21.7 MB of reads in 15 minutes, no lock screen). The read-only audit
+found **545,483 advances, identical to p2f** — zero Data writes; canary and
+protected regions intact.
+
+p3d additions: the Linux sdhci-msm DDR setup the driver lacked
+(`CORE_DDR_CONFIG` POR `0x80040873`, `CORE_DDR_CAL_EN` in
+`CORE_DLL_CONFIG_2`, saved and restored), a 128 KiB CMD18 read at DDR
+followed by a revert and a matching SDR read, and a mode capture before
+`storeOpen` so `hs/bw/ddr/clk` appear even when the store never opens.
+`gta4l-emmc-ddr52=1` is the bounded test+revert; the boot continues at SDR
+unless the revert or the compare fails. Image `p3d` (`5fced8da`, payload
+`f7140b38`, kernel `3c7217be`, p69 `b0e1e026`) is flashed and boot pending.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
