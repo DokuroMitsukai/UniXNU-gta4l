@@ -331,9 +331,13 @@ extern "C" {
 #define GTA4L_EMMC_CMD17                   17u
 #define GTA4L_EMMC_CMD18                   18u
 #define GTA4L_EMMC_CMD19                   19u
+#define GTA4L_EMMC_CMD23                   23u
 #define GTA4L_EMMC_CMD24                   24u
+#define GTA4L_EMMC_CMD25                   25u
 
 #define GTA4L_EMMC_BLOCK_BYTES             512u
+/* One CMD25 data phase is bounded to one 4 KiB store page slot. */
+#define GTA4L_EMMC_MAX_MULTI_BLOCKS        8u
 #define GTA4L_EMMC_OCR_VALUE               0x40FF8080u
 #define GTA4L_EMMC_DEFAULT_RCA             1u
 #define GTA4L_EMMC_EXT_CSD_BYTES           512u
@@ -427,6 +431,9 @@ extern "C" {
  * controller code is -25.) */
 #define GTA4L_EMMC_ERR_DEADLINE          -25
 #define GTA4L_EMMC_ERR_ADMA               -26
+/* CMD23 (SET_BLOCK_COUNT) was refused; no data was transferred, so the caller
+ * may retry the block with single-sector CMD24. */
+#define GTA4L_EMMC_ERR_NO_CMD23           -27
 
 /* Diagnostic event codes passed to the log callback. */
 #define GTA4L_EMMC_LOG_RESET              1u
@@ -811,6 +818,14 @@ int gta4l_emmc_read_block(struct gta4l_emmc_host *host, uint64_t block,
  * and a CMD13 TRAN + READY_FOR_DATA confirmation. */
 int gta4l_emmc_write_sector(struct gta4l_emmc_host *host, uint32_t lba,
     const void *buffer);
+
+/* `blocks` (1..GTA4L_EMMC_MAX_MULTI_BLOCKS) 512-byte sectors in one data
+ * phase: CMD23 SET_BLOCK_COUNT, then CMD25 WRITE_MULTIPLE_BLOCK, then CMD13
+ * TRAN. On a CMD23 refusal no data was sent and the caller may retry with
+ * gta4l_emmc_write_sector; any later failure leaves the block possibly
+ * partial and must latch the store closed. */
+int gta4l_emmc_write_blocks(struct gta4l_emmc_host *host, uint32_t lba,
+    uint32_t blocks, const void *buffer);
 
 /* Open-ended multi-block PIO read with an explicit CMD12 stop. `count` is
  * the number of 512-byte blocks; `buffer` must hold count * 512 bytes. */

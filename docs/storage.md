@@ -80,8 +80,11 @@ media; nothing else is sent.
     in 8-block runs at open and adjacent slots merge, and `storeRead` uses
     CMD18 in 32 KiB batches. At `t=90`: `sr=1,669` calls for `sb=12,421`
     blocks instead of one call per block.
-  - Still to come: a locking redesign so reads of persisted pages do not wait
-    behind writes, `CMD23 + CMD25` for page slots, larger requests, then
+  - P3 (`5981335` in RamBlock, board image `ecd3c80c`): one Data page is
+    committed per lock hold. The longest hold fell from 10.22 s to 442 ms;
+    the owner saw a smoother UI but intermittent hangs, and the higher
+    cumulative lock wait does not show reads usually waited less.
+  - Still to come: `CMD23 + CMD25` for page slots, larger requests, then
     DDR52. The remaining L5 durability gates (host crash model at every
     sector boundary and the two hardware store-cut images) and the next steps
     are recorded in the porting record.
@@ -536,6 +539,28 @@ the post-patch snapshot, +68,443 of them across the two boots since the
 the store-cut image rewrote it; its content is the deterministic fill for the
 6 GiB seed hash `b4a50481…`, replacing the 1 GiB seed hash `6533d83e…` that
 the earlier fixed hash recorded.
+
+### P3 lock windows
+
+RamBlock `5981335` commits one Data page per lock hold and reads eight pages
+per hold, releasing and revalidating between windows. The measurement image
+(`ecd3c80c`, payload `7f52f216`, kernel `1f616c5c`, p69 `b3544d24`) reached the
+lock screen. At `t=900` the longest single RamBlock hold fell from **10.22 s to
+442 ms**, while cumulative wait rose from 228 s to 431 s; the mean media write
+command stayed 0.553 ms (326,206 commands, 109 ms maximum). At `t=90` the store
+read calls were 1,691 for 12,443 blocks, the same 10,752-call saving as L3.
+The owner reported the UI as smoother but with intermittent hangs; there is no
+duration or frequency record for them, so they are unexplained.
+
+`lmx` is one lock hold, not a read or UI wait, and the higher cumulative wait
+means this run does not show that reads usually waited less. The read-only
+audit found 312,924 pages, all with two valid record copies, no bad CRCs and
+no regressed or missing pages; 210,128 sequence advances since the post-patch
+snapshot, +87,054 across the two P3 boots (the first stats panic was seen but
+not photographed). The canary page 9, sequence 2 slot 1, still matches the
+deterministic fill for the 6 GiB seed hash, and BOOT, GPT, RECOVERY, EFS,
+sec_efs, the manifest, both vroots, the padded SHNGROOT and the store header
+are unchanged.
 
 Multi-block CMD25, discard and partition switching remain out of scope. The
 one-time TWRP recovery install was separately approved; runtime Data writes

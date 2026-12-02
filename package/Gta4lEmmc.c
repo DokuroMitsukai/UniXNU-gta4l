@@ -1463,17 +1463,18 @@ gta4l_emmc_pio_write_block(struct gta4l_emmc_host *host, const uint8_t *bytes,
 	return GTA4L_EMMC_OK;
 }
 
-/* One bounded single-block PIO write. The CMD19 bus-test pattern and the
- * single-sector CMD24 path use it; multi-block write commands remain outside
- * the core's scope. */
+/* One bounded PIO write: CMD24 one sector, CMD25 `blocks` sectors, and the
+ * CMD19 bus-test pattern. The CMD24/CMD25 paths fail closed on a dirty R1 and
+ * wait for a live Buffer Write Enable before every word. */
 static int
 gta4l_emmc_write_data(struct gta4l_emmc_host *host, uint32_t index,
     uint32_t argument, uint16_t flags, const void *buffer, uint32_t length,
-    uint32_t *response)
+    uint32_t blocks, uint32_t *response)
 {
 	uint16_t command;
 	uint16_t normal = 0;
 	uint16_t error = 0;
+	uint16_t transfer;
 	uint32_t present;
 	uint32_t iterations;
 	uint32_t step;
@@ -1481,11 +1482,16 @@ gta4l_emmc_write_data(struct gta4l_emmc_host *host, uint32_t index,
 	const uint8_t *bytes = (const uint8_t *)buffer;
 	int command_done = 0;
 	int data_done = 0;
-	int strict = (index == GTA4L_EMMC_CMD24) ? 1 : 0;
+	int multi = (index == GTA4L_EMMC_CMD25) ? 1 : 0;
+	int strict = ((index == GTA4L_EMMC_CMD24) || multi) ? 1 : 0;
 	int result;
 
 	if ((buffer == 0) || ((length % 4) != 0) ||
 	    (length == 0) || (length > 0xFFFFu)) {
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	if (multi && ((blocks == 0u) ||
+	    (length != blocks * GTA4L_EMMC_BLOCK_BYTES))) {
 		return GTA4L_EMMC_ERR_ARG;
 	}
 	if (strict != 0) {
@@ -1501,14 +1507,19 @@ gta4l_emmc_write_data(struct gta4l_emmc_host *host, uint32_t index,
 		return GTA4L_EMMC_ERR_INHIBIT;
 	}
 	gta4l_emmc_clear_interrupts(host);
+	transfer = GTA4L_EMMC_TM_BLOCK_COUNT_EN;
+	if (multi) {
+		transfer |= GTA4L_EMMC_TM_MULTI;
+	}
 	gta4l_emmc_write16(host, GTA4L_EMMC_SPACE_SDHCI,
-	    GTA4L_EMMC_REG_BLOCK_SIZE, (uint16_t)length);
+	    GTA4L_EMMC_REG_BLOCK_SIZE,
+	    multi ? GTA4L_EMMC_BLOCK_BYTES : (uint16_t)length);
 	gta4l_emmc_write16(host, GTA4L_EMMC_SPACE_SDHCI,
-	    GTA4L_EMMC_REG_BLOCK_COUNT, 1);
+	    GTA4L_EMMC_REG_BLOCK_COUNT, multi ? (uint16_t)blocks : 1);
 	gta4l_emmc_write32(host, GTA4L_EMMC_SPACE_SDHCI,
 	    GTA4L_EMMC_REG_ARGUMENT, argument);
 	gta4l_emmc_write16(host, GTA4L_EMMC_SPACE_SDHCI,
-	    GTA4L_EMMC_REG_TRANSFER_MODE, GTA4L_EMMC_TM_BLOCK_COUNT_EN);
+	    GTA4L_EMMC_REG_TRANSFER_MODE, transfer);
 	gta4l_emmc_barrier(host);
 	gta4l_emmc_write16(host, GTA4L_EMMC_SPACE_SDHCI,
 	    GTA4L_EMMC_REG_COMMAND, command);
@@ -2377,7 +2388,7 @@ gta4l_emmc_write_sector(struct gta4l_emmc_host *host, uint32_t lba,
 	}
 	result = gta4l_emmc_write_data(host, GTA4L_EMMC_CMD24, lba,
 	    GTA4L_EMMC_CMD_RESP_SHORT | GTA4L_EMMC_CMD_CRC |
-	    GTA4L_EMMC_CMD_INDEX, buffer, GTA4L_EMMC_BLOCK_BYTES,
+	    GTA4L_EMMC_CMD_INDEX, buffer, GTA4L_EMMC_BLOCK_BYTES, 1,
 	    &response);
 	if (result != GTA4L_EMMC_OK) {
 		gta4l_emmc_recover_after_error(host);
@@ -2385,6 +2396,66 @@ gta4l_emmc_write_sector(struct gta4l_emmc_host *host, uint32_t lba,
 	}
 	if ((response & GTA4L_EMMC_R1_ERROR_MASK) != 0) {
 		host->card_status = response;
+		gta4l_emmc_recover_after_error(host);
+		return GTA4L_EMMC_ERR_CARD_STATUS;
+	}
+	host->write_phase = 3;
+	result = gta4l_emmc_wait_tran_write(host);
+	if (result != GTA4L_EMMC_OK) {
+		gta4l_emmc_recover_after_error(host);
+	}
+	return result;
+}
+
+int
+gta4l_emmc_write_blocks(struct gta4l_emmc_host *host, uint32_t lba,
+    uint32_t blocks, const void *buffer)
+{
+	uint32_t response[4];
+	uint32_t length;
+	int result;
+
+	if ((host == 0) || (buffer == 0) || (blocks == 0u) ||
+	    (blocks > GTA4L_EMMC_MAX_MULTI_BLOCKS)) {
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	if ((host->capacity_blocks != 0u) &&
+	    ((lba >= host->capacity_blocks) ||
+	    (blocks > host->capacity_blocks - lba))) {
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	length = blocks * GTA4L_EMMC_BLOCK_BYTES;
+	/* SET_BLOCK_COUNT bounds the following CMD25, so the card stops after
+	 * this many blocks and no CMD12 is needed. A refusal here sends no
+	 * data: the caller may safely retry the block with single-sector
+	 * CMD24. */
+	result = gta4l_emmc_send_command(host, GTA4L_EMMC_CMD23, blocks,
+	    GTA4L_EMMC_CMD_RESP_SHORT | GTA4L_EMMC_CMD_CRC |
+	    GTA4L_EMMC_CMD_INDEX, GTA4L_EMMC_CMD_TIMEOUT_US, response);
+	if (result != GTA4L_EMMC_OK) {
+		gta4l_emmc_recover_after_error(host);
+		if ((result == GTA4L_EMMC_ERR_CMD_TIMEOUT) ||
+		    (result == GTA4L_EMMC_ERR_CMD_CRC) ||
+		    (result == GTA4L_EMMC_ERR_CMD_INDEX) ||
+		    (result == GTA4L_EMMC_ERR_CMD_OTHER)) {
+			return GTA4L_EMMC_ERR_NO_CMD23;
+		}
+		return result;
+	}
+	if ((response[0] & GTA4L_EMMC_R1_ERROR_MASK) != 0) {
+		host->card_status = response[0];
+		gta4l_emmc_recover_after_error(host);
+		return GTA4L_EMMC_ERR_NO_CMD23;
+	}
+	result = gta4l_emmc_write_data(host, GTA4L_EMMC_CMD25, lba,
+	    GTA4L_EMMC_CMD_RESP_SHORT | GTA4L_EMMC_CMD_CRC |
+	    GTA4L_EMMC_CMD_INDEX, buffer, length, blocks, response);
+	if (result != GTA4L_EMMC_OK) {
+		gta4l_emmc_recover_after_error(host);
+		return result;
+	}
+	if ((response[0] & GTA4L_EMMC_R1_ERROR_MASK) != 0) {
+		host->card_status = response[0];
 		gta4l_emmc_recover_after_error(host);
 		return GTA4L_EMMC_ERR_CARD_STATUS;
 	}
@@ -3043,7 +3114,7 @@ gta4l_emmc_bus_test_common(struct gta4l_emmc_host *host, uint32_t bits,
 
 	rc = gta4l_emmc_write_data(host, GTA4L_EMMC_CMD19, 0,
 	    GTA4L_EMMC_CMD_RESP_SHORT | GTA4L_EMMC_CMD_CRC |
-	    GTA4L_EMMC_CMD_INDEX, pattern, length, response);
+	    GTA4L_EMMC_CMD_INDEX, pattern, length, 1, response);
 	if (result != 0) {
 		result->write_result = rc;
 	}
@@ -3462,7 +3533,7 @@ gta4l_emmc_bus_test_reset_common(struct gta4l_emmc_host *host, uint32_t bits,
 
 	rc = gta4l_emmc_write_data(host, GTA4L_EMMC_CMD19, 0,
 	    GTA4L_EMMC_CMD_RESP_SHORT | GTA4L_EMMC_CMD_CRC |
-	    GTA4L_EMMC_CMD_INDEX, pattern, length, response);
+	    GTA4L_EMMC_CMD_INDEX, pattern, length, 1, response);
 	if (result != 0) {
 		result->write_result = rc;
 		/* The terminal sample belongs to the first failure, which the

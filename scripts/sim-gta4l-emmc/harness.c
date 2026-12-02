@@ -212,6 +212,15 @@ struct sim {
 	uint32_t write_lba;
 	uint32_t write_words;
 	uint8_t write_sector[GTA4L_EMMC_BLOCK_BYTES];
+	/* CMD23 + CMD25 multi-block write model. SET_BLOCK_COUNT is remembered
+	 * and CMD25 fills that many blocks through the buffer port. */
+	int cmd23_error;
+	uint32_t cmd23_count;
+	uint32_t cmd25_count;
+	uint32_t write_multi_blocks;
+	uint32_t write_multi_words;
+	uint8_t write_multi[GTA4L_EMMC_MAX_MULTI_BLOCKS *
+	    GTA4L_EMMC_BLOCK_BYTES];
 	/* Multi-block CMD18/CMD12 model. The data phase runs until the
 	 * configured block count has been drained, then the stop is required
 	 * to release the modeled DAT line. */
@@ -1355,6 +1364,22 @@ sim_command_ok(struct sim *sim, uint32_t index, uint32_t argument,
 		    block_count_en && sim->block_size ==
 		    GTA4L_EMMC_BLOCK_BYTES && sim->block_count == 1u &&
 		    argument < sim->sector_count;
+	case GTA4L_EMMC_CMD23:
+		return response_type == 2u && data == 0 &&
+		    checks == (SIM_CMD_CRC | SIM_CMD_INDEX) &&
+		    argument >= 1u &&
+		    argument <= GTA4L_EMMC_MAX_MULTI_BLOCKS;
+	case GTA4L_EMMC_CMD25:
+		return response_type == 2u && data != 0 && !read && multi &&
+		    checks == (SIM_CMD_CRC | SIM_CMD_INDEX) &&
+		    block_count_en && sim->block_size ==
+		    GTA4L_EMMC_BLOCK_BYTES &&
+		    sim->block_count > 1u &&
+		    sim->block_count <= GTA4L_EMMC_MAX_MULTI_BLOCKS &&
+		    argument < sim->sector_count &&
+		    ((uint64_t)argument + sim->block_count) <=
+		    (uint64_t)sim->sector_count &&
+		    sim->cmd23_count == sim->block_count;
 	case GTA4L_EMMC_CMD7:
 		return response_type == 3u && data == 0 &&
 		    checks == (SIM_CMD_CRC | SIM_CMD_INDEX) &&
@@ -1886,6 +1911,39 @@ sim_command(struct sim *sim, uint16_t command)
 		memset(sim->write_sector, 0, sizeof(sim->write_sector));
 		sim->normal_int |= SIM_INT_BWR;
 		break;
+	case GTA4L_EMMC_CMD23:
+		sim->cmd23_count = argument;
+		sim->normal_int |= GTA4L_EMMC_INT_CC;
+		if (sim->cmd23_error != 0) {
+			response |= 0x00000080u;
+		}
+		sim_set_response(sim, &response, 1);
+		break;
+	case GTA4L_EMMC_CMD25:
+		sim->cmd25_count++;
+		sim->normal_int |= GTA4L_EMMC_INT_CC;
+		if (sim->write_response_error != 0) {
+			response |= 0x00000080u;
+		}
+		sim_set_response(sim, &response, 1);
+		if (sim->write_data_crc != 0) {
+			sim->error_int |= GTA4L_EMMC_INT_ERR_DATA_CRC;
+			if (sim->write_latch_inhibit != 0) {
+				sim->cmd_inhibit = 1;
+				sim->bus_test_dat_inhibit = 1;
+			}
+			break;
+		}
+		if (sim->write_data_timeout != 0) {
+			break;
+		}
+		sim->write_lba = argument;
+		sim->write_multi_blocks = sim->block_count;
+		sim->write_multi_words = 0;
+		sim->write_active = 1;
+		memset(sim->write_multi, 0, sizeof(sim->write_multi));
+		sim->normal_int |= SIM_INT_BWR;
+		break;
 	case SIM_CMD14: {
 		uint32_t length = sim->bus_test_size;
 		uint32_t words = length / 4u;
@@ -2311,6 +2369,34 @@ sim_write32(void *context, uint32_t space, uint32_t offset, uint32_t value)
 				sim->write_words++;
 				if (sim->write_words ==
 				    (GTA4L_EMMC_BLOCK_BYTES / 4u)) {
+					sim->write_active = 0;
+					sim->normal_int &=
+					    (uint16_t)~SIM_INT_BWR;
+					if (sim->write_no_tc == 0) {
+						sim->normal_int |=
+						    GTA4L_EMMC_INT_TC;
+					}
+				}
+			}
+			if ((sim->write_active != 0) &&
+			    (sim->last_cmd == GTA4L_EMMC_CMD25) &&
+			    (sim->write_multi_words <
+			    (sim->write_multi_blocks *
+			    (GTA4L_EMMC_BLOCK_BYTES / 4u)))) {
+				uint32_t slot = sim->write_multi_words;
+
+				sim->write_multi[slot * 4u] =
+				    (uint8_t)(value & 0xFFu);
+				sim->write_multi[slot * 4u + 1u] =
+				    (uint8_t)((value >> 8) & 0xFFu);
+				sim->write_multi[slot * 4u + 2u] =
+				    (uint8_t)((value >> 16) & 0xFFu);
+				sim->write_multi[slot * 4u + 3u] =
+				    (uint8_t)((value >> 24) & 0xFFu);
+				sim->write_multi_words++;
+				if (sim->write_multi_words ==
+				    (sim->write_multi_blocks *
+				    (GTA4L_EMMC_BLOCK_BYTES / 4u))) {
 					sim->write_active = 0;
 					sim->normal_int &=
 					    (uint16_t)~SIM_INT_BWR;
@@ -3578,6 +3664,52 @@ main(int argc, char **argv)
 		} else {
 			check(result == GTA4L_EMMC_ERR_ARG,
 			    "out-of-range CMD24 was not refused");
+		}
+		if (failures != 0) {
+			return 1;
+		}
+		printf("PASS %s\n", scenario);
+		return 0;
+	}
+
+	if (scenario_is(scenario, "write-multi-success") ||
+	    scenario_is(scenario, "write-multi-no-cmd23") ||
+	    scenario_is(scenario, "write-multi-crc")) {
+		uint8_t multi[GTA4L_EMMC_MAX_MULTI_BLOCKS *
+		    GTA4L_EMMC_BLOCK_BYTES];
+		uint32_t lba = 0x200u;
+		uint32_t blocks = GTA4L_EMMC_MAX_MULTI_BLOCKS;
+		uint32_t i;
+
+		for (i = 0; i < sizeof(multi); i++) {
+			multi[i] = (uint8_t)(i * 7u + 3u);
+		}
+		if (scenario_is(scenario, "write-multi-no-cmd23")) {
+			sim.cmd23_error = 1;
+		} else if (scenario_is(scenario, "write-multi-crc")) {
+			sim.write_data_crc = 1;
+		}
+		result = gta4l_emmc_write_blocks(&host, lba, blocks, multi);
+		if (scenario_is(scenario, "write-multi-success")) {
+			check(result == GTA4L_EMMC_OK, "CMD25 write failed");
+			check(sim.cmd23_count == blocks,
+			    "CMD23 count mismatch");
+			check(sim.cmd25_count == 1u, "CMD25 count mismatch");
+			check(sim.write_multi_blocks == blocks,
+			    "CMD25 block count mismatch");
+			check(memcmp(sim.write_multi, multi,
+			    sizeof(multi)) == 0, "CMD25 data mismatch");
+			check(sim.last_cmd == GTA4L_EMMC_CMD13,
+			    "CMD25 was not followed by the ready check");
+		} else if (scenario_is(scenario,
+		    "write-multi-no-cmd23")) {
+			check(result == GTA4L_EMMC_ERR_NO_CMD23,
+			    "CMD23 refusal was not reported");
+			check(sim.cmd25_count == 0u,
+			    "CMD23 refusal still sent CMD25");
+		} else {
+			check(result == GTA4L_EMMC_ERR_DATA_CRC,
+			    "CMD25 data CRC was not reported");
 		}
 		if (failures != 0) {
 			return 1;

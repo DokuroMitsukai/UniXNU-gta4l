@@ -43,6 +43,9 @@ SCENARIOS = [
     'write-sector-recover-crc',
     'write-sector-never-ready',
     'write-sector-out-of-range',
+    'write-multi-success',
+    'write-multi-no-cmd23',
+    'write-multi-crc',
     'read-without-init',
     'read-data-timeout',
     'read-data-crc',
@@ -294,7 +297,6 @@ FORBIDDEN_CORE = [
     'panic(',
     'printf(',
     'kprintf(',
-    'GTA4L_EMMC_CMD25',
     'CQE',
     'cqhci',
     'ICE_CORE',
@@ -339,6 +341,13 @@ def check_source() -> None:
     for token in FORBIDDEN_CORE:
         assert token not in core, f'forbidden core token: {token}'
 
+    # Multi-block writes exist only behind the opt-in store; the default block
+    # device still publishes no write path. CMD23+CMD25 must stay paired and
+    # bounded to one 4 KiB page slot.
+    assert 'gta4l_emmc_write_blocks' in core
+    assert 'GTA4L_EMMC_CMD23' in core and 'GTA4L_EMMC_CMD25' in core
+    assert 'GTA4L_EMMC_TM_MULTI' in core
+    assert 'GTA4L_EMMC_MAX_MULTI_BLOCKS' in header
     assert 'gta4l_emmc_read_data' in core
     assert 'gta4l_emmc_wait8(' in core, 'byte-width reset poll missing'
     assert re.search(

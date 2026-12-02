@@ -63,6 +63,7 @@ The `emmc-block-3-root-data` personality adds:
 | `gta4l-emmc-stats=SECONDS` | Sample store, CMD24, controller-gate and RamBlock-lock counters every interval, then panic with a 16-line ring after SECONDS |
 | `gta4l-emmc-stats-interval=SECONDS` | Sampling interval for the above, default 30 |
 | `gta4l-store-cut=1\|2\|3` | Diagnostic stop after a page-slot write (1), after the first record-sector write (2), or before the second record copy of a first-ever page (3) |
+| `gta4l-store-verify=1` | Read every 4 KiB CMD23+CMD25 page slot back and compare it before its record commit; a mismatch latches all writes closed |
 | `gta4l-emmc-scratch=1` | Retired. The legacy scratch LBA lies inside the 6 GiB store; the argument is logged and ignored |
 
 `board.toml` keeps `gta4l-touch-hid=0` in the release argument list; the HID

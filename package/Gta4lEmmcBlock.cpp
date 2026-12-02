@@ -276,7 +276,7 @@ gta4l_stats_run(void)
 			    sizeof(g_stats_text) - used,
 			    "t=%llu rr=%llu rw=%llu rb=%llu wb=%llu "
 			    "sr=%llu sb=%llu sw=%llu wbk=%llu "
-			    "c24=%llu cus=%llu cmx=%llu "
+			    "cw=%llu cus=%llu cmx=%llu "
 			    "gw=%llu gh=%llu gmx=%llu "
 			    "lw=%llu lh=%llu lmx=%llu op=%llu\n",
 			    (unsigned long long)l->t,
@@ -1072,6 +1072,7 @@ public:
 #endif
 
 	unsigned storeMode(void);
+	unsigned storeVerify(void);
 	int storeOpen(uint64_t blocks, uint64_t *firstLba,
 	    const char **why);
 	int storeRead(uint64_t relativeBlock, uint32_t blocks,
@@ -1320,10 +1321,12 @@ private:
 	IOLock *gate = nullptr;
 	IOLock *reportLock = nullptr;
 	int32_t storeModeValue = -1;
+	int32_t storeVerifyValue = -1;
 	uint32_t storeArmed = 0;
 	uint32_t storeCacheCtrl = 0xffffffffu;
 	uint32_t storeCacheSize = 0xffffffffu;
 	bool storeWriteFailed = false;
+	bool storeMultiWrite = true;
 	struct gta4l_emmc_store_plan storePlan = {};
 	struct gta4l_emmc_platform platform;
 	struct gta4l_emmc_host host;
@@ -12388,6 +12391,25 @@ Gta4lEmmcBlock::storeMode(void)
 	return (unsigned)value;
 }
 
+/* First CMD23+CMD25 qualification: read the 4 KiB slot back and compare it
+ * before the commit record is written. Off by default; a failed compare
+ * stops all writes, and the old slot stays the committed one. */
+unsigned
+Gta4lEmmcBlock::storeVerify(void)
+{
+	uint32_t value = 0;
+
+	if (storeVerifyValue >= 0) {
+		return (unsigned)storeVerifyValue;
+	}
+	if (!PE_parse_boot_argn("gta4l-store-verify", &value,
+	    sizeof(value))) {
+		value = 0u;
+	}
+	storeVerifyValue = (int32_t)(value != 0u);
+	return (unsigned)storeVerifyValue;
+}
+
 int
 Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
     const char **why)
@@ -12591,6 +12613,7 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	}
 	storeArmed = ramMode;
 	storeWriteFailed = false;
+	storeMultiWrite = true;
 	*firstLba = storePlan.first_lba;
 	IOLog("GTA4L-EMMC STORE: mode=%u ram=%u open=1 blocks=%llu lba=%llu "
 	    "cache=%u/%u\n", mode, ramMode, (unsigned long long)blocks,
@@ -12720,6 +12743,8 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 		 * commits, so store calls from two Data requests can interleave. */
 		uint64_t t0 = gta4l_stats_now_us();
 		uint64_t t1;
+		uint64_t blockLba;
+		int rc;
 
 		IOLockLock(gate);
 		t1 = gta4l_stats_now_us();
@@ -12729,33 +12754,108 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 			IOLockUnlock(gate);
 			return 0;
 		}
+		blockLba = first + (uint64_t)index *
+		    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK;
+		if (blockLba > 0xFFFFFFFFull) {
+			storeWriteFailed = true;
+			IOLog("GTA4L-EMMC STORE: media write failed at "
+			    "lba %llu; writes disabled\n",
+			    (unsigned long long)blockLba);
+			gta4l_stats_hold(t1);
+			IOLockUnlock(gate);
+			return 0;
+		}
+		if (gta4l_emmc_store_sector(&storePlan, blockLba,
+		    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK, storeArmed,
+		    &reason) == 0) {
+			storeWriteFailed = true;
+			IOLog("GTA4L-EMMC STORE: sector bound failed at "
+			    "lba %llu; writes disabled\n",
+			    (unsigned long long)blockLba);
+			gta4l_stats_hold(t1);
+			IOLockUnlock(gate);
+			return 0;
+		}
+		if (storeMultiWrite) {
+			/* One CMD23 + CMD25 for the whole 4 KiB slot instead of
+			 * eight CMD24s. Record sectors stay single-sector. */
+			uint64_t w0 = gta4l_stats_now_us();
+			uint64_t w1;
+
+			rc = gta4l_emmc_write_blocks(&host,
+			    (uint32_t)blockLba,
+			    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK,
+			    bytes + (uint64_t)index *
+			    GTA4L_EMMC_STORE_BLOCK_BYTES);
+			w1 = gta4l_stats_now_us();
+			if (rc == GTA4L_EMMC_ERR_NO_CMD23) {
+				/* The card refused SET_BLOCK_COUNT and no data
+				 * was sent; retry this slot with CMD24. */
+				storeMultiWrite = false;
+				IOLog("GTA4L-EMMC STORE: CMD23 refused; "
+				    "using CMD24\n");
+			} else if (rc != GTA4L_EMMC_OK) {
+				storeWriteFailed = true;
+				IOLog("GTA4L-EMMC STORE: multi-block write "
+				    "failed at lba %llu; writes disabled\n",
+				    (unsigned long long)blockLba);
+				gta4l_stats_hold(t1);
+				IOLockUnlock(gate);
+				return 0;
+			} else {
+				if (storeVerify() != 0u) {
+					uint8_t check[
+					    GTA4L_EMMC_STORE_SECTOR_BYTES];
+					int verifyError = 0;
+
+					/* Qualify CMD25 before its record can be
+					 * committed: a failed or misplaced slot
+					 * must keep the old committed slot. */
+					for (sector = 0u;
+					    sector <
+					    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK;
+					    sector++) {
+						rc = gta4l_emmc_read_block(&host,
+						    blockLba + sector, check);
+						if ((rc != GTA4L_EMMC_OK) ||
+						    (memcmp(check,
+						    bytes + (uint64_t)index *
+						    GTA4L_EMMC_STORE_BLOCK_BYTES +
+						    sector *
+						    GTA4L_EMMC_STORE_SECTOR_BYTES,
+						    GTA4L_EMMC_STORE_SECTOR_BYTES)
+						    != 0)) {
+							verifyError = 1;
+							break;
+						}
+					}
+					if (verifyError != 0) {
+						storeWriteFailed = true;
+						IOLog("GTA4L-EMMC STORE: "
+						    "multi-block verify failed at "
+						    "lba %llu; writes disabled\n",
+						    (unsigned long long)
+						    blockLba);
+						gta4l_stats_hold(t1);
+						IOLockUnlock(gate);
+						return 0;
+					}
+				}
+				gta4l_stats_add(&g_stats_c24_count, 1u);
+				gta4l_stats_add(&g_stats_c24_us, w1 - w0);
+				gta4l_stats_max(&g_stats_c24_max_us,
+				    w1 - w0);
+				gta4l_stats_hold(t1);
+				IOLockUnlock(gate);
+				continue;
+			}
+		}
 		for (sector = 0u;
 		    sector < GTA4L_EMMC_STORE_SECTORS_PER_BLOCK; sector++) {
 			uint64_t w0;
 			uint64_t w1;
-			int rc;
 
-			lba = first + (uint64_t)index *
-			    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK + sector;
-			if (lba > 0xFFFFFFFFull) {
-				storeWriteFailed = true;
-				IOLog("GTA4L-EMMC STORE: media write failed at "
-				    "lba %llu; writes disabled\n",
-				    (unsigned long long)lba);
-				gta4l_stats_hold(t1);
-				IOLockUnlock(gate);
-				return 0;
-			}
-			if (gta4l_emmc_store_sector(&storePlan, lba, 1u,
-			    storeArmed, &reason) == 0) {
-				storeWriteFailed = true;
-				IOLog("GTA4L-EMMC STORE: sector bound failed at "
-				    "lba %llu; writes disabled\n",
-				    (unsigned long long)lba);
-				gta4l_stats_hold(t1);
-				IOLockUnlock(gate);
-				return 0;
-			}
+			lba = blockLba + sector;
 			w0 = gta4l_stats_now_us();
 			rc = gta4l_emmc_write_sector(&host, (uint32_t)lba,
 			    bytes + (uint64_t)index *
