@@ -779,6 +779,27 @@ freeze are both verified.** p2d's earlier +58,199 delta remains unexplained
 by its own counters; it may have included a longer post-panic window or a
 second boot between audits, so it is not used as latch evidence.
 
+### DDR52
+
+Board `1545766` adds DDR52 on the qualified HS 8-bit 50 MHz path. The card
+switches to `BUS_WIDTH=6` while the host still sends SDR at 50 MHz, then
+`HOST_CONTROL2` selects `UHS_DDR50` and the RCG moves to 100 MHz; the
+controller sends 50 MHz to the card on both edges (100 MT/s). The first data
+after the switch is the EXT_CSD readback, because the card already drives DDR;
+HOST_CONTROL2 must change before it. Any command, timing, clock or readback
+failure reverts to 50 MHz SDR 8-bit (clear HOST_CONTROL2, 50 MHz, CMD6
+`BUS_WIDTH=2`, verified readback). A failed revert panics instead of
+continuing on an unknown bus. The stats header prints `bw=` (EXT_CSD[183]) and
+`ddr=` (HOST_CONTROL2 UHS bits); `hs=` stays 1 in both modes.
+
+Image `p3a` (`b5fff8ba`, payload `e9326f99`, kernel `cc00ed0d`, p69
+`028f3970`) is flashed with full readback and 100% battery, 29/29 preflight,
+ABI 190/181. It enables `gta4l-store-verify=1` for this first DDR boot so
+every 4 KiB slot write is read back and compared before its record commits;
+a failed compare latches the store closed. Boot pending. Expected header on
+success: `hs=1 bw=6 ddr=1 clk=100000000`; on a clean fallback: `bw=2 ddr=0
+clk=50000000` and no data-path change.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
