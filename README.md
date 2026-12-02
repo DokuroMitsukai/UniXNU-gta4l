@@ -45,6 +45,12 @@ Keep the checkouts side by side:
 
 ## Build
 
+Linux x86_64 is the build host. The kernel, firmware, payload, boot image,
+QEMU audits, preflight and host tests all run on Linux, and building from an
+already qualified Data seed needs no macOS. macOS is still needed to create
+or modify the APFS Data seed itself; `docs/building.md` section 6 covers that
+gap.
+
 From `UniXNU/`, with Python 3.11 or later as `python3`:
 
 ```sh
@@ -60,7 +66,8 @@ The kernel needs board inputs that no repository can carry (the storage-ABI
 audit, signed VerifiedRoot windows and the touch firmware), and the on-device
 image needs per-installation inputs (unique chip ID, trust cache, Data seed).
 [docs/building.md](docs/building.md) lists each one with the command that
-produces it, the kernel bootstrap order, the image recipe and the host tests.
+produces it, which inputs a fresh Linux checkout must stage, the kernel
+bootstrap order, the image recipe and the host tests.
 
 `scripts/package.sh` is the verbatim UniXNU template. Its default 192 MiB
 payload makes the release boot image larger than the 100,663,296-byte BOOT
