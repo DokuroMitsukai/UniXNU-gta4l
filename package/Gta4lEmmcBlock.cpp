@@ -133,6 +133,8 @@ static volatile uint64_t g_stats_gate_wait_us, g_stats_gate_hold_us;
 static volatile uint64_t g_stats_gate_hold_max_us;
 static volatile uint64_t g_stats_c24_count, g_stats_c24_us, g_stats_c24_max_us;
 static volatile uint64_t g_stats_open_us;
+static volatile uint32_t g_store_device_type, g_store_wr_rel_param;
+static volatile uint32_t g_store_wr_rel_set, g_store_rel_wr_sec_c;
 static uint32_t g_stats_deadline_s, g_stats_interval_s;
 static uint32_t g_stats_started __attribute__((unused));
 static uint32_t g_stats_armed __attribute__((unused));
@@ -263,11 +265,26 @@ gta4l_stats_run(void)
 	{
 		uint32_t i;
 		size_t used = 0u;
+		uint64_t hz = gta4l_emmc_platform_counter_hz();
+		uint64_t verifyCalls = __atomic_load_n(
+		    &gta4l_emmc_verify_calls, __ATOMIC_RELAXED);
+		uint64_t verifySpans = __atomic_load_n(
+		    &gta4l_emmc_verify_spans, __ATOMIC_RELAXED);
+		uint64_t verifyTicks = __atomic_load_n(
+		    &gta4l_emmc_verify_io_ticks, __ATOMIC_RELAXED);
+		uint64_t verifyMs = (hz != 0u) ?
+		    (verifyTicks * 1000u) / hz : 0u;
 
 		used += (size_t)snprintf(g_stats_text + used,
 		    sizeof(g_stats_text) - used,
-		    "GTA4L-EMMC-STATS n=%u interval=%us\n", g_stats_count,
-		    g_stats_interval_s);
+		    "GTA4L-EMMC-STATS n=%u interval=%us dt=%u wrp=%u wrs=%u "
+		    "rws=%u vr=%llu vs=%llu vi=%llu\n", g_stats_count,
+		    g_stats_interval_s, g_store_device_type,
+		    g_store_wr_rel_param, g_store_wr_rel_set,
+		    g_store_rel_wr_sec_c,
+		    (unsigned long long)verifyCalls,
+		    (unsigned long long)verifySpans,
+		    (unsigned long long)verifyMs);
 		for (i = 0u; (i < g_stats_count) && (used < sizeof(g_stats_text));
 		    i++) {
 			const struct gta4l_stats_line *l = &g_stats_ring[i];
@@ -12514,6 +12531,10 @@ Gta4lEmmcBlock::storeOpen(uint64_t blocks, uint64_t *firstLba,
 	    ((uint32_t)ext_csd[250] << 8) |
 	    ((uint32_t)ext_csd[251] << 16) |
 	    ((uint32_t)ext_csd[252] << 24);
+	g_store_device_type = ext_csd[GTA4L_EMMC_EXT_CSD_DEVICE_TYPE_OFF];
+	g_store_wr_rel_param = ext_csd[GTA4L_EMMC_EXT_CSD_WR_REL_PARAM_OFF];
+	g_store_wr_rel_set = ext_csd[GTA4L_EMMC_EXT_CSD_WR_REL_SET_OFF];
+	g_store_rel_wr_sec_c = ext_csd[GTA4L_EMMC_EXT_CSD_REL_WR_SEC_C_OFF];
 	IOLog("GTA4L-EMMC STORE: ext_csd device_type=%u wr_rel_param=%u "
 	    "wr_rel_set=%u rel_wr_sec_c=%u\n",
 	    ext_csd[GTA4L_EMMC_EXT_CSD_DEVICE_TYPE_OFF],
