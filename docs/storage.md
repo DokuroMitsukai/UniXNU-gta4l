@@ -1017,10 +1017,24 @@ fix (`57b359f`): the latch closes before the final sample, the controller
 gate is drained, and the header reports `rk` (successful record CMD24s) and
 `lk` (drain success). It passed 29/29 preflight against the exact-kernel
 audit `storage-abi-p6-final` (190/181) and was written once to BOOT with full
-readback at 99% battery; the protected regions and both vroots matched. Not
-booted. Expected on the boot: `hs=1 bw=6 ddr=1 clk=100000000`, `dw` equal to
-the slot writes, `dx=0`, `lk=1`, and `rk` equal to the audit advance plus the
-new-page count.
+readback at 99% battery; the protected regions and both vroots matched.
+
+The p6 boot reached the lock screen at **3:42** with the wallpaper at 4:01.
+The `t=300` header read `hs=1 bw=6 ddr=1 clk=100000000 pm=3 ps=2 at=27460
+ow=27462 aw=51 dw=30210 dx=0 rk=30222 lk=1`; `wbk` rose from 23,822 at
+`t=240` to 30,210 at `t=300`. `dw=wbk=30210`: every 4 KiB slot used ADMA2 at
+DDR, none failed, and every verify readback matched. `cw` was 60,432, so
+`cw − wbk = 30,222 = rk`; `rk − wbk = 12` predicted 12 new pages.
+
+The read-only TWRP audit (95% battery) found **364,637 pages (+12)**, all with
+two valid records, 0 single-copy, 0 bad CRCs, 0 regressed or missing, and
+**+30,210 advances (693,783 cumulative)**. The record check was exact:
+**30,210 + 12 = 30,222 = `rk`**. Record SHA-256 `68cb7d38`; canary page 9
+sequence 2 slot 1 and its seed-derived content matched, and the store header,
+both GPT copies, BOOT and its tail, RECOVERY, EFS, sec_efs, the manifest, both
+vroots and the full padded SHNGROOT were unchanged. This qualifies DDR52
+reads with ADMA2 writes and store verify on, and validates the stats freeze;
+it is one boot, not a failure-rate or power-loss qualification.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
