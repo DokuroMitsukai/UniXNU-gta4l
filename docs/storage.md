@@ -1060,9 +1060,43 @@ histogram at 1, 10 and 100 ms) and the board q1 row under
 `gta4l-emmc-stats-q1=1`. DDR52 + ADMA, `gta4l-store-verify=0`, 10x30 s ring.
 It passed 29/29 preflight against the exact-kernel audit
 `storage-abi-q1-final` (190/181) and was written once to BOOT with full
-readback at 98% battery; the protected regions and both vroots matched. Not
-booted. The q1 boot is a measurement, not a daily image; the stats panic
-lands at `t=300`, about 5.5 min after power-on.
+readback at 98% battery; the protected regions and both vroots matched. The
+q1 boot is a measurement, not a daily image; the stats panic lands at
+`t=300`, about 5.5 min after power-on.
+
+The first q1 boot froze on the home screen with no stats text; the clock
+stopped, which is the panic display freeze. Its read-only audit found
+365,057 pages (+23), all with two valid records, 0 single-copy, 0 bad CRCs,
+0 regressed or missing, and +30,432 advances (770,155 cumulative); record
+SHA-256 `e1766a3d`; canary and protected regions unchanged. The count is the
+size of one 300 s ring, so the freeze fired on schedule and only the panic
+text failed to draw. The second q1 boot, also on the home screen, drew it.
+The missing text is an intermittent panic-display fault, not a store fault.
+
+The second q1 header read `hs=1 bw=6 ddr=1 clk=100000000 pm=3 ps=2 at=27869
+ow=27874 aw=51 dw=23349 dx=0 rk=23361 lk=1 q1=1`. The read/write Data-lock
+rows (cumulative; waits in us; `h1`/`h10`/`h100` are exclusive bins of read
+acquisitions that waited 1-10 ms, 10-100 ms and at least 100 ms):
+
+| t | wbk | read wait `lwr` | write wait `lww` | `lmr` | `lmw` | reads `nr` | h1 | h10 | h100 |
+|---|---|---|---|---|---|---|---|---|---|
+| 90 | 1 | 0.04 s | 0 | 6 ms | 0 | 220 | 3 | 0 | 0 |
+| 120 | 1,217 | 2.0 s | 0.19 s | 893 ms | 57 ms | 2,721 | 32 | 5 | 3 |
+| 150 | 3,878 | 18.9 s | 1.53 s | 1,763 ms | 223 ms | 11,022 | 521 | 114 | 34 |
+| 180 | 8,630 | 25.7 s | 3.13 s | 1,763 ms | 223 ms | 14,076 | 806 | 233 | 50 |
+| 210 | 18,868 | 34.8 s | 7.42 s | 1,763 ms | 489 ms | 15,392 | 972 | 291 | 68 |
+| 240 | 22,493 | 38.2 s | 7.76 s | 1,763 ms | 489 ms | 15,657 | 1,000 | 297 | 73 |
+| 300 | 23,349 | 38.2 s | 7.77 s | 1,763 ms | 489 ms | 16,514 | 1,005 | 297 | 73 |
+
+Reads waited 38.2 s in total against 7.8 s for writes. 73 reads waited at
+least 100 ms and the longest waited 1.76 s, which is long enough to freeze the
+UI. Almost all of it fell between `t=120` and `t=240`, the write burst; from
+`t=240` to `t=300` read waits grew by only 15 ms. This confirms that Data
+reads queue behind the write burst on the RamBlock lock. The longest read
+wait is far above the longest single lock hold seen before (97 ms on p6),
+which points to readers losing the lock repeatedly to a writer that re-takes
+it between page commits (the P3 yield loop), not to one long hold. That
+handoff cause is an inference; the counters do not show lock order.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
