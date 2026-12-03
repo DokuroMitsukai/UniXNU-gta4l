@@ -144,6 +144,12 @@ static volatile uint32_t g_store_ddr;
 static volatile uint32_t g_store_ddr_test;
 static volatile uint64_t g_store_clock_hz;
 static volatile uint32_t g_store_wr_rel_set, g_store_rel_wr_sec_c;
+/* The store handshake crosses threads: RamBlock asks for the persistent
+ * mode before the eMMC driver finishes publishing the verified windows.
+ * These stamps show whether the open had to wait for the owner. */
+static volatile uint32_t g_store_mode_reported;
+static volatile uint64_t g_store_owner_us, g_store_open_call_us;
+static volatile uint64_t g_store_open_wait_us;
 static uint32_t g_stats_deadline_s, g_stats_interval_s;
 static uint32_t g_stats_started __attribute__((unused));
 static uint32_t g_stats_armed __attribute__((unused));
@@ -156,6 +162,7 @@ extern volatile uint64_t native_ram_block_write_bytes;
 extern volatile uint64_t native_ram_block_lock_wait_ns;
 extern volatile uint64_t native_ram_block_lock_hold_ns;
 extern volatile uint64_t native_ram_block_lock_hold_max_ns;
+extern volatile uint32_t native_data_persist_state;
 #ifdef GTA4L_EMMC_BLOCK_HOST_TEST
 /* The host harness does not link RamBlock; the counters stay zero. */
 volatile uint64_t native_ram_block_reads;
@@ -165,6 +172,7 @@ volatile uint64_t native_ram_block_write_bytes;
 volatile uint64_t native_ram_block_lock_wait_ns;
 volatile uint64_t native_ram_block_lock_hold_ns;
 volatile uint64_t native_ram_block_lock_hold_max_ns;
+volatile uint32_t native_data_persist_state;
 #endif
 }
 
@@ -288,7 +296,7 @@ gta4l_stats_run(void)
 		    sizeof(g_stats_text) - used,
 		    "GTA4L-EMMC-STATS n=%u interval=%us dt=%u wrp=%u wrs=%u "
 		    "rws=%u hs=%u bw=%u ddr=%u ddrt=%u clk=%llu vr=%llu "
-		    "vs=%llu vi=%llu\n",
+		    "vs=%llu vi=%llu pm=%u ps=%u ow=%llu at=%llu aw=%llu\n",
 		    g_stats_count, g_stats_interval_s, g_store_device_type,
 		    g_store_wr_rel_param, g_store_wr_rel_set,
 		    g_store_rel_wr_sec_c, g_store_hs_timing,
@@ -296,7 +304,15 @@ gta4l_stats_run(void)
 		    (unsigned long long)g_store_clock_hz,
 		    (unsigned long long)verifyCalls,
 		    (unsigned long long)verifySpans,
-		    (unsigned long long)verifyMs);
+		    (unsigned long long)verifyMs,
+		    g_store_mode_reported,
+		    __atomic_load_n(&native_data_persist_state, __ATOMIC_RELAXED),
+		    (unsigned long long)(__atomic_load_n(&g_store_owner_us,
+		    __ATOMIC_RELAXED) / 1000u),
+		    (unsigned long long)(__atomic_load_n(&g_store_open_call_us,
+		    __ATOMIC_RELAXED) / 1000u),
+		    (unsigned long long)(__atomic_load_n(&g_store_open_wait_us,
+		    __ATOMIC_RELAXED) / 1000u));
 		for (i = 0u; (i < g_stats_count) && (used < sizeof(g_stats_text));
 		    i++) {
 			const struct gta4l_stats_line *l = &g_stats_ring[i];
@@ -12452,6 +12468,8 @@ done:
 #endif
 #if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
 		gta4l_store_owner = this;
+		__atomic_store_n(&g_store_owner_us, gta4l_stats_now_us(),
+		    __ATOMIC_RELAXED);
 #endif
 		return false;
 	}
@@ -13537,11 +13555,53 @@ done:
 #endif /* 0 */
 }
 
+/* The kernel can reach the Data mount before runWindows() has published the
+ * verified windows and registered the owner. Persistence was requested, so
+ * wait for the owner rather than behaving as if the store were absent; a
+ * timeout refuses the mount instead of publishing a volatile Data volume. */
+#define GTA4L_EMMC_STORE_OWNER_WAIT_MS 60000u
+#define GTA4L_EMMC_STORE_OWNER_POLL_MS 50u
+
+static bool
+gta4l_store_owner_wait(uint32_t *waitedMs)
+{
+	uint32_t waited = 0u;
+
+	while ((gta4l_store_owner == nullptr) &&
+	    (waited < GTA4L_EMMC_STORE_OWNER_WAIT_MS)) {
+		IOSleep(GTA4L_EMMC_STORE_OWNER_POLL_MS);
+		waited += GTA4L_EMMC_STORE_OWNER_POLL_MS;
+#ifdef GTA4L_EMMC_BLOCK_HOST_TEST
+		if ((gta4l_store_owner == nullptr) &&
+		    (gta4l_test_store_owner_hook != nullptr)) {
+			gta4l_test_store_owner_hook();
+		}
+#endif
+	}
+	if (waitedMs != nullptr) {
+		*waitedMs = waited;
+	}
+	return (gta4l_store_owner != nullptr);
+}
+
 extern "C" unsigned
 native_ufs_store_mode(void)
 {
-	unsigned mode = (gta4l_store_owner != nullptr) ?
-	    gta4l_store_owner->storeMode() : 0u;
+	uint32_t value = 0;
+	unsigned mode;
+
+	if (gta4l_store_owner != nullptr) {
+		mode = gta4l_store_owner->storeMode();
+	} else if (PE_parse_boot_argn("gta4l-data-persist", &value,
+	    sizeof(value)) && (value <= 3u)) {
+		/* RamBlock asks before runWindows() registers the owner. Report
+		 * the requested policy so it never takes the volatile path
+		 * while persistence was asked for. */
+		mode = (unsigned)value;
+	} else {
+		mode = 0u;
+	}
+	__atomic_store_n(&g_store_mode_reported, mode, __ATOMIC_RELAXED);
 
 	/* RamBlock knows read-only (1) and read-write (2). Resume (3) uses the
 	 * read-write path only after storeOpen validated the exact header. */
@@ -13552,16 +13612,29 @@ extern "C" int
 native_ufs_store_open(uint64_t blocks, uint64_t *firstLba,
     const char **why)
 {
+	uint64_t openBegin = gta4l_stats_now_us();
+	uint32_t waitedMs = 0u;
+	Gta4lEmmcBlock *owner = nullptr;
 	int result;
 
-	if (gta4l_store_owner == nullptr) {
-		IOLog("GTA4L-EMMC STORE: open refused: no driver\n");
+	__atomic_store_n(&g_store_open_call_us, openBegin, __ATOMIC_RELAXED);
+	if (!gta4l_store_owner_wait(&waitedMs) ||
+	    ((owner = gta4l_store_owner) == nullptr)) {
+		__atomic_store_n(&g_store_open_wait_us,
+		    gta4l_stats_now_us() - openBegin, __ATOMIC_RELAXED);
+		IOLog("GTA4L-EMMC STORE: open refused: owner timeout after "
+		    "%u ms\n", waitedMs);
+		if (why != nullptr) {
+			*why = "owner timeout";
+		}
 		return 0;
 	}
-	result = gta4l_store_owner->storeOpen(blocks, firstLba, why);
+	__atomic_store_n(&g_store_open_wait_us,
+	    gta4l_stats_now_us() - openBegin, __ATOMIC_RELAXED);
+	result = owner->storeOpen(blocks, firstLba, why);
 	if (result == 0) {
 		IOLog("GTA4L-EMMC STORE: mode=%u open refused: %s\n",
-		    gta4l_store_owner->storeMode(),
+		    owner->storeMode(),
 		    ((why != nullptr) && (*why != nullptr) && (**why != 0)) ?
 		    *why : "unknown");
 	}

@@ -28,6 +28,7 @@ typedef uint64_t UInt64;
 typedef uint32_t UInt32;
 typedef uint64_t IOByteCount;
 typedef uint64_t IOPhysicalAddress;
+typedef uint64_t vm_size_t;
 
 #ifndef PAGE_SIZE
 #define PAGE_SIZE 4096u
@@ -809,6 +810,12 @@ extern gta4l_test_windows_read_fn gta4l_test_windows_read_hook;
 typedef int (*gta4l_test_windows_start_fn)(IOService *window,
     const char *label);
 extern gta4l_test_windows_start_fn gta4l_test_windows_start_hook;
+
+/* Persistent-store owner seam. Fires once per poll while the store open is
+ * waiting for the eMMC driver to publish the store owner, so a scenario can
+ * make the owner appear in the middle of the bounded wait. */
+typedef void (*gta4l_test_store_owner_fn)(void);
+extern gta4l_test_store_owner_fn gta4l_test_store_owner_hook;
 
 /* Widthhold recovery seam. The before-revert phase fires while the card is
  * still at 4-bit; the after-revert phase fires once the verified 1-bit

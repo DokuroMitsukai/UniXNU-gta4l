@@ -16059,6 +16059,83 @@ scenario_windows_write_refused(void)
 	return 0;
 }
 
+#if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
+static void
+store_owner_after_three_polls(void)
+{
+	if ((gta4l_store_owner == nullptr) && (gta4l_test.sleeps >= 3u)) {
+		gta4l_store_owner = g_self;
+		gta4l_test_store_owner_hook = 0;
+	}
+}
+
+static int
+scenario_store_owner_handshake(void)
+{
+	uint32_t waited = 0u;
+	uint64_t first = 0u;
+	const char *why = "";
+
+	gta4l_test_reset();
+	gta4l_store_owner = nullptr;
+	g_store_mode_reported = 0u;
+	g_store_open_call_us = 0u;
+	g_store_open_wait_us = 0u;
+	g_self = new Gta4lEmmcBlock();
+
+	/* Before the driver publishes the windows, the requested resume mode
+	 * must still reach RamBlock as read-write rather than look disabled. */
+	CHECK(native_ufs_store_mode() == 0u);
+	gta4l_test.boot_args = "gta4l-data-persist=3";
+	CHECK(native_ufs_store_mode() == 2u);
+	CHECK(g_store_mode_reported == 3u);
+
+	/* An owner already present costs no sleep. */
+	gta4l_store_owner = g_self;
+	CHECK(gta4l_store_owner_wait(&waited));
+	CHECK(waited == 0u);
+	CHECK(gta4l_test.sleeps == 0u);
+	gta4l_store_owner = nullptr;
+
+	/* The owner appears during the bounded wait. */
+	gta4l_test.sleeps = 0u;
+	gta4l_test_store_owner_hook = store_owner_after_three_polls;
+	CHECK(gta4l_store_owner_wait(&waited));
+	CHECK(waited == 3u * GTA4L_EMMC_STORE_OWNER_POLL_MS);
+	CHECK(gta4l_test.sleeps == 3u);
+	CHECK(gta4l_test_store_owner_hook == nullptr);
+	gta4l_store_owner = nullptr;
+
+	/* The owner never appears: the wait is bounded and refuses. */
+	gta4l_test.sleeps = 0u;
+	CHECK(!gta4l_store_owner_wait(&waited));
+	CHECK(waited == GTA4L_EMMC_STORE_OWNER_WAIT_MS);
+	CHECK(gta4l_test.sleeps ==
+	    GTA4L_EMMC_STORE_OWNER_WAIT_MS / GTA4L_EMMC_STORE_OWNER_POLL_MS);
+
+	/* The refusal is a store failure, never a volatile publish: the open
+	 * says owner timeout instead of returning success without a store. */
+	gta4l_test.sleeps = 0u;
+	CHECK(native_ufs_store_open(8u, &first, &why) == 0);
+	CHECK(strcmp(why, "owner timeout") == 0);
+	CHECK(g_store_open_wait_us != 0u);
+	CHECK(gta4l_test.sleeps ==
+	    GTA4L_EMMC_STORE_OWNER_WAIT_MS / GTA4L_EMMC_STORE_OWNER_POLL_MS);
+
+	/* An owner that appears mid-open reaches storeOpen; this object has no
+	 * live driver, so that is the reason it gives. */
+	gta4l_store_owner = nullptr;
+	gta4l_test.sleeps = 0u;
+	gta4l_test_store_owner_hook = store_owner_after_three_polls;
+	CHECK(native_ufs_store_open(8u, &first, &why) == 0);
+	CHECK(strcmp(why, "no driver") == 0);
+	CHECK(gta4l_test.sleeps == 3u);
+	CHECK(gta4l_test_store_owner_hook == nullptr);
+	gta4l_store_owner = nullptr;
+	return 0;
+}
+#endif /* XNU_NATIVE_RAM_BLOCK */
+
 static int
 scenario_windows_verify_fail_closed(void)
 {
@@ -17293,6 +17370,9 @@ static const struct scenario_entry scenarios[] = {
 	{ "windows-write-refused", scenario_windows_write_refused },
 	{ "windows-retain-balance", scenario_windows_retain_balance },
 	{ "windows-verify-fail-closed", scenario_windows_verify_fail_closed },
+#if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
+	{ "store-owner-handshake", scenario_store_owner_handshake },
+#endif
 	{ "verify-format", scenario_verify_format },
 	{ "windows-read", scenario_windows_read },
 	{ "windows-apfs", scenario_windows_apfs },

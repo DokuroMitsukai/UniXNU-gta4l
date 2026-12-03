@@ -314,7 +314,8 @@ def check_archive_imports(undefined):
             'native_ram_block_write_bytes',
             'native_ram_block_lock_wait_ns',
             'native_ram_block_lock_hold_ns',
-            'native_ram_block_lock_hold_max_ns'):
+            'native_ram_block_lock_hold_max_ns',
+            'native_data_persist_state'):
             continue
         checked.add(name.lstrip('_'))
     missing = sorted(checked - kernel_exports)

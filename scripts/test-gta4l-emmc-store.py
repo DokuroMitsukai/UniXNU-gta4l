@@ -481,6 +481,63 @@ def backend(temp):
           'backend reads EXT_CSD for the cache gate')
 
 
+def owner_handshake(temp):
+    """Run the store-owner scenario with the persistent store compiled in.
+
+    The default adapter harness does not enable XNU_NATIVE_RAM_BLOCK. This
+    build adds the real store layout code and host link stubs for controller
+    paths the scenario never reaches.
+    """
+    gcc = shutil.which('cc') or shutil.which('clang')
+    cxx = shutil.which('g++') or shutil.which('clang++')
+    if gcc is None or cxx is None:
+        print('SKIP: no host C/C++ compiler; store-owner handshake not run')
+        return
+    policy = ROOT / 'package' / 'Gta4lEmmcBlock.c'
+    core = ROOT / 'package' / 'Gta4lEmmcBlockCore.c'
+    support = SIM / 'adapter_support.cpp'
+    harness = SIM / 'adapter_harness.cpp'
+    stubs = SIM / 'store_owner_link_stubs.cpp'
+    common = ['-std=c11', '-Wall', '-Wextra', '-Werror',
+              '-DGTA4L_EMMC_BLOCK_HOST_TEST', '-I', str(ROOT / 'package')]
+    objects = []
+    for source in (policy, core, STORE):
+        target = temp / (source.stem + '-owner.o')
+        built = subprocess.run([gcc] + common + ['-c', str(source), '-o',
+                               str(target)], text=True, capture_output=True)
+        check(built.returncode == 0,
+              'store-owner compile (' + source.name + '): ' +
+              built.stderr[-300:])
+        if built.returncode != 0:
+            return
+        objects.append(str(target))
+    cxx_common = ['-std=c++17', '-Wall', '-Wextra', '-Werror',
+                  '-DGTA4L_EMMC_BLOCK_HOST_TEST',
+                  '-DXNU_NATIVE_RAM_BLOCK=1', '-DXNU_OWNER_ROOT_AUDIT=1',
+                  '-I', str(ROOT / 'package'), '-I', str(SIM)]
+    for source in (support, harness, stubs):
+        target = temp / (source.stem + '-owner.o')
+        built = subprocess.run([cxx] + cxx_common + ['-c', str(source), '-o',
+                               str(target)], text=True, capture_output=True)
+        check(built.returncode == 0,
+              'store-owner compile (' + source.name + '): ' +
+              built.stderr[-300:])
+        if built.returncode != 0:
+            return
+        objects.append(str(target))
+    binary = temp / 'store-owner-test'
+    linked = subprocess.run([cxx] + objects + ['-o', str(binary)],
+                            text=True, capture_output=True)
+    check(linked.returncode == 0,
+          'store-owner link: ' + linked.stderr[-300:])
+    if linked.returncode != 0:
+        return
+    result = subprocess.run([str(binary), 'store-owner-handshake'],
+                            text=True, capture_output=True)
+    check(result.returncode == 0,
+          'store-owner handshake: ' + result.stdout + result.stderr)
+
+
 def audit_cases(temp):
     report = {
         'manifest_version': 2,
@@ -561,12 +618,14 @@ def main():
         sweep(binary)
         mutation_cases(compiler, temp)
         backend(temp)
+        owner_handshake(temp)
         audit_cases(temp)
     if FAILURES:
         for failure in FAILURES:
             print('FAIL: ' + failure)
         return 1
-    print('PASS: store policy, boundaries, backend and layout audit')
+    print('PASS: store policy, boundaries, owner handshake, backend and '
+          'layout audit')
     return 0
 
 

@@ -825,10 +825,12 @@ Image `p3b` (`152f92ed`, payload `f3ce360a`, kernel `9350f612`, p69
 ABI 190/181, with `gta4l-store-verify=1` and DDR52 on. It reached the stats
 panic at `t=900` — so the kernel and report thread ran — but every store field
 was zero (`dt=0 wrp=0 wrs=0 rws=0 hs=0 bw=0 ddr=0 clk=0`), `sr/sw/cw/cus=0`,
-and `wb=1.09 GB` of RAM writes. The store never opened; the root path at DDR
-crawled (21.7 MB of reads in 15 minutes, no lock screen). The read-only audit
-found **545,483 advances, identical to p2f** — zero Data writes; canary and
-protected regions intact.
+and `wb=1.09 GB` of RAM writes. The store never opened, there was no lock
+screen, and the read-only audit found **545,483 advances, identical to p2f**
+— zero Data writes; canary and protected regions intact. The earlier reading
+that "the root path at DDR crawled" was wrong: p3b's verified-root counters
+show about 94.7 s for 265K calls and its RamBlock write count is the refused
+Data-write path, not eMMC throughput. p3b failed the same way as p3f, below.
 
 p3d additions: the Linux sdhci-msm DDR setup the driver lacked
 (`CORE_DDR_CONFIG` POR `0x80040873`, `CORE_DDR_CAL_EN` in
@@ -871,10 +873,42 @@ with two valid record copies, 0 bad CRCs, 0 regressed or missing, and
 and nothing was written after the sample; the canary and protected regions
 matched. Image `p3f` (`d5a43600`, payload `82d1e9b4`, kernel `ecb0c15a`, p69
 `38c9b12b`) keeps DDR active (`gta4l-emmc-ddr52=2`) with verify on; flashed
-with full readback and 94% battery, boot pending. Expected header:
-`hs=1 bw=6 ddr=1 ddrt=0 clk=100000000` (the test does not run in `=2`), with
-`sr/sw` non-zero. If the windows still crawl at DDR, this mode is not
-representative and the SDR store image stays the fallback.
+with full readback and 94% battery. Its boot reached the `t=900` stats panic
+with `hs=1 bw=6 ddr=1 ddrt=0 clk=100000000`; `ddrt=0` is expected because `=2`
+skips the bounded test. `vr=261672` and `vi≈96.5 s` (about 0.37 ms per call)
+show DDR verified-root reads working and about 2.9x faster than p3e's 1.07 ms.
+No lock screen was reported. Every store field was zero
+(`sr/sw/cw/cus=op=0`, `dt=wrp=wrs=0`); `rb=14962176` and `wb=843186176` are
+RamBlock byte counters, not verified-root bytes or persistent writes. The
+read-only audit found record SHA-256 `3c02906b`, **355,933 pages**, all with
+two valid copies, 0 bad CRCs, 0 regressed or missing, and **572,737 sequence
+advances — identical to p3e**, so this boot wrote nothing to Data. Canary and
+protected regions matched.
+
+p3f and p3b shared a startup race, not a DDR data fault. RamBlock's
+`attachStore` asks `native_ufs_store_mode()` which policy to use. That function
+returned 0 while `gta4l_store_owner` was still null, and the owner is
+registered late in `runWindows()`, after the windows are published. With mode
+0, `attachStore` skips `attachPublishes` and publishes Data without the store;
+a direct disk of this size then refuses every write with
+`kIOReturnNotReady`, which is why RamBlock counted hundreds of MB of writes
+while the eMMC store counters stayed zero. DDR makes the verified-root reads
+fast enough that the Data mount can reach `attachStore` before the owner is
+registered; at SDR the kernel was slower and the owner won the race. The mode
+RamBlock actually saw was not sampled, so this is the leading explanation
+supported by the zero store fields and the refused-write counters, not a
+direct observation.
+
+The fix reports the requested mode from the `gta4l-data-persist` boot argument
+whether or not the owner exists, and `native_ufs_store_open()` waits up to
+60 s in 50 ms steps for the owner. If it never appears, the open refuses with
+`owner timeout`, RamBlock leaves Data unpublished, and the failure is visible.
+The stats header now carries `pm=` (requested mode), `ps=` (RamBlock persist
+state), `ow=` (owner registration, ms), `at=` (first store open, ms) and `aw=`
+(owner wait, ms). This also closes a fail-open path that existed at SDR; that
+path had only been winning the race. The next diagnostic image keeps DDR
+active with `gta4l-emmc-ddr52=2` and `gta4l-store-verify=1`; a clean boot with
+`pm=3 ps=2 aw>0 sr/sw>0` qualifies the store at DDR for the first time.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
