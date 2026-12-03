@@ -166,6 +166,14 @@ SCENARIOS = [
     'adma-length',
     'adma-crc',
     'adma-arg',
+    'adma-write-success',
+    'adma-write-error',
+    'adma-write-no-tc',
+    'adma-write-length',
+    'adma-write-crc',
+    'adma-write-card-status',
+    'adma-write-no-cmd23',
+    'adma-write-arg',
     'multi-success',
     'multi-repeat',
     'multi-timing-s21',
@@ -1216,15 +1224,33 @@ def main() -> int:
              'Gta4lEmmc.c', (), 'adma-success'),
             ('adma-descriptor-address-dropped',
              '\tgta4l_emmc_write32(host, GTA4L_EMMC_SPACE_SDHCI,\n'
-             '\t    GTA4L_EMMC_REG_ADMA_SYS_ADDR, desc_address);\n',
+             '\t    GTA4L_EMMC_REG_ADMA_SYS_ADDR, desc_address);\n'
+             '\tgta4l_emmc_write16(host, GTA4L_EMMC_SPACE_SDHCI,\n'
+             '\t    GTA4L_EMMC_REG_TRANSFER_MODE,\n'
+             '\t    GTA4L_EMMC_TM_READ | GTA4L_EMMC_TM_BLOCK_COUNT_EN |\n'
+             '\t    GTA4L_EMMC_TM_MULTI | GTA4L_EMMC_TM_AUTO_CMD12 |\n'
+             '\t    GTA4L_EMMC_TM_DMA_EN);\n',
              '\tgta4l_emmc_write32(host, GTA4L_EMMC_SPACE_SDHCI,\n'
-             '\t    GTA4L_EMMC_REG_ADMA_SYS_ADDR, 0u);\n',
+             '\t    GTA4L_EMMC_REG_ADMA_SYS_ADDR, 0u);\n'
+             '\tgta4l_emmc_write16(host, GTA4L_EMMC_SPACE_SDHCI,\n'
+             '\t    GTA4L_EMMC_REG_TRANSFER_MODE,\n'
+             '\t    GTA4L_EMMC_TM_READ | GTA4L_EMMC_TM_BLOCK_COUNT_EN |\n'
+             '\t    GTA4L_EMMC_TM_MULTI | GTA4L_EMMC_TM_AUTO_CMD12 |\n'
+             '\t    GTA4L_EMMC_TM_DMA_EN);\n',
              'Gta4lEmmc.c', (), 'adma-success'),
             ('adma-select-not-cleared',
+             '\t\t\tresult->reset_cmd_result = (readback == 0u) ?\n'
+             '\t\t\t    GTA4L_EMMC_OK : GTA4L_EMMC_ERR_RESET;\n'
+             '\t\t}\n'
+             '\t}\n'
              '\tgta4l_emmc_write8(host, GTA4L_EMMC_SPACE_SDHCI,\n'
              '\t    GTA4L_EMMC_REG_HOST_CONTROL,\n'
              '\t    (uint8_t)(host_control & '
              '~GTA4L_EMMC_HOST_CONTROL_DMA_MASK));\n',
+             '\t\t\tresult->reset_cmd_result = (readback == 0u) ?\n'
+             '\t\t\t    GTA4L_EMMC_OK : GTA4L_EMMC_ERR_RESET;\n'
+             '\t\t}\n'
+             '\t}\n'
              '\t/* DMA select restore removed by mutation */\n',
              'Gta4lEmmc.c', (), 'adma-success'),
             ('mb-block-size',

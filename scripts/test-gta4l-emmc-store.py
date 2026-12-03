@@ -532,10 +532,11 @@ def owner_handshake(temp):
           'store-owner link: ' + linked.stderr[-300:])
     if linked.returncode != 0:
         return
-    result = subprocess.run([str(binary), 'store-owner-handshake'],
-                            text=True, capture_output=True)
-    check(result.returncode == 0,
-          'store-owner handshake: ' + result.stdout + result.stderr)
+    for scenario in ('store-owner-handshake', 'store-adma-write'):
+        result = subprocess.run([str(binary), scenario],
+                                text=True, capture_output=True)
+        check(result.returncode == 0,
+              scenario + ': ' + result.stdout + result.stderr)
 
 
 def audit_cases(temp):

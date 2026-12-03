@@ -16134,6 +16134,58 @@ scenario_store_owner_handshake(void)
 	gta4l_store_owner = nullptr;
 	return 0;
 }
+
+static int
+scenario_store_adma_write(void)
+{
+	uint8_t source[GTA4L_EMMC_STORE_BLOCK_BYTES];
+	uint32_t index;
+
+	gta4l_test_reset();
+	gta4l_store_owner = nullptr;
+	g_self = new Gta4lEmmcBlock();
+	g_self->gate = IOLockAlloc();
+	CHECK(g_self->gate != nullptr);
+	gta4l_test.descriptor_physical_low = 1;
+	CHECK(g_self->dmaAllocate());
+	g_self->dmaMode = true;
+	gta4l_test_adma_write_source = g_self->dmaBuffer;
+	memset(&g_self->storePlan, 0, sizeof(g_self->storePlan));
+	g_self->storePlan.usable_blocks = 64u;
+	g_self->storePlan.first_block = 0u;
+	g_self->storePlan.blocks = 64u;
+	g_self->storePlan.first_lba = 0x03000000ull;
+	g_self->storePlan.last_lba = g_self->storePlan.first_lba +
+	    g_self->storePlan.blocks *
+	    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK - 1u;
+	g_self->storeArmed = 2u;
+	g_self->storeWriteFailed = false;
+	g_self->storeMultiWrite = true;
+	g_self->storeVerifyValue = 0;
+
+	for (index = 0; index < sizeof(source); index++) {
+		source[index] = (uint8_t)(index * 7u + 0x21u);
+	}
+	CHECK(g_self->storeWrite(0u, 1u, source) == 1);
+	CHECK(gta4l_test_adma_write_calls == 1u);
+	CHECK(memcmp(gta4l_test_adma_write_data, source,
+	    sizeof(source)) == 0);
+
+	/* A failed ADMA transfer latches the store closed before any record
+	 * sector can be written, and later calls must not reach the media. */
+	gta4l_test_adma_write_result = GTA4L_EMMC_ERR_DATA_CRC;
+	CHECK(g_self->storeWrite(1u, 1u, source) == 0);
+	CHECK(g_self->storeWriteFailed);
+	CHECK(gta4l_test_adma_write_calls == 2u);
+	CHECK(g_self->storeWrite(2u, 1u, source) == 0);
+	CHECK(g_self->storeWriteSector(0u, 0u, source) == 0);
+	CHECK(gta4l_test_adma_write_calls == 2u);
+
+	g_self->dmaRelease();
+	IOLockFree(g_self->gate);
+	g_self->gate = nullptr;
+	return 0;
+}
 #endif /* XNU_NATIVE_RAM_BLOCK */
 
 static int
@@ -17372,6 +17424,7 @@ static const struct scenario_entry scenarios[] = {
 	{ "windows-verify-fail-closed", scenario_windows_verify_fail_closed },
 #if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
 	{ "store-owner-handshake", scenario_store_owner_handshake },
+	{ "store-adma-write", scenario_store_adma_write },
 #endif
 	{ "verify-format", scenario_verify_format },
 	{ "windows-read", scenario_windows_read },

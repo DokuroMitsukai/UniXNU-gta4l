@@ -132,6 +132,7 @@ static volatile uint64_t g_stats_sw_calls, g_stats_sw_blocks;
 static volatile uint64_t g_stats_gate_wait_us, g_stats_gate_hold_us;
 static volatile uint64_t g_stats_gate_hold_max_us;
 static volatile uint64_t g_stats_c24_count, g_stats_c24_us, g_stats_c24_max_us;
+static volatile uint64_t g_stats_adma_writes, g_stats_adma_write_fails;
 static volatile uint64_t g_stats_open_us;
 /* Set immediately before a diagnostic panic. The panic screen parks only the
  * calling CPU, so the other cores keep running; from the latch on, every store
@@ -296,7 +297,8 @@ gta4l_stats_run(void)
 		    sizeof(g_stats_text) - used,
 		    "GTA4L-EMMC-STATS n=%u interval=%us dt=%u wrp=%u wrs=%u "
 		    "rws=%u hs=%u bw=%u ddr=%u ddrt=%u clk=%llu vr=%llu "
-		    "vs=%llu vi=%llu pm=%u ps=%u ow=%llu at=%llu aw=%llu\n",
+		    "vs=%llu vi=%llu pm=%u ps=%u ow=%llu at=%llu aw=%llu "
+		    "dw=%llu dx=%llu\n",
 		    g_stats_count, g_stats_interval_s, g_store_device_type,
 		    g_store_wr_rel_param, g_store_wr_rel_set,
 		    g_store_rel_wr_sec_c, g_store_hs_timing,
@@ -312,7 +314,11 @@ gta4l_stats_run(void)
 		    (unsigned long long)(__atomic_load_n(&g_store_open_call_us,
 		    __ATOMIC_RELAXED) / 1000u),
 		    (unsigned long long)(__atomic_load_n(&g_store_open_wait_us,
-		    __ATOMIC_RELAXED) / 1000u));
+		    __ATOMIC_RELAXED) / 1000u),
+		    (unsigned long long)__atomic_load_n(&g_stats_adma_writes,
+		    __ATOMIC_RELAXED),
+		    (unsigned long long)__atomic_load_n(
+		    &g_stats_adma_write_fails, __ATOMIC_RELAXED));
 		for (i = 0u; (i < g_stats_count) && (used < sizeof(g_stats_text));
 		    i++) {
 			const struct gta4l_stats_line *l = &g_stats_ring[i];
@@ -1125,6 +1131,7 @@ public:
 	    void *destination);
 	int storeWrite(uint64_t relativeBlock, uint32_t blocks,
 	    const void *source);
+	int storeWriteMulti(uint32_t lba, const void *source);
 	int storeWriteSector(uint64_t relativeBlock, uint32_t sector,
 	    const void *source);
 	int storeSync(void);
@@ -12941,6 +12948,53 @@ Gta4lEmmcBlock::storeRead(uint64_t relativeBlock, uint32_t blocks,
 }
 
 int
+Gta4lEmmcBlock::storeWriteMulti(uint32_t lba, const void *source)
+{
+	struct gta4l_emmc_adma_result result;
+	uint32_t entries;
+	int rc;
+
+	if (!dmaMode) {
+		return gta4l_emmc_write_blocks(&host, lba,
+		    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK, source);
+	}
+	gta4l_stats_add(&g_stats_adma_writes, 1u);
+	if ((dmaTable == nullptr) || (dmaBuffer == nullptr) ||
+	    (dmaBufferDescriptor == nullptr) ||
+	    (dmaTableDescriptor == nullptr)) {
+		gta4l_stats_add(&g_stats_adma_write_fails, 1u);
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	/* SDR-only first qualification: copy the 4 KiB slot into the existing
+	 * 32-bit bounce buffer, clean it and the descriptor table, then run
+	 * CMD23+CMD25 with ADMA2. The caller holds the controller gate. */
+	memcpy(dmaBuffer, source, GTA4L_EMMC_STORE_BLOCK_BYTES);
+	entries = gta4l_emmc_block_adma_build(dmaTable,
+	    GTA4L_EMMC_BLOCK_DMA_TABLE_BYTES, dmaBufferPhysical,
+	    GTA4L_EMMC_STORE_BLOCK_BYTES,
+	    GTA4L_EMMC_BLOCK_DMA_MAX_ENTRY_BYTES);
+	if (entries == 0u) {
+		gta4l_stats_add(&g_stats_adma_write_fails, 1u);
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	if (!dmaCacheStore(GTA4L_EMMC_STORE_BLOCK_BYTES)) {
+		gta4l_stats_add(&g_stats_adma_write_fails, 1u);
+		return GTA4L_EMMC_ERR_ARG;
+	}
+	rc = gta4l_emmc_write_blocks_adma(&host, lba,
+	    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK, dmaTablePhysical,
+	    entries * 8u, &result);
+	if ((rc == GTA4L_EMMC_OK) &&
+	    (result.completed_blocks != GTA4L_EMMC_STORE_SECTORS_PER_BLOCK)) {
+		rc = GTA4L_EMMC_ERR_IO;
+	}
+	if (rc != GTA4L_EMMC_OK) {
+		gta4l_stats_add(&g_stats_adma_write_fails, 1u);
+	}
+	return rc;
+}
+
+int
 Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
     const void *source)
 {
@@ -13021,9 +13075,7 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 			uint64_t w0 = gta4l_stats_now_us();
 			uint64_t w1;
 
-			rc = gta4l_emmc_write_blocks(&host,
-			    (uint32_t)blockLba,
-			    GTA4L_EMMC_STORE_SECTORS_PER_BLOCK,
+			rc = storeWriteMulti((uint32_t)blockLba,
 			    bytes + (uint64_t)index *
 			    GTA4L_EMMC_STORE_BLOCK_BYTES);
 			w1 = gta4l_stats_now_us();

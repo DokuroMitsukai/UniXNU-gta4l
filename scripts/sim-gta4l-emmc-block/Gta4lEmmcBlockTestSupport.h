@@ -571,6 +571,7 @@ struct gta4l_test_state {
 	int adma_canary_byte;
 	int adma_status_override;
 	int descriptor_physical_high;
+	int descriptor_physical_low;
 	uint8_t *adma_buffer;
 	uint32_t adma_buffer_bytes;
 	/* Non-coherent master model: the fake controller fetches descriptors
@@ -816,6 +817,14 @@ extern gta4l_test_windows_start_fn gta4l_test_windows_start_hook;
  * make the owner appear in the middle of the bounded wait. */
 typedef void (*gta4l_test_store_owner_fn)(void);
 extern gta4l_test_store_owner_fn gta4l_test_store_owner_hook;
+
+/* ADMA-write seam for the store integration scenario. The stub copies the
+ * cleaned bounce buffer through this pointer and reports the configured
+ * result; the scenario checks slot data and the write latch. */
+extern int gta4l_test_adma_write_result;
+extern uint32_t gta4l_test_adma_write_calls;
+extern uint8_t *gta4l_test_adma_write_source;
+extern uint8_t gta4l_test_adma_write_data[4096];
 
 /* Widthhold recovery seam. The before-revert phase fires while the card is
  * still at 4-bit; the after-revert phase fires once the verified 1-bit

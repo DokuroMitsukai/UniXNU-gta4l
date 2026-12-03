@@ -1450,6 +1450,98 @@ sim_adma_fail(struct sim *sim, uint32_t status, uint32_t address)
  * registers the table and destination as physical regions; an unmapped
  * address, a bad length or an injected descriptor fault sets the ADMA error
  * bit and leaves TC clear, exactly as the core expects. */
+/* Direction-aware ADMA2 write model. The descriptor table points at the
+ * caller's cleaned bounce buffer; copy each 512-byte block into the same
+ * PIO write capture the CMD25 scenarios already inspect. */
+static void
+sim_adma_write_transfer(struct sim *sim, uint32_t argument)
+{
+	uint8_t *table;
+	uint8_t *source;
+	uint32_t index = 0;
+	uint32_t total = 0;
+	uint32_t entry_address;
+	uint32_t offset;
+	uint32_t length;
+	uint32_t attribute;
+	uint32_t expected = sim->block_count * GTA4L_EMMC_BLOCK_BYTES;
+
+	(void)argument;
+	if (expected > sizeof(sim->write_multi)) {
+		sim_adma_fail(sim, SIM_ADMA_ERR_LENGTH, sim->adma_sys_addr);
+		return;
+	}
+	table = sim_dma_lookup(sim->adma_sys_addr, 8u);
+	if (table == 0) {
+		sim_adma_fail(sim, SIM_ADMA_ERR_TDAT | SIM_ADMA_ERR_LENGTH,
+		    sim->adma_sys_addr);
+		return;
+	}
+	while (index < 512u) {
+		attribute = (uint32_t)table[index * 8u] |
+		    ((uint32_t)table[index * 8u + 1u] << 8);
+		length = (uint32_t)table[index * 8u + 2u] |
+		    ((uint32_t)table[index * 8u + 3u] << 8);
+		entry_address = (uint32_t)table[index * 8u + 4u] |
+		    ((uint32_t)table[index * 8u + 5u] << 8) |
+		    ((uint32_t)table[index * 8u + 6u] << 16) |
+		    ((uint32_t)table[index * 8u + 7u] << 24);
+		if ((attribute & SIM_ADMA_DESC_VALID) == 0u) {
+			sim_adma_fail(sim, SIM_ADMA_ERR_TDAT |
+			    SIM_ADMA_ERR_LENGTH, sim->adma_sys_addr);
+			return;
+		}
+		if ((sim->adma_error_at >= 0) &&
+		    ((uint32_t)sim->adma_error_at == index)) {
+			sim_adma_fail(sim, SIM_ADMA_ERR_TDAT,
+			    sim->adma_sys_addr + index * 8u);
+			return;
+		}
+		if ((attribute & SIM_ADMA_DESC_ACT_TRAN) == 0u) {
+			sim_adma_fail(sim, SIM_ADMA_ERR_TDAT,
+			    sim->adma_sys_addr + index * 8u);
+			return;
+		}
+		if (length == 0u) {
+			length = 65536u;
+		}
+		if ((length % GTA4L_EMMC_BLOCK_BYTES) != 0u ||
+		    (total + length > expected)) {
+			sim_adma_fail(sim, SIM_ADMA_ERR_LENGTH,
+			    sim->adma_sys_addr + index * 8u);
+			return;
+		}
+		for (offset = 0; offset < length;
+		    offset += GTA4L_EMMC_BLOCK_BYTES) {
+			source = sim_dma_lookup(entry_address + offset,
+			    GTA4L_EMMC_BLOCK_BYTES);
+			if (source == 0) {
+				sim_adma_fail(sim, SIM_ADMA_ERR_TDAT,
+				    sim->adma_sys_addr + index * 8u);
+				return;
+			}
+			memcpy(&sim->write_multi[total], source,
+			    GTA4L_EMMC_BLOCK_BYTES);
+			total += GTA4L_EMMC_BLOCK_BYTES;
+		}
+		index++;
+		if ((attribute & SIM_ADMA_DESC_END) != 0u) {
+			break;
+		}
+	}
+	if (total != expected) {
+		sim_adma_fail(sim, SIM_ADMA_ERR_LENGTH,
+		    sim->adma_sys_addr + index * 8u);
+		return;
+	}
+	sim->adma_blocks_copied = total / GTA4L_EMMC_BLOCK_BYTES;
+	sim->write_multi_words = total / 4u;
+	sim->write_active = 0;
+	if (sim->adma_no_tc == 0) {
+		sim->normal_int |= GTA4L_EMMC_INT_TC;
+	}
+}
+
 static void
 sim_adma_transfer(struct sim *sim, uint32_t argument)
 {
@@ -1948,6 +2040,16 @@ sim_command(struct sim *sim, uint16_t command)
 			break;
 		}
 		if (sim->write_data_timeout != 0) {
+			break;
+		}
+		if (sim->adma_dma_enabled != 0) {
+			sim->write_lba = argument;
+			sim->write_multi_blocks = sim->block_count;
+			sim->write_multi_words = 0;
+			sim->write_active = 0;
+			memset(sim->write_multi, 0,
+			    sizeof(sim->write_multi));
+			sim_adma_write_transfer(sim, argument);
 			break;
 		}
 		sim->write_lba = argument;
@@ -2936,6 +3038,7 @@ main(int argc, char **argv)
 	static uint8_t mb_blocks[SIM_MB_TEST_BLOCKS * GTA4L_EMMC_BLOCK_BYTES];
 	static uint8_t adma_table[4096];
 	static uint8_t adma_dest[64u * 1024u];
+	static uint8_t adma_src[64u * 1024u];
 	int result;
 	int expected;
 
@@ -4572,6 +4675,114 @@ main(int argc, char **argv)
 			    "ADMA data CRC was not reported");
 			check(adma.adma_error == 0u,
 			    "ADMA data CRC reported a descriptor error");
+		}
+	} else if (scenario_is(scenario, "adma-write-success") ||
+	    scenario_is(scenario, "adma-write-error") ||
+	    scenario_is(scenario, "adma-write-no-tc") ||
+	    scenario_is(scenario, "adma-write-length") ||
+	    scenario_is(scenario, "adma-write-crc") ||
+	    scenario_is(scenario, "adma-write-card-status") ||
+	    scenario_is(scenario, "adma-write-no-cmd23") ||
+	    scenario_is(scenario, "adma-write-arg")) {
+		uint32_t adma_blocks = 8u;
+		uint32_t byte;
+
+		sim_dma_region_count = 0;
+		memset(adma_table, 0, sizeof(adma_table));
+		memset(adma_src, 0x3C, adma_blocks * GTA4L_EMMC_BLOCK_BYTES);
+		sim_adma_build(adma_table, 0x00200000u, adma_blocks,
+		    4096u, 1u);
+		if (scenario_is(scenario, "adma-write-length")) {
+			adma_table[2] = 0xFFu;
+			adma_table[3] = 0x01u;
+		}
+		if (scenario_is(scenario, "adma-write-error")) {
+			sim.adma_error_at = 0;
+		}
+		if (scenario_is(scenario, "adma-write-no-tc")) {
+			sim.adma_no_tc = 1;
+		}
+		if (scenario_is(scenario, "adma-write-crc")) {
+			sim.write_data_crc = 1;
+		}
+		if (scenario_is(scenario, "adma-write-card-status")) {
+			sim.write_response_error = 1;
+		}
+		if (scenario_is(scenario, "adma-write-no-cmd23")) {
+			sim.cmd23_error = 1;
+		}
+		sim_dma_register(0x00100000u, adma_table,
+		    sizeof(adma_table));
+		sim_dma_register(0x00200000u, adma_src,
+		    sizeof(adma_src));
+		result = gta4l_emmc_write_blocks_adma(&host, 2u, adma_blocks,
+		    scenario_is(scenario, "adma-write-arg") ? 0u :
+		    0x00100000u, 8u, &adma);
+		check((sim_read8(&sim, GTA4L_EMMC_SPACE_SDHCI,
+		    GTA4L_EMMC_REG_HOST_CONTROL) &
+		    SIM_HOST_DMA_MASK) == 0u,
+		    "ADMA write select was not cleared on exit");
+		if (scenario_is(scenario, "adma-write-arg")) {
+			check(result == GTA4L_EMMC_ERR_ARG,
+			    "ADMA write zero table was accepted");
+		} else if (scenario_is(scenario, "adma-write-success")) {
+			check(result == GTA4L_EMMC_OK,
+			    "ADMA write success failed");
+			check(adma.completed_blocks == adma_blocks,
+			    "ADMA write completed block count mismatch");
+			check(adma.stop_attempted == 0u,
+			    "CMD23-bounded write attempted a stop");
+			check(sim.cmd23_count == adma_blocks,
+			    "ADMA write CMD23 count mismatch");
+			check(sim.cmd25_count == 1,
+			    "ADMA write did not issue one CMD25");
+			check(sim.write_multi_words ==
+			    adma_blocks * (GTA4L_EMMC_BLOCK_BYTES / 4u),
+			    "ADMA write captured word count mismatch");
+			for (byte = 0; byte <
+			    adma_blocks * GTA4L_EMMC_BLOCK_BYTES; byte++) {
+				if (sim.write_multi[byte] != adma_src[byte]) {
+					break;
+				}
+			}
+			check(byte == adma_blocks * GTA4L_EMMC_BLOCK_BYTES,
+			    "ADMA write data does not match the source");
+			check(adma.adma_error == 0u,
+			    "ADMA write success reported an error status");
+		} else if (scenario_is(scenario, "adma-write-error")) {
+			check(result == GTA4L_EMMC_ERR_ADMA,
+			    "ADMA write descriptor fault was not ERR_ADMA");
+			check(adma.fail_desc == 0u,
+			    "ADMA write failing descriptor mismatch");
+			check(adma.adma_error == SIM_ADMA_ERR_TDAT,
+			    "ADMA write error status mismatch");
+			check(adma.completed_blocks == 0u,
+			    "faulted ADMA write claimed completed blocks");
+		} else if (scenario_is(scenario, "adma-write-no-tc")) {
+			check(result == GTA4L_EMMC_ERR_DATA_TIMEOUT,
+			    "missing ADMA write TC did not time out");
+			check(adma.completed_blocks == 0u,
+			    "timed-out ADMA write claimed completed blocks");
+		} else if (scenario_is(scenario, "adma-write-length")) {
+			check(result == GTA4L_EMMC_ERR_ADMA,
+			    "ADMA write length mismatch was accepted");
+			check((adma.adma_error & SIM_ADMA_ERR_LENGTH) != 0u,
+			    "ADMA write length error bit is missing");
+		} else if (scenario_is(scenario, "adma-write-crc")) {
+			check(result == GTA4L_EMMC_ERR_DATA_CRC,
+			    "ADMA write data CRC was not reported");
+			check(adma.completed_blocks == 0u,
+			    "CRC-failed ADMA write claimed completed blocks");
+		} else if (scenario_is(scenario, "adma-write-card-status")) {
+			check(result == GTA4L_EMMC_ERR_CARD_STATUS,
+			    "ADMA write R1 error was not reported");
+		} else if (scenario_is(scenario, "adma-write-no-cmd23")) {
+			check(result == GTA4L_EMMC_ERR_NO_CMD23,
+			    "ADMA write CMD23 refusal did not map to NO_CMD23");
+			check(sim.cmd25_count == 0,
+			    "CMD23 refusal still issued CMD25");
+			check(sim.write_multi_words == 0u,
+			    "CMD23 refusal wrote data");
 		}
 	} else if (scenario_is(scenario, "multi-success") ||
 	    scenario_is(scenario, "multi-repeat") ||

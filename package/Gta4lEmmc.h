@@ -894,8 +894,20 @@ struct gta4l_emmc_adma_result {
 	uint32_t command_adma_address;
 };
 
-int gta4l_emmc_read_multi_adma(struct gta4l_emmc_host *host,
+int
+gta4l_emmc_read_multi_adma(struct gta4l_emmc_host *host,
     uint64_t start_lba, uint32_t count, uint32_t desc_address,
+    uint32_t desc_bytes, struct gta4l_emmc_adma_result *result);
+
+/* Polled 32-bit ADMA2 write of `blocks` sectors, bounded by CMD23 exactly
+ * like gta4l_emmc_write_blocks(). The descriptor table and bounce buffer are
+ * caller-owned and must already be in 32-bit physical memory; the caller
+ * validates and cleans both before the transfer. A CMD23 refusal sends no
+ * data and returns GTA4L_EMMC_ERR_NO_CMD23 so the caller may retry with
+ * CMD24; any later failure may have written part of the range and must stay
+ * latched closed. */
+int gta4l_emmc_write_blocks_adma(struct gta4l_emmc_host *host,
+    uint32_t lba, uint32_t blocks, uint32_t desc_address,
     uint32_t desc_bytes, struct gta4l_emmc_adma_result *result);
 
 /* Read the 512-byte EXT_CSD into `buffer`. */
