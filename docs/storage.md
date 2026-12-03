@@ -914,10 +914,27 @@ Image `p3g` (`43fbc5fd`, payload `24121aca`, kernel `eaf2d356`, p69
 gates, the exact-kernel storage audit `storage-abi-p3g` (190 slots/181
 bindings) and the stack-frame gate (`native_ufs_store_open` 128 B); it was
 written once to BOOT with full readback at 100% battery and the tail,
-RECOVERY, EFS, sec_efs, manifest and both vroots matched. Not booted. Expected
-on a clean boot: `pm=3 ps=2`, `aw>0`, `hs=1 bw=6 ddr=1 clk=100000000`, and
-`sr/sw/cw` non-zero. A refusal instead shows `owner timeout` and leaves Data
-unpublished.
+RECOVERY, EFS, sec_efs, manifest and both vroots matched.
+
+The p3g boot reached the lock screen in about **4.5 minutes**. At `t=900` the
+header read `hs=1 bw=6 ddr=1 ddrt=0 clk=100000000 vr=298269 vs=1136279
+vi=318630 pm=3 ps=2 ow=26117 at=26112 aw=51`; `sr/sw` were non-zero and
+`sw=cw=70913`, `cus=81484693`, `cmx=123485`, `wbk=32785`. **The store tried
+to open 5 ms before the owner was registered, and the 51 ms wait kept the
+persistent resume (`pm=3 ps=2`)** instead of publishing volatile Data. This is
+the first observed proof of the race and the fix. Writes continued through the
+last sample with verify on, so every slot readback compared equal.
+
+The read-only TWRP audit (95% battery) found **361,276 pages**, all with two
+valid records, 0 bad CRCs and 0 regressed or missing; **+32,785 sequence
+advances — exactly `wbk` at `t=900`** — for **605,522 cumulative** against the
+common post-patch baseline. Record SHA-256 `4452f396`, canary page 9 sequence 2
+slot 1 and its seed-derived content matched, and the store header, both GPT
+copies, BOOT and its tail, RECOVERY, EFS, sec_efs, the manifest, both vroots
+and the full padded SHNGROOT were unchanged. This qualifies the store at DDR
+for this verified run, not physical power-loss durability; the audit checks
+records, canary and the listed protected regions, not every Data slot. Boot
+time stayed near the SDR range, so the run does not demonstrate a speed gain.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
