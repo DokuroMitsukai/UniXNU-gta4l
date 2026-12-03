@@ -18,7 +18,11 @@ gta4l_emmc_write_sector(struct gta4l_emmc_host *host, uint32_t lba,
 	(void)host;
 	(void)lba;
 	(void)buffer;
-	return GTA4L_EMMC_ERR_UNSUPPORTED;
+	gta4l_test_write_sector_calls++;
+	if (gta4l_test_write_sector_hook != nullptr) {
+		gta4l_test_write_sector_hook();
+	}
+	return gta4l_test_write_sector_result;
 }
 
 int

@@ -133,11 +133,14 @@ static volatile uint64_t g_stats_gate_wait_us, g_stats_gate_hold_us;
 static volatile uint64_t g_stats_gate_hold_max_us;
 static volatile uint64_t g_stats_c24_count, g_stats_c24_us, g_stats_c24_max_us;
 static volatile uint64_t g_stats_adma_writes, g_stats_adma_write_fails;
+static volatile uint64_t g_stats_record_writes;
 static volatile uint64_t g_stats_open_us;
 /* Set immediately before a diagnostic panic. The panic screen parks only the
  * calling CPU, so the other cores keep running; from the latch on, every store
  * write fails closed and nothing changes the Data store after the snapshot. */
 static volatile uint32_t g_store_panic_latched;
+/* 1 when the freeze drained the controller gate, 0 on its bounded timeout. */
+static volatile uint32_t g_store_freeze_drained;
 static volatile uint32_t g_store_device_type, g_store_wr_rel_param;
 static volatile uint32_t g_store_hs_timing;
 static volatile uint32_t g_store_bus_width;
@@ -264,6 +267,8 @@ gta4l_stats_sample(uint32_t seconds)
 	line->open_us = __atomic_load_n(&g_stats_open_us, __ATOMIC_RELAXED);
 }
 
+static void gta4l_stats_freeze(void);
+
 /* Runs on the report thread after the windows are published, so the panic
  * path is the one already proven by the scratch and deadline images. */
 static void __attribute__((unused))
@@ -271,14 +276,17 @@ gta4l_stats_run(void)
 {
 	uint32_t elapsed = 0u;
 
-	while ((elapsed + g_stats_interval_s) <= g_stats_deadline_s) {
+	while ((elapsed + g_stats_interval_s) < g_stats_deadline_s) {
 		IOSleep(g_stats_interval_s * 1000u);
 		elapsed += g_stats_interval_s;
 		gta4l_stats_sample(elapsed);
 	}
 	if (elapsed < g_stats_deadline_s) {
 		IOSleep((g_stats_deadline_s - elapsed) * 1000u);
+		gta4l_stats_freeze();
 		gta4l_stats_sample(g_stats_deadline_s);
+	} else {
+		gta4l_stats_freeze();
 	}
 	{
 		uint32_t i;
@@ -292,13 +300,17 @@ gta4l_stats_run(void)
 		    &gta4l_emmc_verify_io_ticks, __ATOMIC_RELAXED);
 		uint64_t verifyMs = (hz != 0u) ?
 		    (verifyTicks * 1000u) / hz : 0u;
+		uint64_t recordWrites = __atomic_load_n(
+		    &g_stats_record_writes, __ATOMIC_RELAXED);
+		uint32_t freezeDrained = __atomic_load_n(
+		    &g_store_freeze_drained, __ATOMIC_RELAXED);
 
 		used += (size_t)snprintf(g_stats_text + used,
 		    sizeof(g_stats_text) - used,
 		    "GTA4L-EMMC-STATS n=%u interval=%us dt=%u wrp=%u wrs=%u "
 		    "rws=%u hs=%u bw=%u ddr=%u ddrt=%u clk=%llu vr=%llu "
 		    "vs=%llu vi=%llu pm=%u ps=%u ow=%llu at=%llu aw=%llu "
-		    "dw=%llu dx=%llu\n",
+		    "dw=%llu dx=%llu rk=%llu lk=%u\n",
 		    g_stats_count, g_stats_interval_s, g_store_device_type,
 		    g_store_wr_rel_param, g_store_wr_rel_set,
 		    g_store_rel_wr_sec_c, g_store_hs_timing,
@@ -318,7 +330,8 @@ gta4l_stats_run(void)
 		    (unsigned long long)__atomic_load_n(&g_stats_adma_writes,
 		    __ATOMIC_RELAXED),
 		    (unsigned long long)__atomic_load_n(
-		    &g_stats_adma_write_fails, __ATOMIC_RELAXED));
+		    &g_stats_adma_write_fails, __ATOMIC_RELAXED),
+		    (unsigned long long)recordWrites, freezeDrained);
 		for (i = 0u; (i < g_stats_count) && (used < sizeof(g_stats_text));
 		    i++) {
 			const struct gta4l_stats_line *l = &g_stats_ring[i];
@@ -1134,6 +1147,7 @@ public:
 	int storeWriteMulti(uint32_t lba, const void *source);
 	int storeWriteSector(uint64_t relativeBlock, uint32_t sector,
 	    const void *source);
+	IOLock *storeGate(void) const { return gate; }
 	int storeSync(void);
 	unsigned storeGptCheck(void);
 	bool storeVerifyGpt(void);
@@ -1696,6 +1710,45 @@ OSDefineMetaClassAndStructors(Gta4lEmmcBlock, IOBlockStorageDevice)
 #if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
 static Gta4lEmmcBlock *gta4l_store_owner = nullptr;
 #endif
+
+/* Close the store before the last stats sample so the audit and the header
+ * describe the same instant. The latch stops new writes; the bounded gate
+ * drain lets the command in flight finish and count, then guarantees that no
+ * later command starts. A timeout still publishes the sample (lk=0); the
+ * latch alone already keeps every later write out. */
+#define GTA4L_STATS_DRAIN_MS 2000u
+
+static void
+gta4l_stats_freeze(void)
+{
+	uint32_t drained = 1u;
+
+	__atomic_store_n(&g_store_panic_latched, 1u, __ATOMIC_RELEASE);
+#if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
+	{
+		Gta4lEmmcBlock *owner = gta4l_store_owner;
+		uint32_t waited = 0u;
+
+		if ((owner != nullptr) && (owner->storeGate() != nullptr)) {
+			uint64_t start = gta4l_stats_now_us();
+
+			drained = 0u;
+			while ((waited < GTA4L_STATS_DRAIN_MS) &&
+			    ((gta4l_stats_now_us() - start) <
+			    (uint64_t)GTA4L_STATS_DRAIN_MS * 1000u)) {
+				if (IOLockTryLock(owner->storeGate())) {
+					IOLockUnlock(owner->storeGate());
+					drained = 1u;
+					break;
+				}
+				IOSleep(1);
+				waited++;
+			}
+		}
+	}
+#endif
+	__atomic_store_n(&g_store_freeze_drained, drained, __ATOMIC_RELEASE);
+}
 
 static uint8_t
 gta4l_emmc_block_read8(void *context, uint32_t space, uint32_t offset)
@@ -13042,7 +13095,8 @@ Gta4lEmmcBlock::storeWrite(uint64_t relativeBlock, uint32_t blocks,
 		IOLockLock(gate);
 		t1 = gta4l_stats_now_us();
 		gta4l_stats_add(&g_stats_gate_wait_us, t1 - t0);
-		if ((storeArmed != 2u) || storeWriteFailed) {
+		if ((storeArmed != 2u) || storeWriteFailed ||
+		    (__atomic_load_n(&g_store_panic_latched, __ATOMIC_ACQUIRE) != 0u)) {
 			gta4l_stats_hold(t1);
 			IOLockUnlock(gate);
 			return 0;
@@ -13228,6 +13282,7 @@ Gta4lEmmcBlock::storeWriteSector(uint64_t relativeBlock, uint32_t sector,
 		IOLockUnlock(gate);
 		return 0;
 	}
+	gta4l_stats_add(&g_stats_record_writes, 1u);
 	gta4l_stats_hold(t1);
 	IOLockUnlock(gate);
 	return 1;

@@ -30,6 +30,9 @@ int gta4l_test_adma_write_result;
 uint32_t gta4l_test_adma_write_calls;
 uint8_t *gta4l_test_adma_write_source;
 uint8_t gta4l_test_adma_write_data[4096];
+int gta4l_test_write_sector_result;
+uint32_t gta4l_test_write_sector_calls;
+gta4l_test_write_sector_fn gta4l_test_write_sector_hook;
 uint32_t gta4l_test_detach_count;
 gta4l_test_widthhold_sample_fn gta4l_test_widthhold_hook;
 gta4l_test_speed_sample_fn gta4l_test_speed_hook;
@@ -82,6 +85,9 @@ gta4l_test_reset(void)
 	gta4l_test_adma_write_source = 0;
 	memset(gta4l_test_adma_write_data, 0,
 	    sizeof(gta4l_test_adma_write_data));
+	gta4l_test_write_sector_result = GTA4L_EMMC_ERR_UNSUPPORTED;
+	gta4l_test_write_sector_calls = 0u;
+	gta4l_test_write_sector_hook = 0;
 	gta4l_test.thread_start_fail_at = -1;
 	gta4l_test.thread_start_fail_result = 0;
 	gta4l_test.lock_alloc_fail = 0;

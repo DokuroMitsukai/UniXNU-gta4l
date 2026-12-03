@@ -826,6 +826,15 @@ extern uint32_t gta4l_test_adma_write_calls;
 extern uint8_t *gta4l_test_adma_write_source;
 extern uint8_t gta4l_test_adma_write_data[4096];
 
+/* Record-sector CMD24 seam for the stats-freeze scenarios. The default
+ * result is UNSUPPORTED, so scenarios that never reach media keep their old
+ * behavior; a scenario can report success, inject a failure, or latch the
+ * store from the hook in the middle of a multi-block write. */
+typedef void (*gta4l_test_write_sector_fn)(void);
+extern int gta4l_test_write_sector_result;
+extern uint32_t gta4l_test_write_sector_calls;
+extern gta4l_test_write_sector_fn gta4l_test_write_sector_hook;
+
 /* Widthhold recovery seam. The before-revert phase fires while the card is
  * still at 4-bit; the after-revert phase fires once the verified 1-bit
  * revert has completed but before the terminal report is emitted. */

@@ -532,11 +532,20 @@ def owner_handshake(temp):
           'store-owner link: ' + linked.stderr[-300:])
     if linked.returncode != 0:
         return
-    for scenario in ('store-owner-handshake', 'store-adma-write'):
+    for scenario in ('store-owner-handshake', 'store-adma-write',
+                     'store-stats-freeze', 'store-stats-records'):
         result = subprocess.run([str(binary), scenario],
                                 text=True, capture_output=True)
         check(result.returncode == 0,
               scenario + ': ' + result.stdout + result.stderr)
+
+    adapter = ADAPTER.read_text()
+    start = adapter.index('gta4l_stats_run(void)')
+    freeze = adapter.index('gta4l_stats_freeze();', start)
+    sample = adapter.index('gta4l_stats_sample(g_stats_deadline_s);', start)
+    header = adapter.index('rk=%llu lk=%u', start)
+    check(freeze < sample < header,
+          'stats must freeze before the final sample and header')
 
 
 def audit_cases(temp):
