@@ -965,9 +965,28 @@ Image `p4` (`373d0450`, payload `1b23655f`, kernel `032e6e89`, p69
 `gta4l-store-verify=1` and a 10x90 s stats ring. It passed 29/29 preflight,
 the exact-kernel audit `storage-abi-p4` (190/181) and the stack gate; it was
 written once to BOOT with full readback at 100% battery, and the protected
-regions and both vroots matched. Not booted. Expected on a clean SDR boot:
-`hs=1 bw=2 ddr=0 clk=50000000`, `dw` near `sw`, `dx=0`, and a lower `cus`
-than the p3e SDR baseline.
+regions and both vroots matched.
+
+The p4 boot reached the lock screen at **4:35**, with the wallpaper at the
+same time (p3e's wallpaper had lagged by about 35 s). The `t=900` header read
+`hs=1 bw=2 ddr=0 clk=50000000 vr=320274 vs=1168823 vi=287481 pm=3 ps=2
+ow=28670 at=28686 aw=0 dw=27829 dx=0`; at SDR the owner registered 16 ms
+before the store open, so the wait was not needed. `dw=dx=wbk=27829`: every
+4 KiB slot used ADMA2, none failed, and every verify readback passed. `cw`
+was 58,946 and `cus` fell from p3e's 68.0 s to **32.3 s** (1.15 ms to 0.55 ms
+mean per command) for about 2% more slots. The lock-screen time is within the
+SDR range; the same-time wallpaper is consistent with faster writes but one
+boot does not prove it.
+
+The read-only TWRP audit (91% battery) found **364,564 pages** (+3,288), all
+with two valid records, 0 bad CRCs and 0 regressed or missing; **+27,829
+sequence advances — exactly `wbk` and `dw`** — for **633,351 cumulative**
+against the common post-patch baseline. Record SHA-256 `2ec63edb`, canary page
+9 sequence 2 slot 1 and its seed-derived content matched, and the store
+header, both GPT copies, BOOT and its tail, RECOVERY, EFS, sec_efs, the
+manifest, both vroots and the full padded SHNGROOT were unchanged. This
+qualifies the ADMA2 write path at SDR with store verify on, not power-loss
+durability or a boot-time gain.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
