@@ -867,7 +867,7 @@ sr=35905 sb=47773 sw=58901 wbk=27254 cw=58901 cus=67974048 cmx=103309
 `ddrt=1`, `bw=2`, `ddr=0` and `clk=50000000` confirm the 128 KiB DDR read
 matched the SDR read and the revert was clean; the store then ran at SDR with
 verify on and normal counters. This qualifies DDR **reads and the switch**, not
-the store at DDR. The read-only audit found **355,933 pages** (+3,964), all
+the store at DDR. The read-only audit found **355,933 pages** (+4,393), all
 with two valid record copies, 0 bad CRCs, 0 regressed or missing, and
 **+27,254 sequence advances — exactly `wbk` at `t=900`**, so the latch held
 and nothing was written after the sample; the canary and protected regions
@@ -906,9 +906,18 @@ whether or not the owner exists, and `native_ufs_store_open()` waits up to
 The stats header now carries `pm=` (requested mode), `ps=` (RamBlock persist
 state), `ow=` (owner registration, ms), `at=` (first store open, ms) and `aw=`
 (owner wait, ms). This also closes a fail-open path that existed at SDR; that
-path had only been winning the race. The next diagnostic image keeps DDR
-active with `gta4l-emmc-ddr52=2` and `gta4l-store-verify=1`; a clean boot with
-`pm=3 ps=2 aw>0 sr/sw>0` qualifies the store at DDR for the first time.
+path had only been winning the race.
+
+Image `p3g` (`43fbc5fd`, payload `24121aca`, kernel `eaf2d356`, p69
+`fb337ef7`) carries the race fix with `gta4l-emmc-ddr52=2`,
+`gta4l-store-verify=1` and a 10x90 s stats ring. It passed 29/29 preflight
+gates, the exact-kernel storage audit `storage-abi-p3g` (190 slots/181
+bindings) and the stack-frame gate (`native_ufs_store_open` 128 B); it was
+written once to BOOT with full readback at 100% battery and the tail,
+RECOVERY, EFS, sec_efs, manifest and both vroots matched. Not booted. Expected
+on a clean boot: `pm=3 ps=2`, `aw>0`, `hs=1 bw=6 ddr=1 clk=100000000`, and
+`sr/sw/cw` non-zero. A refusal instead shows `owner timeout` and leaves Data
+unpublished.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
