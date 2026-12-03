@@ -1098,6 +1098,23 @@ which points to readers losing the lock repeatedly to a writer that re-takes
 it between page commits (the P3 yield loop), not to one long hold. That
 handoff cause is an inference; the counters do not show lock order.
 
+The second q1 boot's read-only audit (98% battery) matched exactly:
+**365,069 pages (+12)**, all two-copy, 0 single-copy, 0 bad CRCs, 0 regressed
+or missing, and **+23,349 advances (793,504 cumulative)**; the record check
+**23,349 + 12 = 23,361 = `rk`** passed. Record SHA-256 `4c816894`; canary and
+all protected regions matched.
+
+Image `q2` (`66eed437`, payload `70388847`, kernel `11f8d26a`, p69 pending)
+is the fair-handoff measurement image. RamBlock `299e2f0` counts waiting
+readers and gives one scheduling tick to the gate before a write re-takes the
+lock between page commits, targeting the 1.76 s read tail without changing
+commit order or durability. Same DDR52 + ADMA, verify off, 10x30 s q1 ring.
+It passed 29/29 preflight against the exact-kernel audit
+`storage-abi-q2-final` (190/181) and was written once to BOOT with full
+readback at 100% battery; p69 `6204ca2b`; the protected regions and both
+vroots matched. Not booted. The q1 audit baseline is 793,504 advances and
+365,069 pages.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
