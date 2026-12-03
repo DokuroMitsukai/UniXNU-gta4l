@@ -1053,6 +1053,17 @@ manifest, both vroots and the full padded SHNGROOT were unchanged. Verify was
 off, so this confirms the record stream, not every slot's contents; p7 is the
 daily candidate and p6 remains the verified DDR+ADMA baseline.
 
+Image `q1` (`a622a952`, payload `9de9b3f3`, kernel `7dc702be`, p69
+`dd5deb28`) is the read/write Data-lock-wait measurement image. It adds
+RamBlock `50eb6bc` (separate read and write lock waits, maxima, and a read
+histogram at 1, 10 and 100 ms) and the board q1 row under
+`gta4l-emmc-stats-q1=1`. DDR52 + ADMA, `gta4l-store-verify=0`, 10x30 s ring.
+It passed 29/29 preflight against the exact-kernel audit
+`storage-abi-q1-final` (190/181) and was written once to BOOT with full
+readback at 98% battery; the protected regions and both vroots matched. Not
+booted. The q1 boot is a measurement, not a daily image; the stats panic
+lands at `t=300`, about 5.5 min after power-on.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
