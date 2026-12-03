@@ -988,6 +988,13 @@ manifest, both vroots and the full padded SHNGROOT were unchanged. This
 qualifies the ADMA2 write path at SDR with store verify on, not power-loss
 durability or a boot-time gain.
 
+Image `p5` (`58fd88b0`, payload `ebfb951a`, kernel `032e6e89`, p69
+`f786096c`) is the verify-off timing run: SDR, ADMA writes, `gta4l-store-verify=0`.
+It passed 29/29 preflight against `storage-abi-p4` and was written once with
+full readback at 95% battery; the protected regions matched. Not booted. This
+image measures the write path without slot readback; p4 remains the verified
+baseline, and p5 does not qualify silent slot corruption.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
