@@ -1010,6 +1010,18 @@ manifest, both vroots and the full padded SHNGROOT were unchanged. Since slot
 verification was off, this confirms the record stream, not every slot's
 contents; p4 remains the verified baseline.
 
+Image `p6` (`24e56f21`, payload `9034ecc8`, kernel `04f49477`, p69
+`915e4977`) is the first **DDR52 + ADMA2 write** combination, with
+`gta4l-store-verify=1` and a 5x60 s stats ring. It carries the stats-freeze
+fix (`57b359f`): the latch closes before the final sample, the controller
+gate is drained, and the header reports `rk` (successful record CMD24s) and
+`lk` (drain success). It passed 29/29 preflight against the exact-kernel
+audit `storage-abi-p6-final` (190/181) and was written once to BOOT with full
+readback at 99% battery; the protected regions and both vroots matched. Not
+booted. Expected on the boot: `hs=1 bw=6 ddr=1 clk=100000000`, `dw` equal to
+the slot writes, `dx=0`, `lk=1`, and `rk` equal to the audit advance plus the
+new-page count.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
