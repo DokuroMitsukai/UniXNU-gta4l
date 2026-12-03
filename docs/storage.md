@@ -852,6 +852,30 @@ header reads `hs=1 bw=2 ddr=0 ddrt=1 clk=50000000` with normal store counters.
 A failed read or compare panics with `r= clear= s= bad= off=`; a stall at the
 boot bar means the DDR read itself hung.
 
+The p3e boot reached the lock screen at **4:18** (wallpaper about 35 s later,
+consistent with store verify). The `t=900` header read:
+
+```text
+dt=87 wrp=20 wrs=31 rws=1 hs=1 bw=2 ddr=0 ddrt=1 clk=50000000
+vr=311861 vs=1161473 vi=333267
+t=900 rr=15322 rw=6285 rb=145636864 wb=1116323984
+sr=35905 sb=47773 sw=58901 wbk=27254 cw=58901 cus=67974048 cmx=103309
+```
+
+`ddrt=1`, `bw=2`, `ddr=0` and `clk=50000000` confirm the 128 KiB DDR read
+matched the SDR read and the revert was clean; the store then ran at SDR with
+verify on and normal counters. This qualifies DDR **reads and the switch**, not
+the store at DDR. The read-only audit found **355,933 pages** (+3,964), all
+with two valid record copies, 0 bad CRCs, 0 regressed or missing, and
+**+27,254 sequence advances — exactly `wbk` at `t=900`**, so the latch held
+and nothing was written after the sample; the canary and protected regions
+matched. Image `p3f` (`d5a43600`, payload `82d1e9b4`, kernel `ecb0c15a`, p69
+`38c9b12b`) keeps DDR active (`gta4l-emmc-ddr52=2`) with verify on; flashed
+with full readback and 94% battery, boot pending. Expected header:
+`hs=1 bw=6 ddr=1 ddrt=0 clk=100000000` (the test does not run in `=2`), with
+`sr/sw` non-zero. If the windows still crawl at DDR, this mode is not
+representative and the SDR store image stays the fallback.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
