@@ -989,11 +989,26 @@ qualifies the ADMA2 write path at SDR with store verify on, not power-loss
 durability or a boot-time gain.
 
 Image `p5` (`58fd88b0`, payload `ebfb951a`, kernel `032e6e89`, p69
-`f786096c`) is the verify-off timing run: SDR, ADMA writes, `gta4l-store-verify=0`.
-It passed 29/29 preflight against `storage-abi-p4` and was written once with
-full readback at 95% battery; the protected regions matched. Not booted. This
-image measures the write path without slot readback; p4 remains the verified
-baseline, and p5 does not qualify silent slot corruption.
+`f786096c`) is the verify-off timing run: SDR, ADMA writes,
+`gta4l-store-verify=0`. It passed 29/29 preflight against `storage-abi-p4`
+and was written once with full readback at 95% battery; the protected regions
+matched.
+
+The p5 boot reached the **lock screen at 4:05** and the wallpaper at **4:09**,
+the fastest persistent-store boot so far (the verify-off cache-trim PIO boot
+was 4:20/4:40). The stats screen was skipped and the tablet hard-powered off,
+so there is no `wbk`, `dw`/`dx` or `cus` for this boot; the lock-screen time is
+the timing result.
+
+The read-only TWRP audit (97% battery) found **364,625 pages** (+61) with all
+**364,625 two-copy records**, 0 single-copy, 0 bad CRCs, and 0 regressed or
+missing. It recorded **+30,222 sequence advances** for **663,573 cumulative**
+against the common post-patch baseline; record SHA-256 `077821e3`. The canary
+page 9 sequence 2 slot 1 and its seed-derived content matched, and the store
+header, both GPT copies, BOOT and its tail, RECOVERY, EFS, sec_efs, the
+manifest, both vroots and the full padded SHNGROOT were unchanged. Since slot
+verification was off, this confirms the record stream, not every slot's
+contents; p4 remains the verified baseline.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
