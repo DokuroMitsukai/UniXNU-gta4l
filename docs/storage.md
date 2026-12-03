@@ -936,6 +936,39 @@ for this verified run, not physical power-loss durability; the audit checks
 records, canary and the listed protected regions, not every Data slot. Boot
 time stayed near the SDR range, so the run does not demonstrate a speed gain.
 
+### ADMA2 writes
+
+The 4 KiB page-slot write now has an opt-in ADMA2 path (`7a6fb19`). It reuses
+the block adapter's existing 32-bit descriptor table and 64 KiB bounce buffer
+when `gta4l-emmc-dma=1`; otherwise the PIO CMD25 path is unchanged. CMD23
+still bounds the transfer, and the caller cleans the table and the slot with
+`kIOMemoryIncoherentIOStore` before the kick. The transfer mode is
+`BLOCK_COUNT_EN | MULTI | DMA_EN` with no auto-CMD12, because CMD23 already
+stops the card. The controller's ADMA select is restored to PIO before the
+TRAN wait, and any data fault or R1 error goes through the existing bounded
+stop/reset path.
+
+`gta4l_emmc_write_blocks_adma` returns `GTA4L_EMMC_ERR_NO_CMD23` only when
+CMD23 was refused and no data was sent, so the store may fall back to CMD24.
+Any later failure latches the store closed and suppresses the record; the old
+slot stays selected. Record sectors remain single-sector CMD24. The stats
+header adds `dw=` (ADMA write attempts) and `dx=` (failed attempts).
+
+Host coverage: ADMA write success with byte-for-byte slot capture, descriptor
+fault, missing TC, length error, data CRC, R1 error and CMD23 refusal in the
+core suite (250 scenarios/141 mutation controls), plus a store integration
+scenario that checks the captured slot and that a failed transfer blocks the
+record and all later writes. The store suite passes.
+
+Image `p4` (`373d0450`, payload `1b23655f`, kernel `032e6e89`, p69
+`903600cf`) runs **SDR** (`gta4l-emmc-ddr52=0`) with `gta4l-emmc-dma=1`,
+`gta4l-store-verify=1` and a 10x90 s stats ring. It passed 29/29 preflight,
+the exact-kernel audit `storage-abi-p4` (190/181) and the stack gate; it was
+written once to BOOT with full readback at 100% battery, and the protected
+regions and both vroots matched. Not booted. Expected on a clean SDR boot:
+`hs=1 bw=2 ddr=0 clk=50000000`, `dw` near `sw`, `dx=0`, and a lower `cus`
+than the p3e SDR baseline.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
