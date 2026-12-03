@@ -1036,6 +1036,15 @@ vroots and the full padded SHNGROOT were unchanged. This qualifies DDR52
 reads with ADMA2 writes and store verify on, and validates the stats freeze;
 it is one boot, not a failure-rate or power-loss qualification.
 
+Image `p7` (`6d665915`, payload `c452c110`, kernel `04f49477`, p69
+`740ad933`) is the daily-image candidate: DDR52 reads, ADMA2 writes,
+`gta4l-store-verify=0` and no stats ring. It passed 29/29 preflight against
+the same exact-kernel audit `storage-abi-p6-final` (190/181) and was written
+once to BOOT with full readback at 98% battery; the protected regions and
+both vroots matched. Not booted. The next boot is the final timing
+measurement; because slot verification is off, p6 remains the DDR+ADMA
+verified baseline and p7 does not qualify silent slot corruption.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
