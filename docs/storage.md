@@ -1041,9 +1041,17 @@ Image `p7` (`6d665915`, payload `c452c110`, kernel `04f49477`, p69
 `gta4l-store-verify=0` and no stats ring. It passed 29/29 preflight against
 the same exact-kernel audit `storage-abi-p6-final` (190/181) and was written
 once to BOOT with full readback at 98% battery; the protected regions and
-both vroots matched. Not booted. The next boot is the final timing
-measurement; because slot verification is off, p6 remains the DDR+ADMA
-verified baseline and p7 does not qualify silent slot corruption.
+both vroots matched. The p7 boot reached the lock screen at **3:24** and the
+wallpaper at **3:29**, the fastest persistent boot so far.
+
+The read-only TWRP audit (98% battery) found **365,034 pages (+397)**, all
+with two valid records, 0 single-copy, 0 bad CRCs, 0 regressed or missing, and
+**+45,940 advances (739,723 cumulative)**; record SHA-256 `db470b77`. Canary
+page 9 sequence 2 slot 1 and its seed-derived content matched, and the store
+header, both GPT copies, BOOT and its tail, RECOVERY, EFS, sec_efs, the
+manifest, both vroots and the full padded SHNGROOT were unchanged. Verify was
+off, so this confirms the record stream, not every slot's contents; p7 is the
+daily candidate and p6 remains the verified DDR+ADMA baseline.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
