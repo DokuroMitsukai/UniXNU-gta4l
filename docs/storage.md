@@ -1185,7 +1185,9 @@ Image `q5` (`662951c0`, payload `91ccfee0`, kernel `c48b4640`) is the
 reader-drain measurement. RamBlock `8347a70` replaces the polling with an
 admission lock: a writer sleeps until queued readers drain, the last reader
 wakes it, bounded at 50 ms. Same q1 ring; 29/29 preflight against
-`storage-abi-q5-final` (190/181); the flash is in progress.
+`storage-abi-q5-final` (190/181) and was written once with full readback at
+97% battery; p69 `2a5832dd`; the protected regions and both vroots matched.
+Not booted.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
