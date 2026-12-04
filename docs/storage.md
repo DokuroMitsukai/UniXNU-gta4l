@@ -1210,7 +1210,22 @@ turn. The q2–q5 sleep/poll/admission code is removed. The q1 header adds
 wakeups) and the reader/writer queue maxima. It passed 29/29 preflight against
 the exact-kernel audit `storage-abi-q6-final` (190/181) and was written once
 with full readback at 94% battery; p69 `e43283a5`; the protected regions and
-both vroots matched. Not booted.
+both vroots matched.
+
+The q6 boot's header read `ddr=1 bw=6 clk=100000000 dw=wbk=25648 dx=0
+rk=29684 lk=1 rmx=23800 wmx=349500 rhm=5 wh100=6 rsc=118 glw=0 qrm=5 qwm=6`.
+Reads waited 13.0 s in total (mean 0.79 ms, q5 1.12 ms) and writes 17.6 s;
+`lmr` was 206 ms, `h100` 6, `h10` 49 and `h1` 2,948; `lmw` was 210 ms. The
+longest read wait fell from q5's 1.085 s and the handoff maximum from 47 to
+5, and the 6 reads that still waited ≥100 ms matched the 6 write holds
+≥100 ms (worst 350 ms). The owner reported the stalls as distinct freezes and
+"a little better"; one boot, and this boot wrote 4,036 new pages against about
+12 normally, so the comparison is indicative.
+
+The q6 audit (98% battery) found **370,821 pages (+4,036)**, all two-copy,
+0 single-copy, 0 bad CRCs, 0 regressed or missing, and **+25,648 advances
+(934,536 cumulative)**; **25,648 + 4,036 = 29,684 = `rk`**. Record SHA-256
+`50bcade5`; the chunked SHNGROOT, canary and all protected regions matched.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
