@@ -324,6 +324,10 @@ def check_archive_imports(undefined):
             'native_ram_block_read_wait_1ms',
             'native_ram_block_read_wait_10ms',
             'native_ram_block_read_wait_100ms',
+            'native_ram_block_read_lock_hold_max_ns',
+            'native_ram_block_write_lock_hold_max_ns',
+            'native_ram_block_gate_handoffs',
+            'native_ram_block_read_wait_handoffs_max',
             'native_data_persist_state'):
             continue
         checked.add(name.lstrip('_'))

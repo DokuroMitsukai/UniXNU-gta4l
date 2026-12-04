@@ -176,6 +176,10 @@ extern volatile uint64_t native_ram_block_write_waits;
 extern volatile uint64_t native_ram_block_read_wait_1ms;
 extern volatile uint64_t native_ram_block_read_wait_10ms;
 extern volatile uint64_t native_ram_block_read_wait_100ms;
+extern volatile uint64_t native_ram_block_read_lock_hold_max_ns;
+extern volatile uint64_t native_ram_block_write_lock_hold_max_ns;
+extern volatile uint64_t native_ram_block_gate_handoffs;
+extern volatile uint64_t native_ram_block_read_wait_handoffs_max;
 extern volatile uint32_t native_data_persist_state;
 #ifdef GTA4L_EMMC_BLOCK_HOST_TEST
 /* The host harness does not link RamBlock; the counters stay zero. */
@@ -195,6 +199,10 @@ volatile uint64_t native_ram_block_write_waits;
 volatile uint64_t native_ram_block_read_wait_1ms;
 volatile uint64_t native_ram_block_read_wait_10ms;
 volatile uint64_t native_ram_block_read_wait_100ms;
+volatile uint64_t native_ram_block_read_lock_hold_max_ns;
+volatile uint64_t native_ram_block_write_lock_hold_max_ns;
+volatile uint64_t native_ram_block_gate_handoffs;
+volatile uint64_t native_ram_block_read_wait_handoffs_max;
 volatile uint32_t native_data_persist_state;
 #endif
 }
@@ -245,6 +253,7 @@ struct gta4l_stats_line {
 	uint64_t r_lock_wait, w_lock_wait, r_lock_max, w_lock_max;
 	uint64_t r_waits, w_waits;
 	uint64_t r_wait_1ms, r_wait_10ms, r_wait_100ms;
+	uint64_t r_hold_max, w_hold_max, r_wait_handoffs;
 	uint64_t open_us;
 };
 
@@ -304,6 +313,14 @@ gta4l_stats_sample(uint32_t seconds)
 	    __ATOMIC_RELAXED);
 	line->r_wait_100ms = __atomic_load_n(&native_ram_block_read_wait_100ms,
 	    __ATOMIC_RELAXED);
+	line->r_hold_max = __atomic_load_n(
+	    &native_ram_block_read_lock_hold_max_ns,
+	    __ATOMIC_RELAXED) / 1000u;
+	line->w_hold_max = __atomic_load_n(
+	    &native_ram_block_write_lock_hold_max_ns,
+	    __ATOMIC_RELAXED) / 1000u;
+	line->r_wait_handoffs = __atomic_load_n(
+	    &native_ram_block_read_wait_handoffs_max, __ATOMIC_RELAXED);
 	line->open_us = __atomic_load_n(&g_stats_open_us, __ATOMIC_RELAXED);
 }
 
@@ -344,13 +361,24 @@ gta4l_stats_run(void)
 		    &g_stats_record_writes, __ATOMIC_RELAXED);
 		uint32_t freezeDrained = __atomic_load_n(
 		    &g_store_freeze_drained, __ATOMIC_RELAXED);
+		uint64_t rHoldMax = 0u, wHoldMax = 0u, rWaitHandoffs = 0u;
+
+		if (g_stats_count != 0u) {
+			const struct gta4l_stats_line *last =
+			    &g_stats_ring[g_stats_count - 1u];
+
+			rHoldMax = last->r_hold_max;
+			wHoldMax = last->w_hold_max;
+			rWaitHandoffs = last->r_wait_handoffs;
+		}
 
 		used += (size_t)snprintf(g_stats_text + used,
 		    sizeof(g_stats_text) - used,
 		    "GTA4L-EMMC-STATS n=%u interval=%us dt=%u wrp=%u wrs=%u "
 		    "rws=%u hs=%u bw=%u ddr=%u ddrt=%u clk=%llu vr=%llu "
 		    "vs=%llu vi=%llu pm=%u ps=%u ow=%llu at=%llu aw=%llu "
-		    "dw=%llu dx=%llu rk=%llu lk=%u q1=%u\n",
+		    "dw=%llu dx=%llu rk=%llu lk=%u q1=%u "
+		    "rmx=%llu wmx=%llu rhm=%llu\n",
 		    g_stats_count, g_stats_interval_s, g_store_device_type,
 		    g_store_wr_rel_param, g_store_wr_rel_set,
 		    g_store_rel_wr_sec_c, g_store_hs_timing,
@@ -372,7 +400,9 @@ gta4l_stats_run(void)
 		    (unsigned long long)__atomic_load_n(
 		    &g_stats_adma_write_fails, __ATOMIC_RELAXED),
 		    (unsigned long long)recordWrites, freezeDrained,
-		    g_stats_q1);
+		    g_stats_q1, (unsigned long long)rHoldMax,
+		    (unsigned long long)wHoldMax,
+		    (unsigned long long)rWaitHandoffs);
 		for (i = 0u; (i < g_stats_count) && (used < sizeof(g_stats_text));
 		    i++) {
 			const struct gta4l_stats_line *l = &g_stats_ring[i];
