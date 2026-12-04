@@ -1112,8 +1112,34 @@ commit order or durability. Same DDR52 + ADMA, verify off, 10x30 s q1 ring.
 It passed 29/29 preflight against the exact-kernel audit
 `storage-abi-q2-final` (190/181) and was written once to BOOT with full
 readback at 100% battery; p69 `6204ca2b`; the protected regions and both
-vroots matched. Not booted. The q1 audit baseline is 793,504 advances and
-365,069 pages.
+vroots matched.
+
+The q2 boot's header read `ddr=1 bw=6 clk=100000000 pm=3 ps=2 at=28493
+ow=28496 aw=51 dw=24688 dx=0 rk=24700 lk=1 q1=1`. Reads waited 31.8 s
+(q1 38.2 s) and writes 13.9 s (q1 7.8 s); `lmr` fell from 1.763 s to
+**936 ms**, but reads at or above 100 ms were **80 vs 73** and the 10–100 ms
+bin was 262 vs 297. Nearly all read waiting again fell in `t=120..240`; the
+last three rows added 11 ms. The 1 ms reader yield reduced the worst case but
+did not remove the ≥100 ms tail and doubled the write wait, so fairness
+alone is not the fix.
+
+The read-only TWRP audit (100% battery) found **365,081 pages (+12)**, all
+two-copy, 0 single-copy, 0 bad CRCs, 0 regressed or missing, and **+24,688
+advances (818,192 cumulative)**; the record check **24,688 + 12 = 24,700 =
+`rk`** passed. Record SHA-256 `6a989d03`; canary and all protected regions
+matched.
+
+Image `q3` (`c04d30cb`, payload `b65aba9b`, kernel `e4f27877`, p69
+`c66f2578`) is the lock-trace measurement image. It adds RamBlock `c337937`
+(longest hold split by read/write, total unlock handoffs, and the most
+handoffs a read wait spanned) and prints `rmx`/`wmx`/`rhm` in the q1 header.
+DDR52 + ADMA, verify off, 10x30 s ring. It passed 29/29 preflight against the
+exact-kernel audit `storage-abi-q3-final` (190/181) and was written once with
+full readback at 100% battery; p69 `c66f2578`, the tail, protected regions
+and userdata manifest matched. The automated post after-image block read
+returned empty once; an immediate read-only recheck matched `ad7facb2` and
+the full p69. Not booted. The q2 audit baseline is 818,192 advances and
+365,081 pages.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
