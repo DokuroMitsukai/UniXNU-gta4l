@@ -456,8 +456,8 @@ BOOT is written, with a full readback, and only the owner boots the tablet.
 ### 6a. Finalized persistent-store image (p8)
 
 The persistent Data image qualified for hardware is built from these public
-revisions: UniXNU `aecb31c1` (branch `persistence/userdata-store`), RamBlock
-`c9e0d21e` (branch `persist/v2-double-buffer`) and the VerifiedRoot kit
+revisions: UniXNU `e4d50ca` (branch `persistence/userdata-store`), RamBlock
+`33ed000` (branch `persist/v2-double-buffer`) and the VerifiedRoot kit
 `def0266`. It uses the fair gate, DDR52 with ADMA, write-through persistence,
 verify off and no timing ring. `ARGS` lists the arguments passed in addition
 to the builder's own; the builder still adds the `[payload] kernel_args` of
@@ -493,8 +493,9 @@ python3 -B scripts/package-gta4l-diagnostic.py \
   --expect-diagnostic emmc-block-3-root-data --output out/gta4l/image/boot.img
 ```
 
-The build used here produced payload `a932be7d` and BOOT `c35fad96` with
-kernel `e08e9c17`, and passed 29/29 preflight against the exact-kernel audit
+The image on disk was built before the tests-only RamBlock re-pin; rebuilding
+with `33ed000` reproduces kernel `e08e9c17` exactly. It produced payload
+`a932be7d` and BOOT `c35fad96`, and passed 29/29 preflight against the exact-kernel audit
 `storage-abi-q6-final` (190/181). The same kernel with the 10x30 s timing ring
 booted as q6 and audited exactly (370,821 pages, 934,536 advances); the p8
 image itself has not been booted.

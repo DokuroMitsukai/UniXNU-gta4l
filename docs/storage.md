@@ -1230,7 +1230,8 @@ The q6 audit (98% battery) found **370,821 pages (+4,036)**, all two-copy,
 Image `p8` is the finalized persistent-store build for this PR: the q6 kernel
 (`e08e9c17`, fair gate, DDR52 + ADMA) with verify off and no timing ring, so it
 carries no stats screen. Payload `a932be7d`, BOOT `c35fad96`, built from the
-public UniXNU `aecb31c1` and RamBlock `c9e0d21e` pins; it passed 29/29 preflight
+public UniXNU and RamBlock pins (RamBlock moved to `33ed000`, a tests-only
+re-pin that reproduces kernel `e08e9c17`); it passed 29/29 preflight
 against the exact-kernel audit `storage-abi-q6-final` (190/181) and has not
 been flashed or booted. The exact build recipe is in `docs/building.md` §6a.
 The kernel is the one q6 booted and audited; only the boot arguments differ.
