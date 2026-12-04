@@ -1141,6 +1141,32 @@ returned empty once; an immediate read-only recheck matched `ad7facb2` and
 the full p69. Not booted. The q2 audit baseline is 818,192 advances and
 365,081 pages.
 
+The q3 boot's header read `ddr=1 bw=6 clk=100000000 pm=3 ps=2 at=27502
+ow=27504 aw=51 dw=30230 dx=0 rk=30244 lk=1 q1=1 rmx=20436 wmx=95138
+rhm=528`. Reads waited 23.1 s and writes 15.5 s; `lmr` was 1.214 s while the
+longest single read hold was 20.4 ms and the longest write hold 95.1 ms. One
+read wait spanned **528 lock handoffs**, confirming repeated reacquisition
+rather than one long hold.
+
+The q3 audit (97% battery) found **365,095 pages (+14)**, all two-copy, 0
+single-copy, 0 bad CRCs, 0 regressed or missing, and **+30,230 advances
+(848,422 cumulative)**; **30,230 + 14 = 30,244 = `rk`**. Record SHA-256
+`2463a3dd`; canary and protected regions matched. The first audit run stopped
+on a padded-SHNGROOT hash mismatch: the single 9.45 GB read returned three
+different hashes, while the local root image and the 16x59 MB device
+sub-chunks matched. The audit now verifies the area in 64 MiB chunks against
+the local image; all 141 chunks matched, so the earlier mismatch was a
+large-read truncation in TWRP/adb, not a device write.
+
+Image `q4` (`d87d37fc`, payload `3914012b`, kernel `126ab462`) is the
+reader-priority measurement image. RamBlock `75bfb2a` makes every write
+acquisition, at request entry and at each per-page relock, defer while
+readers are queued (bounded at 8 ms); the q1 header adds `wdf`/`wdt`. Same
+DDR52 + ADMA, verify off, 10x30 s ring. It passed 29/29 preflight against the
+exact-kernel audit `storage-abi-q4-final` (190/181); the BOOT-only flash is
+in progress. This first q4 uses a 1 ms polling admission loop, not the
+planned `IOLockSleep` turnstile; host admission tests are still pending.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
