@@ -1201,6 +1201,17 @@ The q5 audit (80% battery) found **366,785 pages (+1,678)**, all two-copy,
 (908,888 cumulative)**; **30,568 + 1,678 = 32,246 = `rk`**. Record SHA-256
 `a01a4769`; the chunked SHNGROOT, canary and all protected regions matched.
 
+Image `q6` (`3b3d2d94`, kernel `e08e9c17`, p69 `e43283a5`) is the fair-gate
+measurement. RamBlock `c9e0d21` replaces every gate acquisition with FairGate:
+release chooses the next owner (readers first, a writer after four reader
+grants) and hands the gate over directly, so an arrival cannot steal a pending
+turn. The q2–q5 sleep/poll/admission code is removed. The q1 header adds
+`wh100` (write holds ≥100 ms), `rsc` (reader-streak hits), `glw` (lost
+wakeups) and the reader/writer queue maxima. It passed 29/29 preflight against
+the exact-kernel audit `storage-abi-q6-final` (190/181) and was written once
+with full readback at 94% battery; p69 `e43283a5`; the protected regions and
+both vroots matched. Not booted.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
