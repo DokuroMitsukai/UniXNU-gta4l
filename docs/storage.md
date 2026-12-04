@@ -1227,6 +1227,14 @@ The q6 audit (98% battery) found **370,821 pages (+4,036)**, all two-copy,
 (934,536 cumulative)**; **25,648 + 4,036 = 29,684 = `rk`**. Record SHA-256
 `50bcade5`; the chunked SHNGROOT, canary and all protected regions matched.
 
+Image `p8` is the finalized persistent-store build for this PR: the q6 kernel
+(`e08e9c17`, fair gate, DDR52 + ADMA) with verify off and no timing ring, so it
+carries no stats screen. Payload `a932be7d`, BOOT `c35fad96`, built from the
+public UniXNU `aecb31c1` and RamBlock `c9e0d21e` pins; it passed 29/29 preflight
+against the exact-kernel audit `storage-abi-q6-final` (190/181) and has not
+been flashed or booted. The exact build recipe is in `docs/building.md` §6a.
+The kernel is the one q6 booted and audited; only the boot arguments differ.
+
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
 
