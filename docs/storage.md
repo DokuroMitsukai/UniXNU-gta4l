@@ -1232,9 +1232,11 @@ Image `p8` is the finalized persistent-store build for this PR: the q6 kernel
 carries no stats screen. Payload `a932be7d`, BOOT `c35fad96`, built from the
 public UniXNU and RamBlock pins (RamBlock moved to `33ed000`, a tests-only
 re-pin that reproduces kernel `e08e9c17`); it passed 29/29 preflight
-against the exact-kernel audit `storage-abi-q6-final` (190/181) and has not
-been flashed or booted. The exact build recipe is in `docs/building.md` §6a.
-The kernel is the one q6 booted and audited; only the boot arguments differ.
+against the exact-kernel audit `storage-abi-q6-final` (190/181). It was then
+written once to BOOT only with full readback at 100% battery: post-write p69
+`cee06047`, with the tail and every protected region unchanged. It has not
+been booted. The exact build recipe is in `docs/building.md` §6a. The kernel
+is the one q6 booted and audited; only the boot arguments differ.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
