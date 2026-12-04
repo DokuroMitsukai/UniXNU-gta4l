@@ -1163,8 +1163,9 @@ reader-priority measurement image. RamBlock `75bfb2a` makes every write
 acquisition, at request entry and at each per-page relock, defer while
 readers are queued (bounded at 8 ms); the q1 header adds `wdf`/`wdt`. Same
 DDR52 + ADMA, verify off, 10x30 s ring. It passed 29/29 preflight against the
-exact-kernel audit `storage-abi-q4-final` (190/181); the BOOT-only flash is
-in progress. This first q4 uses a 1 ms polling admission loop, not the
+exact-kernel audit `storage-abi-q4-final` (190/181) and was written once with
+full readback at 100% battery; p69 `8d29e934`; the protected regions and both
+vroots matched. Not booted. This first q4 uses a 1 ms polling admission loop, not the
 planned `IOLockSleep` turnstile; host admission tests are still pending.
 
 Discard, partition switching and write-back remain out of scope. The one-time
