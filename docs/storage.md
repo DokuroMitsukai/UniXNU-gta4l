@@ -1165,8 +1165,27 @@ readers are queued (bounded at 8 ms); the q1 header adds `wdf`/`wdt`. Same
 DDR52 + ADMA, verify off, 10x30 s ring. It passed 29/29 preflight against the
 exact-kernel audit `storage-abi-q4-final` (190/181) and was written once with
 full readback at 100% battery; p69 `8d29e934`; the protected regions and both
-vroots matched. Not booted. This first q4 uses a 1 ms polling admission loop, not the
-planned `IOLockSleep` turnstile; host admission tests are still pending.
+vroots matched.
+
+The q4 boot's header read `ddr=1 bw=6 clk=100000000 pm=3 ps=2 at=28695
+ow=28696 aw=51 dw=29898 dx=0 rk=29910 lk=1 q1=1 rmx=30039 wmx=100452
+rhm=139 wdf=1180 wdt=124`. Reads waited 25.75 s and writes 16.62 s; `lmr`
+was 858 ms and `h100` 58. The polling admission cut `rhm` from 528 to 139 and
+`lmr` from 1.214 s to 0.858 s, but the ≥100 ms tail persisted and 124 of
+1,180 deferrals hit the 8 ms bound.
+
+The read-only TWRP audit (95% battery) found **365,107 pages (+12)**, all
+two-copy, 0 single-copy, 0 bad CRCs, 0 regressed or missing, and **+29,898
+advances (878,320 cumulative)**; **29,898 + 12 = 29,910 = `rk`**. Record
+SHA-256 `3ddd4f6d`; canary, the chunked SHNGROOT and all protected regions
+matched. This first q4 uses a 1 ms polling admission loop, not the planned
+`IOLockSleep` turnstile; host admission tests are still pending.
+
+Image `q5` (`662951c0`, payload `91ccfee0`, kernel `c48b4640`) is the
+reader-drain measurement. RamBlock `8347a70` replaces the polling with an
+admission lock: a writer sleeps until queued readers drain, the last reader
+wakes it, bounded at 50 ms. Same q1 ring; 29/29 preflight against
+`storage-abi-q5-final` (190/181); the flash is in progress.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
