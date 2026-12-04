@@ -1187,7 +1187,19 @@ admission lock: a writer sleeps until queued readers drain, the last reader
 wakes it, bounded at 50 ms. Same q1 ring; 29/29 preflight against
 `storage-abi-q5-final` (190/181) and was written once with full readback at
 97% battery; p69 `2a5832dd`; the protected regions and both vroots matched.
-Not booted.
+
+The q5 boot's header read `ddr=1 bw=6 clk=100000000 pm=3 ps=2 at=29738
+ow=29740 aw=51 dw=30568 dx=0 rk=32246 lk=1 q1=1 rmx=24402 wmx=234188
+rhm=47 wdf=1767 wdt=15`. Reads waited 18.69 s and writes 29.47 s; `lmr` was
+1.085 s and `h100` 31. The admission sleep cut `h100` from 58 to 31 and `rhm`
+from 139 to 47, but the longest read wait rose from 858 ms to 1.085 s and the
+longest write wait from 580 ms to 1.683 s. It is an improvement in the number
+of long stalls, not yet the UI fix.
+
+The q5 audit (80% battery) found **366,785 pages (+1,678)**, all two-copy,
+0 single-copy, 0 bad CRCs, 0 regressed or missing, and **+30,568 advances
+(908,888 cumulative)**; **30,568 + 1,678 = 32,246 = `rk`**. Record SHA-256
+`a01a4769`; the chunked SHNGROOT, canary and all protected regions matched.
 
 Discard, partition switching and write-back remain out of scope. The one-time
 TWRP recovery install was separately approved.
