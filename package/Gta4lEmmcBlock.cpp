@@ -180,8 +180,11 @@ extern volatile uint64_t native_ram_block_read_lock_hold_max_ns;
 extern volatile uint64_t native_ram_block_write_lock_hold_max_ns;
 extern volatile uint64_t native_ram_block_gate_handoffs;
 extern volatile uint64_t native_ram_block_read_wait_handoffs_max;
-extern volatile uint64_t native_ram_block_writer_deferrals;
-extern volatile uint64_t native_ram_block_writer_deferral_timeouts;
+extern volatile uint64_t native_ram_block_write_hold_100ms;
+extern volatile uint64_t native_ram_block_reader_streak_hits;
+extern volatile uint64_t native_ram_block_gate_lost_wakeups;
+extern volatile uint32_t native_ram_block_reader_queue_max;
+extern volatile uint32_t native_ram_block_writer_queue_max;
 extern volatile uint32_t native_data_persist_state;
 #ifdef GTA4L_EMMC_BLOCK_HOST_TEST
 /* The host harness does not link RamBlock; the counters stay zero. */
@@ -205,8 +208,11 @@ volatile uint64_t native_ram_block_read_lock_hold_max_ns;
 volatile uint64_t native_ram_block_write_lock_hold_max_ns;
 volatile uint64_t native_ram_block_gate_handoffs;
 volatile uint64_t native_ram_block_read_wait_handoffs_max;
-volatile uint64_t native_ram_block_writer_deferrals;
-volatile uint64_t native_ram_block_writer_deferral_timeouts;
+volatile uint64_t native_ram_block_write_hold_100ms;
+volatile uint64_t native_ram_block_reader_streak_hits;
+volatile uint64_t native_ram_block_gate_lost_wakeups;
+volatile uint32_t native_ram_block_reader_queue_max;
+volatile uint32_t native_ram_block_writer_queue_max;
 volatile uint32_t native_data_persist_state;
 #endif
 }
@@ -258,7 +264,8 @@ struct gta4l_stats_line {
 	uint64_t r_waits, w_waits;
 	uint64_t r_wait_1ms, r_wait_10ms, r_wait_100ms;
 	uint64_t r_hold_max, w_hold_max, r_wait_handoffs;
-	uint64_t w_deferrals, w_deferral_timeouts;
+	uint64_t w_hold_100ms, reader_streak_hits, gate_lost_wakeups;
+	uint64_t reader_queue_max, writer_queue_max;
 	uint64_t open_us;
 };
 
@@ -326,10 +333,16 @@ gta4l_stats_sample(uint32_t seconds)
 	    __ATOMIC_RELAXED) / 1000u;
 	line->r_wait_handoffs = __atomic_load_n(
 	    &native_ram_block_read_wait_handoffs_max, __ATOMIC_RELAXED);
-	line->w_deferrals = __atomic_load_n(
-	    &native_ram_block_writer_deferrals, __ATOMIC_RELAXED);
-	line->w_deferral_timeouts = __atomic_load_n(
-	    &native_ram_block_writer_deferral_timeouts, __ATOMIC_RELAXED);
+	line->w_hold_100ms = __atomic_load_n(
+	    &native_ram_block_write_hold_100ms, __ATOMIC_RELAXED);
+	line->reader_streak_hits = __atomic_load_n(
+	    &native_ram_block_reader_streak_hits, __ATOMIC_RELAXED);
+	line->gate_lost_wakeups = __atomic_load_n(
+	    &native_ram_block_gate_lost_wakeups, __ATOMIC_RELAXED);
+	line->reader_queue_max = __atomic_load_n(
+	    &native_ram_block_reader_queue_max, __ATOMIC_RELAXED);
+	line->writer_queue_max = __atomic_load_n(
+	    &native_ram_block_writer_queue_max, __ATOMIC_RELAXED);
 	line->open_us = __atomic_load_n(&g_stats_open_us, __ATOMIC_RELAXED);
 }
 
@@ -371,7 +384,8 @@ gta4l_stats_run(void)
 		uint32_t freezeDrained = __atomic_load_n(
 		    &g_store_freeze_drained, __ATOMIC_RELAXED);
 		uint64_t rHoldMax = 0u, wHoldMax = 0u, rWaitHandoffs = 0u;
-		uint64_t wDeferrals = 0u, wDeferralTimeouts = 0u;
+		uint64_t wHold100 = 0u, rsc = 0u, glw = 0u;
+		uint64_t qrm = 0u, qwm = 0u;
 
 		if (g_stats_count != 0u) {
 			const struct gta4l_stats_line *last =
@@ -380,8 +394,11 @@ gta4l_stats_run(void)
 			rHoldMax = last->r_hold_max;
 			wHoldMax = last->w_hold_max;
 			rWaitHandoffs = last->r_wait_handoffs;
-			wDeferrals = last->w_deferrals;
-			wDeferralTimeouts = last->w_deferral_timeouts;
+			wHold100 = last->w_hold_100ms;
+			rsc = last->reader_streak_hits;
+			glw = last->gate_lost_wakeups;
+			qrm = last->reader_queue_max;
+			qwm = last->writer_queue_max;
 		}
 
 		used += (size_t)snprintf(g_stats_text + used,
@@ -390,7 +407,8 @@ gta4l_stats_run(void)
 		    "rws=%u hs=%u bw=%u ddr=%u ddrt=%u clk=%llu vr=%llu "
 		    "vs=%llu vi=%llu pm=%u ps=%u ow=%llu at=%llu aw=%llu "
 		    "dw=%llu dx=%llu rk=%llu lk=%u q1=%u "
-		    "rmx=%llu wmx=%llu rhm=%llu wdf=%llu wdt=%llu\n",
+		    "rmx=%llu wmx=%llu rhm=%llu wh100=%llu rsc=%llu glw=%llu "
+		    "qrm=%llu qwm=%llu\n",
 		    g_stats_count, g_stats_interval_s, g_store_device_type,
 		    g_store_wr_rel_param, g_store_wr_rel_set,
 		    g_store_rel_wr_sec_c, g_store_hs_timing,
@@ -415,8 +433,11 @@ gta4l_stats_run(void)
 		    g_stats_q1, (unsigned long long)rHoldMax,
 		    (unsigned long long)wHoldMax,
 		    (unsigned long long)rWaitHandoffs,
-		    (unsigned long long)wDeferrals,
-		    (unsigned long long)wDeferralTimeouts);
+		    (unsigned long long)wHold100,
+		    (unsigned long long)rsc,
+		    (unsigned long long)glw,
+		    (unsigned long long)qrm,
+		    (unsigned long long)qwm);
 		for (i = 0u; (i < g_stats_count) && (used < sizeof(g_stats_text));
 		    i++) {
 			const struct gta4l_stats_line *l = &g_stats_ring[i];
