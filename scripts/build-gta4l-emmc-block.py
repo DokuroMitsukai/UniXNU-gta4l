@@ -328,6 +328,8 @@ def check_archive_imports(undefined):
             'native_ram_block_write_lock_hold_max_ns',
             'native_ram_block_gate_handoffs',
             'native_ram_block_read_wait_handoffs_max',
+            'native_ram_block_writer_deferrals',
+            'native_ram_block_writer_deferral_timeouts',
             'native_data_persist_state'):
             continue
         checked.add(name.lstrip('_'))
