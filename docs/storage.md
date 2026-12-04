@@ -1234,8 +1234,12 @@ public UniXNU and RamBlock pins (RamBlock moved to `33ed000`, a tests-only
 re-pin that reproduces kernel `e08e9c17`); it passed 29/29 preflight
 against the exact-kernel audit `storage-abi-q6-final` (190/181). It was then
 written once to BOOT only with full readback at 100% battery: post-write p69
-`cee06047`, with the tail and every protected region unchanged. It has not
-been booted. The exact build recipe is in `docs/building.md` §6a. The kernel
+`cee06047`, with the tail and every protected region unchanged. The owner
+booted it; the read-only audit at 98% battery found **373,347 pages
+(+2,526)**, all two-copy, 0 single-copy, 0 bad CRCs, 0 regressed or missing,
+and **965,610 cumulative sequence advances (+31,074)**. Record SHA-256
+`bd7c0f72`; p69, the chunked SHNGROOT, the canary and every protected region
+matched. The image has no timing ring, so there is no `rk` to check. The exact build recipe is in `docs/building.md` §6a. The kernel
 is the one q6 booted and audited; only the boot arguments differ.
 
 Discard, partition switching and write-back remain out of scope. The one-time
