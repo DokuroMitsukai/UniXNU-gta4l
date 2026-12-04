@@ -459,7 +459,9 @@ The persistent Data image qualified for hardware is built from these public
 revisions: UniXNU `aecb31c1` (branch `persistence/userdata-store`), RamBlock
 `c9e0d21e` (branch `persist/v2-double-buffer`) and the VerifiedRoot kit
 `def0266`. It uses the fair gate, DDR52 with ADMA, write-through persistence,
-verify off and no timing ring.
+verify off and no timing ring. `ARGS` lists the arguments passed in addition
+to the builder's own; the builder still adds the `[payload] kernel_args` of
+`board.toml` and the diagnostic personality.
 
 ```sh
 cd UniXNU-gta4l
