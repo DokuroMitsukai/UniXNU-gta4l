@@ -200,7 +200,8 @@ offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-cpu-present=1
 sheng-vsync=60 sheng-vsync-fixed=1 gta4l-data-canary=2 gta4l-store-verify=0
 gta4l-emmc-ddr52=2"
 python3 -B scripts/build-gta4l-diagnostic-payload.py \
-  --diagnostic emmc-block-3-root-data --payload-size-mib 80 \
+  --unixnu ../UniXNU --uefi ../Mu-Silicium \
+  --diagnostic emmc-block-3-root-data \
   --data-ramdisk SEED.dbr --data-seed-manifest seed.json \
   --data-seed-report seed-build.json --skip-setup-additions ADDITIONS_DIR \
   --require-launchd-policy --trust-cache original-static-system.bundle \
@@ -219,8 +220,11 @@ The build used here produced payload `a932be7d` and BOOT `c35fad96` with
 kernel `e08e9c17`, and passed 29/29 preflight against the exact-kernel audit
 `storage-abi-q6-final` (190/181). The same kernel with the 10x30 s timing ring
 booted as q6 and audited exactly (370,821 pages, 934,536 advances); the p8
-image itself has not been booted. Rebuilding replaces the per-installation
-inputs, so compare only the kernel, payload and boot hashes.
+image itself has not been booted.
+
+Only the kernel hash is reproducible from the pinned revisions. The payload
+and BOOT hashes also cover per-installation inputs (chip ID, trust cache and
+Data seed), so they differ on a rebuild with different inputs.
 
 ## 7. Release packaging
 
