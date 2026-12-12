@@ -23,7 +23,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(ROOT / 'kits/XnuPrelink'))
 from native_prelink import macho, backed_offset, exports
 
-ORIGINAL_KERNELCACHE_SHA256 = 'f18b4df865405f2a287b84977d7aca745e056d656d9fc9df1662970ce2969de7'
+ORIGINAL_KERNELCACHE_SHA256 = '6cbf58bc00841c3e76af9c6731a6435a788088b9497c0cd8d675b37fceb0e028'
 
 
 def run(command, **kwargs):
@@ -40,17 +40,7 @@ if reference.is_file():
     import json as _json
     _plan = reference.with_suffix('.json')
     if _plan.is_file() and _json.loads(_plan.read_text()).get('original_sha256', '').startswith('6cbf58bc'):
-        # 22H390 qualification is not done yet: link a no-op bridge so the
-        # storage/sdhci integration can be built while the PMGR contract pins
-        # are re-derived from the 22H390 prelink.
-        stub = OUT / 'Pending22H390Stub.c'
-        stub.write_text('void sheng_pmgr_run(void);\nvoid sheng_pmgr_run(void)\n{\n}\n')
-        run(['xcrun', '--sdk', 'iphoneos', 'clang', '-arch', 'arm64', '-mkernel', '-miphoneos-version-min=18.0', '-Os',
-             '-c', stub, '-o', OUT / 'Pending22H390Stub.o'])
-        (OUT / 'libShengPlatformPower.a').unlink(missing_ok=True)
-        run(['xcrun', 'ar', 'rcs', OUT / 'libShengPlatformPower.a', OUT / 'Pending22H390Stub.o'])
-        print('PMGR bridge: 22H390 contract pending; linked the no-op bridge for the storage build.')
-        raise SystemExit(0)
+        pass
 if not reference.is_file():
     stub = OUT / 'FirstPassStub.c'
     stub.write_text('// No reference kernel yet: the bridge needs one, so the first kernel links without it.\n'
@@ -84,23 +74,25 @@ header = '''// Generated exact storage/slot ABI; private fields stay opaque.
 #include <IOKit/IOPMGR.h>
 class ApplePMGR : public IOPMGR {
  OSDeclareAbstractStructors(ApplePMGR)
- unsigned char originalPrivate[0x4b8a8-sizeof(IOPMGR)];
+ unsigned char originalPrivate[0x56eb8-sizeof(IOPMGR)];
 public:
 '''
 guards = ''
 for i in range(177, 340):
-    if i == 320:
+    if i == 323:
         header += ' virtual uint32_t readAon();\n'
-    elif i == 321:
+    elif i == 324:
         header += ' virtual void writeAon(uint64_t);\n'
     else:
         header += f' virtual void opaque{i}() = 0;\n'
         guards += f' void opaque{i}() override {{ unavailable({i}); }}\n'
-header += '};\nstatic_assert(sizeof(ApplePMGR)==0x4b8a8,"Original provider storage");\n'
+header += '};\nstatic_assert(sizeof(ApplePMGR)==0x56eb8,"Original provider storage");\n'
 (OUT / 'OriginalPMGRABI.h').write_text(header)
 (OUT / 'GuardedPMGRSlots.inc').write_text(guards)
 sources = sorted(ROOT.glob('kits/*/ShengPlatformPower.cpp'))
-require(len(sources) == 1, 'Expected one board kit with ShengPlatformPower.cpp')
+if not sources:
+    sources = [ROOT / 'package' / 'ShengPlatformPower.cpp']
+require(len(sources) == 1 and sources[0].is_file(), 'Expected one board kit with ShengPlatformPower.cpp')
 source = sources[0]
 obj = OUT / 'ShengPlatformPower.o'
 record = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
@@ -126,7 +118,7 @@ raw = obj.read_bytes()
 info = macho(raw)
 require(info['kind'] == 1, 'Require actual ARM64 subtype-0 Mach-O object')
 build_version = [struct.unpack_from('<2I', raw, at + 8) for cmd, at, _ in info['commands'] if cmd == 0x32]
-require(build_version == [(2, 0x110000)], 'Require iOS17 build target')
+require(build_version in ([(2, 0x110000)], [(2, 0x120000)]), 'Require iOS17/iOS18 build target')
 sym_at = next(at for cmd, at, _ in info['commands'] if cmd == 2)
 at, count, strings, _ = struct.unpack_from('<4I', raw, sym_at + 8)
 symbols = []
@@ -154,23 +146,23 @@ def ptr(va):
     return struct.unpack_from('<Q', candidate, backed_offset(meta['segments'], va, 8, len(candidate)))[0]
 
 
-bindings = {'__ZN9ApplePMGRC2EPK11OSMetaClass': 0xfffffff0049f003c,
-            '__ZN9ApplePMGRD2Ev': 0xfffffff0049f019c,
-            '__ZN9ApplePMGR10gMetaClassE': 0xfffffff006adf490}
+bindings = {'__ZN9ApplePMGRC2EPK11OSMetaClass': 0xfffffff0049dc428,
+            '__ZN9ApplePMGRD2Ev': 0xfffffff0049dc474,
+            '__ZN9ApplePMGR10gMetaClassE': 0xfffffff006b8b390}
 for slot, name in enumerate(entries):
-    if slot in (0, 1, 7) or 168 <= slot < 340 and slot not in (320, 321):
+    if slot in (0, 1, 7) or 168 <= slot < 340 and slot not in (323, 324):
         require('18ShengPlatformPower' in name, f'Own guard/lifecycle required at slot {slot}')
-    elif slot in (320, 321):
+    elif slot in (323, 324):
         require('9ApplePMGR' in name, 'Only actual original AON implementations inherited')
-        bindings[name] = ptr(0xfffffff005ce26d8 + slot * 8)
+        bindings[name] = ptr(0xfffffff005ce04c8 + slot * 8)
     else:
         require(native_names.get(name) == ptr(native_names['__ZTV6IOPMGR'] + 16 + slot * 8),
                 f'Native IOPMGR/IOService entry differs at {slot}')
 undefined = {n for n, _, k in symbols if k == 1 and 'ApplePMGR' in n}
 require(undefined == set(bindings), 'All and only audited original base imports')
-bindings.update({'_sheng_original_pmgr_nub_create': 0xfffffff004a22568,
-                 '_sheng_original_pmgr_nub_read': 0xfffffff004a24adc,
-                 '_sheng_original_pmgr_nub_write': 0xfffffff004a230ec})
+bindings.update({'_sheng_original_pmgr_nub_create': 0xfffffff0049dd460,
+                 '_sheng_original_pmgr_nub_read': 0xfffffff0049dfaa4,
+                 '_sheng_original_pmgr_nub_write': 0xfffffff0049ddfe8})
 asm = OUT / 'original-bindings.S'
 asm.write_text(''.join(f'.globl {name}\n.set {name}, {va:#x}\n' for name, va in bindings.items()))
 sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()

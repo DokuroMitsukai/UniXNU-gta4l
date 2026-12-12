@@ -132,6 +132,18 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
    - Generate `OS.vroot` and `SystemOS.vroot` + C header via updated `scripts/build-gta4l-window-policies.py` using owner key and `22H390` UUIDs/hashes, then rebuild version-2 `userdata-root.img` and rebuild the kernel so it embeds the new `Gta4lEmmcBlockPolicies.h`.
 2. **Build `22H390` Trust Bundle `[S]`/`[C]`:**
    - Fetch `22H390` `StaticTrustCache` + `Cryptex1,SystemTrustCache`, verify `22H390` `launchd` CDHash coverage, and build `original-static-system.bundle`.
+   - Done 2026-12-12: 2,830 static + 89 System entries, `launchd` CDHash
+     `262516ee…` covered, bundle `f88df9c3…`. `launchd` exec now passes AMFI.
+     Both `fetch-gta4l-trust-inputs.py` and `build-gta4l-original-trust.py`
+     take `--build 21H461|22H390`; the payload refuses a bundle whose
+     `inputs.json` build differs from the selected OS profile, and
+     `devicetree.root_volume()` refuses a `root_match_volume_uuid` that
+     differs from the profile's `root.os_volume_uuid`.
+   - The `gta4l-log=1` writer is compiled out with
+     `CONFIG_XNU_NATIVE_RAM_BLOCK=n` (`Gta4lEmmcBlock.cpp` `logStart` stub).
+     With it off, the window still holds the previous 17 kernel log
+     (`Darwin 23.6.0`); that log is not evidence for an 18 boot. The 18
+     defconfig enables RamBlock so the writer exists.
 3. **Create Fresh `22H390` Packed 1 GiB Data Seed (macOS) `[S]`/`[C]`:**
    - Generate base seed from the mounted `22H390` `OS` image (`UniXNU/scripts/make-data-seed.py`), apply Skip-Setup (`scripts/seed-data-skip-setup.py --build=22H390`), bind the new Data volume UUID into the `18.7.12` defconfig, and rebuild kernel + final exact-kernel storage-ABI audit.
 4. **Package Diagnostic `boot.img` & Enforce `BOOT` Size Gate `[S]`/`[C]`:**

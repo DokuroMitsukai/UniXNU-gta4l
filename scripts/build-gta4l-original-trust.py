@@ -13,10 +13,24 @@ import plistlib
 import struct
 from pathlib import Path
 
-EXPECTED_STATIC = 'da88460e6e513438d5307e5c526f76497a74754476a24da29f239f0c90120fc2'
-EXPECTED_SYSTEM = 'd121ba89167e03aafd00fa687c30cd8ebc4ccafd10c1408adb2ba3de12403651'
-EXPECTED_BUNDLE = '7416ca4f8377146626bb284e2133c76bee6cb4e3ee0af5d648b186235a7323a7'
-LAUNCHD_CDHASH = bytes.fromhex('1d52c69747dffc4b1937d241bdbc9cee3b22df18')
+BUILDS = {
+    '21H461': {
+        'product': 'iPad7,1', 'version': '17.7.11',
+        'device_class': 'j120ap', 'chip': 0x8011, 'board': 12,
+        'static': 'da88460e6e513438d5307e5c526f76497a74754476a24da29f239f0c90120fc2',
+        'system': 'd121ba89167e03aafd00fa687c30cd8ebc4ccafd10c1408adb2ba3de12403651',
+        'bundle': '7416ca4f8377146626bb284e2133c76bee6cb4e3ee0af5d648b186235a7323a7',
+        'launchd': '1d52c69747dffc4b1937d241bdbc9cee3b22df18',
+    },
+    '22H390': {
+        'product': 'iPad7,11', 'version': '18.7.12',
+        'device_class': 'j171ap', 'chip': 0x8010, 'board': 28,
+        'static': '25ce6dfc927fa76a5b5a1ade0f2d85e81491e27ec5697922149fe0bbf3151225',
+        'system': '054faa1cdc97bc6a45b2d497d27ae435eeba72faa39d5ec587c2fe10ebd32569',
+        'bundle': 'f88df9c3b2fe529b49097a143ca53969a2de188ffbce6f3e6688693bbd740b74',
+        'launchd': '262516eeeee58a7445a36776d905090456b2ef7c',
+    },
+}
 
 
 def der(data, at):
@@ -63,22 +77,25 @@ def covers(data, cdhash):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build', choices=sorted(BUILDS), default='21H461')
     parser.add_argument('--manifest', type=Path, required=True)
     parser.add_argument('--static', type=Path, required=True)
     parser.add_argument('--system', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    build = BUILDS[args.build]
+    launchd = bytes.fromhex(build['launchd'])
     manifest = plistlib.loads(args.manifest.read_bytes())
-    if (manifest['ProductVersion'] != '17.7.11' or
-            manifest['ProductBuildVersion'] != '21H461' or
-            'iPad7,1' not in manifest['SupportedProductTypes']):
+    if (manifest['ProductVersion'] != build['version'] or
+            manifest['ProductBuildVersion'] != args.build or
+            build['product'] not in manifest['SupportedProductTypes']):
         raise SystemExit('wrong product, version or build')
     identities = [item for item in manifest['BuildIdentities']
-                  if item['Info']['DeviceClass'] == 'j120ap']
+                  if item['Info']['DeviceClass'] == build['device_class']]
     identity = next(item for item in identities
                     if item['Info']['RestoreBehavior'] == 'Erase' and
-                    int(item['ApChipID'], 16) == 0x8011 and
-                    int(item['ApBoardID'], 16) == 12)
+                    int(item['ApChipID'], 16) == build['chip'] and
+                    int(item['ApBoardID'], 16) == build['board'])
     inputs = {'static': args.static, 'system': args.system}
     im4ps = {}
     for name, component in (('static', 'StaticTrustCache'),
@@ -89,16 +106,16 @@ def main():
             raise SystemExit(f'{component}: manifest SHA-384 mismatch')
         for other in identities:
             if other['Manifest'][component]['Digest'] != entry['Digest']:
-                raise SystemExit(f'{component}: j120ap identities disagree')
+                raise SystemExit(f'{component}: {build["device_class"]} identities disagree')
         im4ps[name] = module(data, component)
     static = im4ps['static']
     system = im4ps['system']
-    static_entries = check_module(static, EXPECTED_STATIC, 'static')
-    system_entries = check_module(system, EXPECTED_SYSTEM, 'system')
-    if not covers(static, LAUNCHD_CDHASH) and not covers(system, LAUNCHD_CDHASH):
+    static_entries = check_module(static, build['static'], 'static')
+    system_entries = check_module(system, build['system'], 'system')
+    if not covers(static, launchd) and not covers(system, launchd):
         raise SystemExit('the real launchd cdhash is not covered by either module')
     bundle = struct.pack('<3I', 2, 12, 12 + len(static)) + static + system
-    if hashlib.sha256(bundle).hexdigest() != EXPECTED_BUNDLE:
+    if hashlib.sha256(bundle).hexdigest() != build['bundle']:
         raise SystemExit('bundle SHA-256 mismatch')
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -111,15 +128,16 @@ def main():
         'manifest_sha256': hashlib.sha256(args.manifest.read_bytes()).hexdigest(),
         'static_im4p_sha256': hashlib.sha256(args.static.read_bytes()).hexdigest(),
         'system_im4p_sha256': hashlib.sha256(args.system.read_bytes()).hexdigest(),
-        'static_module_sha256': EXPECTED_STATIC,
-        'system_module_sha256': EXPECTED_SYSTEM,
+        'build': args.build,
+        'static_module_sha256': build['static'],
+        'system_module_sha256': build['system'],
         'static_entries': static_entries,
         'system_entries': system_entries,
-        'launchd_cdhash': LAUNCHD_CDHASH.hex(),
+        'launchd_cdhash': build['launchd'],
         'launchd_covered': True,
         'bundle': str(destination),
         'bundle_bytes': len(bundle),
-        'bundle_sha256': EXPECTED_BUNDLE,
+        'bundle_sha256': build['bundle'],
         'original_modules_modified': False,
         'apple_personalization_claimed': False,
     }

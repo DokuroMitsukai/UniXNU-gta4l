@@ -306,7 +306,7 @@ boot_partition_bytes = 100663296
 # archives stay out until the 22H390 ABI re-qualification in Phase 2.
 [os_overrides."ipados-18.7.12-22H390".payload]
 kernel_args = [
-  "amfi_get_out_of_my_way=1",
+  "sheng-pmgr=2",
   "serial=3",
   "offline-key-events=1",
   "aks=1",
@@ -362,7 +362,7 @@ kernel_args = [
 # panic screen draws through the kernel vinfo and uses the larger zero cave
 # after the entry padding.
 panic_screen = true
-entry_probe_panic_cave = "0xfffffff007b02df0"
+entry_probe_panic_cave = "0xfffffff007b041d0"
 
 [os_overrides."ipados-18.7.12-22H390".userdata]
 # Signed 22H390 window policies (owner key; anchor 24375cde...).
@@ -370,6 +370,10 @@ objects = [
   { name = "OS.vroot", path = "out/gta4l/s5-policies-18/objects/OS.vroot" },
   { name = "SystemOS.vroot", path = "out/gta4l/s5-policies-18/objects/SystemOS.vroot" },
 ]
+
+[os_overrides."ipados-18.7.12-22H390".payload.adt]
+# 22H390 OS volume on the rebuilt userdata; the board-wide value is the 17.7.11 volume.
+root_match_volume_uuid = "C14D385C-1CEA-4BB7-A6CB-67A37F310C92"
 
 [os_overrides."ipados-18.7.12-22H390".adt.chosen.string]
 # 22H390 AppleImage4 panics without this; iPads use sha2-384.

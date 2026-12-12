@@ -9,6 +9,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <libkern/c++/OSSymbol.h>
+#include <libkern/c++/OSKext.h>
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
 
@@ -57,7 +58,7 @@ void ShengPlatformPower::operator delete(void *memory, size_t size)
 {
   OSObject::operator delete(memory, size);
 }
-static_assert(sizeof(ShengPlatformPower) == 0x4b8a8, "Exact original provider storage");
+static_assert(sizeof(ShengPlatformPower) == 0x56eb8, "Exact original provider storage");
 
 static const OSMetaClass *lookup(const char *text)
 {
@@ -75,10 +76,11 @@ extern "C" void sheng_pmgr_run(void)
   sheng_pmgr_observation[1] = static_cast<uint32_t>(kIOReturnError);
   if (mode > 3 || sheng_pmgr_observation[0]) { sheng_pmgr_checkpoint(); return; }
   sheng_pmgr_observation[0] = 1;
-  kern_return_t result = OSKextLoadKextWithIdentifier("com.apple.driver.ApplePMGR");
+  kern_return_t result = (kern_return_t)OSKext::loadKextWithIdentifier(
+      "com.apple.driver.ApplePMGR", true, false, kOSKextExcludeAll);
   if (result) { sheng_pmgr_observation[1] = static_cast<uint32_t>(result); sheng_pmgr_checkpoint(); return; }
   const OSMetaClass *parent = lookup("ApplePMGR"), *nubMeta = lookup("ApplePMGRNub");
-  if (!parent || parent != &ApplePMGR::gMetaClass || parent->getClassSize() != 0x4b8a8 ||
+  if (!parent || parent != &ApplePMGR::gMetaClass || parent->getClassSize() != sizeof(ApplePMGR) ||
       !nubMeta || nubMeta->getClassSize() != 0x740) { sheng_pmgr_checkpoint(); return; }
   sheng_pmgr_observation[2] = parent->getClassSize();
   void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
