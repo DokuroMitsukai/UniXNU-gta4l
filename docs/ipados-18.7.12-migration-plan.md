@@ -197,7 +197,20 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      (`free` 14, `init` 21, `setProperties` 44, `systemWillShutdown` 79, `probe` 85, `start` 86,
      `stop` 87, `getWorkLoop` 111, `newUserClient` 141, `setPowerState` 155). The generated meta class
      constructor carries the 0x19c0 instance size.
-   - **2026-12-13, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
+   - **2026-12-14, class slots by instruction:** `scripts/analyze-legacy-slots.py` maps a method's
+     `__PRETTY_FUNCTION__` string to the function that logs it and to its vtable slot, and lists the
+     virtual calls inside a function. Validated on both kernels: `start` is slot 86 and `init` 21 in
+     both; `swap_submit` is slot 178 in both. 22H390 `startHardware` is slot **296** (call site
+     `ldr x8,[x8,#0x940]`), not the 288 that slot deltas predict, so the deltas are not usable for
+     anything past the abstract leaves.
+   - **2026-12-14, 17 vs 18 swap path:** the two `swap_submit` bodies make the same calls in the same
+     order; 21H461 slot 241 corresponds to 22H390 **244**, and 22H390 adds a call through **269** in
+     that path. The 24A446 fixture in `UniXNU-sheng` lists the same method set with its slots
+     (`isMainDisplay` 186, `getDotPitch` 190, `startHardware` 305, `kickSwapQueue` 307,
+     `completeCurrentSwap` 312, `validateSwap` 313, `getRefreshAttributes` 319,
+     `collectCompletionReports` 358, `applyStateRequest` 375, `create_default_fb_surface` 316,
+     `cancelSwapsAfterTimeout` 366) and is the template for what a full port needs.
+   - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
 
