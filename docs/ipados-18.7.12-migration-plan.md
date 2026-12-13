@@ -227,6 +227,13 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      then walks `self+0x1670` and each entry's 0xc00 link, handing every request to
      `0xfffffff004c28268` with `entry+0x10`. That is the shape of `kickSwapQueue`; the processing
      helper and entry fields 0x328 (state) are part of it.
+   - **2026-12-14, display starts:** with the generated stand-in linked and `startHardware` at slot
+     296, the boot log reports `gta4l legacy display: instance …, 6592 bytes` and
+     `started on 1200x2000 GOP range`; `start_hardware failed` is gone. SpringBoard still crash-loops,
+     now through an uncaught Objective-C exception (terminate path) rather than the FrontBoardServices
+     trap. Booted image: `boot-18-display4.img` sha256 `8a2fc2e9…`, 386 s up. The next image,
+     `boot-18-display5.img` sha256 `72262ad2…`, keeps that path and raises the crash backtrace to
+     32 frames so the throwing frame is visible.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
