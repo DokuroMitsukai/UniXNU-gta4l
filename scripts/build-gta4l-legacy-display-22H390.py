@@ -147,8 +147,14 @@ def compile_archive(tree, sources, include):
     archive.parent.mkdir(parents=True, exist_ok=True)
     for obj in objects:
         if obj.stem == 'LegacyDisplayStubs':
+            # The kernel runs force-loaded __mod_init_func entries at boot, so
+            # the class would register before the probe and the probe's own
+            # preModLoad/postModLoad pass would register it a second time.
+            # Keep the initializer global for the probe to call, but out of the
+            # kernel's early list.
             subprocess.run(['llvm-objcopy', '--globalize-symbol='
                             '__GLOBAL__sub_I_LegacyDisplayStubs.cpp',
+                            '--remove-section=__DATA,__mod_init_func',
                             str(obj)], check=True)
     subprocess.run(['llvm-ar', 'rcs', str(archive)] +
                    [str(obj) for obj in objects], check=True)
