@@ -217,6 +217,11 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      Entry state words are at 0x314 (state), 0x318 (flags), 0x320; rectangles seen at 0x2e0 /
      0x2e8 / 0x2f0. The list manager is slot **356**, and `swap_submit`'s destination rectangle is
      still at 0x51.
+   - **2026-12-14, swap method candidates:** the queue insert helper is `0xfffffff004c1db18`
+     (reads the request's 0x318, called with `w2=9` from slot 320). Slot 318 takes the request in x1
+     and compares its 0x320 against `self+0x17dc`, which is the shape of `validateSwap`. Slots 317,
+     319, 350 and 356 walk or pop the list; 317 returns `0xe00002be`. These are candidates, not yet
+     named: the 21H461 control run cannot confirm them because its -O0 bodies spill `this`.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
