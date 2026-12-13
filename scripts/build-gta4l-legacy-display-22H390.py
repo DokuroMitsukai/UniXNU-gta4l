@@ -34,6 +34,12 @@ IN_TREE = ((ROOT / 'kits/XnuPrelink/native_prelink.py').is_file() and
            (ROOT / '.cache/xnu-work').is_dir())
 WORK = 'build/gta4l-legacy-display-22'
 BASE_SLOTS = 168
+# Slots the board implements itself instead of trampolining to the original.
+# 296 is where the 22H390 start path calls startHardware
+# (``ldr x8,[x8,#0x940]`` right before the "start_hardware failed" branch).
+OWNED = {
+    296: ('bool', 'startHardware', '()'),
+}
 
 # Original overrides of the IOService slots this class installs (21H461 and
 # 22H390 agree: the pre-168 override list is identical in both).
@@ -198,7 +204,11 @@ def main():
 
     declarations = []
     for index in range(BASE_SLOTS, len(slots)):
-        declarations.append(f'  virtual void opaque{index}();')
+        if index in OWNED:
+            ret, name, arguments = OWNED[index]
+            declarations.append(f'  virtual {ret} {name}{arguments};')
+        else:
+            declarations.append(f'  virtual void opaque{index}();')
 
     header = HEADER.format(overrides='\n'.join(overrides),
                            slots='\n'.join(declarations),
@@ -208,6 +218,8 @@ def main():
     externs = []
     stubs = []
     for index in range(BASE_SLOTS, len(slots)):
+        if index in OWNED:
+            continue
         symbol = f'gta4l_legacy_slot_{index}'
         externs.append(f'extern "C" void {symbol}(void);')
         name = f'opaque{index}'

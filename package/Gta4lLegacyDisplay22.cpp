@@ -20,9 +20,43 @@ extern "C" void native_legacy_display_probe(void);
 extern "C" void native_legacy_display_late_probe(void);
 extern "C" kmod_info_t g_kernel_kmod_info;
 
+static bool gta4l_gop_range(PE_Video *video);
 static IOService *gta4l_pending_display;
 static IOService *gta4l_active_display;
 static int gta4l_display_stage;
+
+// Slot 296 of the original start path. The firmware GOP window is the only
+// resource this board supplies; the check mirrors the 21H461 backend.
+bool
+Gta4lLegacyDisplay::startHardware()
+{
+	unsigned enabled = 0;
+	PE_parse_boot_argn("offline-legacy-gop", &enabled, sizeof(enabled));
+	if (enabled != 1) {
+		return false;
+	}
+	PE_Video video = {};
+	IOService *provider = getProvider();
+	if (!provider || !gta4l_gop_range(&video)) {
+		return false;
+	}
+	IOMemoryMap *mapping = provider->mapDeviceMemoryWithIndex(0,
+	    kIOMapWriteCombineCache);
+	if (!mapping) {
+		return false;
+	}
+	bool valid = mapping->getVirtualAddress() &&
+	    mapping->getPhysicalAddress() == video.v_baseAddr &&
+	    mapping->getLength() == video.v_rowBytes * video.v_height;
+	if (valid) {
+		*reinterpret_cast<uint32_t *>(reinterpret_cast<char *>(this) + 0x17c8) =
+		    (uint32_t)video.v_width;
+		*reinterpret_cast<uint32_t *>(reinterpret_cast<char *>(this) + 0x17cc) =
+		    (uint32_t)video.v_height;
+	}
+	OSSafeReleaseNULL(mapping);
+	return valid;
+}
 
 extern "C" IOService *
 native_legacy_display_allocate(void)
@@ -134,9 +168,11 @@ native_legacy_display_late_probe(void)
 	}
 	if (!display->start(nub)) {
 		IOLog("gta4l legacy display: start failed; service stays attached\n");
+	} else {
+		gta4l_active_display = display;
+		gta4l_display_stage = 3;
+		IOLog("gta4l legacy display: started on %ux%u GOP range\n",
+		    (unsigned)video.v_width, (unsigned)video.v_height);
+		return;
 	}
-	gta4l_active_display = display;
-	gta4l_display_stage = 3;
-	IOLog("gta4l legacy display: started on %ux%u GOP range\n",
-	    (unsigned)video.v_width, (unsigned)video.v_height);
 }

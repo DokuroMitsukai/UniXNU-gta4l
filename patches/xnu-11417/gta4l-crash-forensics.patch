@@ -53,19 +53,20 @@ diff --git a/osfmk/kern/exception.c b/osfmk/kern/exception.c
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -2038,6 +2038,15 @@
+@@ -2038,6 +2038,16 @@
  
  	/* stash the usage into corpse data if making_corpse == true */
  	if (create_corpse == TRUE) {
-+		uintptr_t gta4l_crash_pc[2] = { 0, 0 };
++		uintptr_t gta4l_crash_pc[6] = { 0 };
 +		struct backtrace_user_info gta4l_crash_bt = BTUINFO_INIT;
-+		if (backtrace_user(gta4l_crash_pc, 2, NULL, &gta4l_crash_bt) > 0 &&
-+		    gta4l_crash_bt.btui_error == 0) {
-+			printf("Process[%d] %s user pc 0x%llx lr 0x%llx\n",
-+			    proc_getpid(p), p->p_comm,
-+			    (unsigned long long)gta4l_crash_pc[0],
-+			    (unsigned long long)gta4l_crash_pc[1]);
++		unsigned gta4l_crash_frames = backtrace_user(gta4l_crash_pc, 6,
++		    NULL, &gta4l_crash_bt);
++		printf("Process[%d] %s user frames %u", proc_getpid(p), p->p_comm,
++		    gta4l_crash_bt.btui_error ? 0 : gta4l_crash_frames);
++		for (unsigned gta4l_i = 0; gta4l_i < gta4l_crash_frames; gta4l_i++) {
++			printf(" 0x%llx", (unsigned long long)gta4l_crash_pc[gta4l_i]);
 +		}
++		printf("\n");
  		kr = task_mark_corpse(task);
  		if (kr != KERN_SUCCESS) {
  			if (kr == KERN_NO_SPACE) {
