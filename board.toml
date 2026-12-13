@@ -363,7 +363,7 @@ text_fixups = []
 # panic screen draws through the kernel vinfo and uses the larger zero cave
 # after the entry padding.
 panic_screen = true
-entry_probe_panic_cave = "0xfffffff0074aa3c4"
+entry_probe_panic_cave = "0xfffffff0074aa4c4"
 
 [os_overrides."ipados-18.7.12-22H390".userdata]
 # Signed 22H390 window policies (owner key; anchor 24375cde...).
