@@ -72,8 +72,8 @@ HEADER = '''\
 #include <IOKit/IOUserClient.h>
 #include <libkern/c++/OSMetaClass.h>
 
-class IOMobileFramebufferLegacy : public IOService {{
-  OSDeclareDefaultStructors(IOMobileFramebufferLegacy)
+class Gta4lLegacyDisplay : public IOService {{
+  OSDeclareDefaultStructors(Gta4lLegacyDisplay)
  public:
 {overrides}
 {slots}
@@ -88,18 +88,18 @@ STUBS_HEAD = '''\
 extern "C" {{
 {externs}
 }}
-OSDefineMetaClassAndStructors(IOMobileFramebufferLegacy, IOService)
+OSDefineMetaClassAndStructors(Gta4lLegacyDisplay, IOService)
 '''
 
 TRAMPOLINE = '''
-__attribute__((naked)) {ret} IOMobileFramebufferLegacy::{name}{args}
+__attribute__((naked)) {ret} Gta4lLegacyDisplay::{name}{args}
 {{
   __asm__ volatile("b {symbol}");
 }}
 '''
 
 ABSTRACT = '''
-__attribute__((naked)) {ret} IOMobileFramebufferLegacy::{name}{args}
+__attribute__((naked)) {ret} Gta4lLegacyDisplay::{name}{args}
 {{
   __asm__ volatile("mov x0, #0\\n\\tret");
 }}

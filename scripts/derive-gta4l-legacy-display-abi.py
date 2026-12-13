@@ -102,13 +102,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('kernel', type=Path)
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--pure', default='0xfffffff007b17190',
-                        help='___cxa_pure_virtual address in this kernel')
+    parser.add_argument('--pure',
+                        help='___cxa_pure_virtual address (found in the '
+                             'kernel symbol table when omitted)')
     parser.add_argument('--legacy-vtable', default='0xfffffff005d4fd00')
     parser.add_argument('--base-vtable', default='0xfffffff005d4c4b8')
     args = parser.parse_args()
     report, read, word = read_plan(args.kernel)
-    pure = int(args.pure, 16)
+    pure = args.pure
+    if not pure:
+        import subprocess
+        table = subprocess.run(['llvm-nm', str(args.kernel)],
+                               capture_output=True, text=True, check=True).stdout
+        pure = next((line.split()[0] for line in table.splitlines()
+                     if line.split() and line.split()[-1] == '___cxa_pure_virtual'),
+                    None)
+        if not pure:
+            raise SystemExit('no ___cxa_pure_virtual in the kernel symbol table')
+    pure = int(pure, 16)
     legacy_va = int(args.legacy_vtable, 16)
     base_va = int(args.base_vtable, 16)
     legacy = vtable_slots(word, legacy_va)

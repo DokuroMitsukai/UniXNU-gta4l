@@ -27,7 +27,7 @@ static int gta4l_display_stage;
 extern "C" IOService *
 native_legacy_display_allocate(void)
 {
-	return new IOMobileFramebufferLegacy;
+	return new Gta4lLegacyDisplay;
 }
 
 static bool
