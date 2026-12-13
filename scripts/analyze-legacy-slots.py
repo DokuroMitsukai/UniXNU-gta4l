@@ -117,6 +117,48 @@ class Kernel:
                 sites.append(pc)
         return sites
 
+    def this_fields(self, start, length):
+        """Offsets touched relative to the method's ``this``, with tracking."""
+        tracked = {'x0': 0}
+        seen = {}
+        for code in MD.disasm(self.read(start, length), start):
+            op, args = code.mnemonic, code.op_str
+            try:
+                written = {MD.reg_name(reg) for reg in code.regs_access()[1]}
+            except Exception:
+                written = set()
+            explicit = None
+            if op == 'mov' and ',' in args:
+                dst, src = [v.strip() for v in args.split(',', 1)]
+                if src in tracked:
+                    tracked[dst] = tracked[src]
+                    explicit = dst
+            elif op in ('add', 'sub') and args.count(',') == 2:
+                dst, src, imm = [v.strip() for v in args.split(',')]
+                if src in tracked and imm.startswith('#'):
+                    delta = int(imm[1:], 16)
+                    tracked[dst] = tracked[src] + (delta if op == 'add' else -delta)
+                    explicit = dst
+            elif op in ('ldr', 'str', 'ldrb', 'strb', 'ldrh', 'strh', 'ldur',
+                        'stur') and ',' in args:
+                match = re.search(r'\[(x\d+)(?:, #(0x[0-9a-f]+))?\]', args)
+                if match and match.group(1) in tracked:
+                    offset = tracked[match.group(1)]
+                    if match.group(2):
+                        offset += int(match.group(2), 16)
+                    seen[offset] = seen.get(offset, 0) + 1
+            elif op in ('ldp', 'stp'):
+                match = re.search(r'\[(x\d+)(?:, #(0x[0-9a-f]+))?\]', args)
+                if match and match.group(1) in tracked:
+                    base = tracked[match.group(1)] + (int(match.group(2), 16)
+                                                      if match.group(2) else 0)
+                    seen[base] = seen.get(base, 0) + 1
+                    seen[base + 8] = seen.get(base + 8, 0) + 1
+            for reg in written:
+                if reg != explicit and re.fullmatch(r'x\d+', reg):
+                    tracked.pop(reg, None)
+        return sorted(seen.items())
+
     def virtual_calls(self, start, length):
         last = {}
         calls = []
@@ -135,6 +177,7 @@ def main():
     parser.add_argument('kernel', type=Path)
     parser.add_argument('--string', action='append', default=[])
     parser.add_argument('--vcalls')
+    parser.add_argument('--fields')
     parser.add_argument('--length', type=lambda v: int(v, 0), default=0x900)
     args = parser.parse_args()
     kernel = Kernel(args.kernel)
@@ -144,6 +187,11 @@ def main():
             start = kernel.function_start(pc)
             print(f'{needle} -> xref {pc:#x}, function {start:#x}, '
                   f'slot {kernel.slot_of(start)}')
+    if args.fields:
+        start = int(args.fields, 16)
+        print(f'this-relative fields in {start:#x}:')
+        for offset, count in kernel.this_fields(start, args.length):
+            print(f'  {offset:#x} ({count})')
     if args.vcalls:
         start = int(args.vcalls, 16)
         print(f'virtual calls in {start:#x}:')
