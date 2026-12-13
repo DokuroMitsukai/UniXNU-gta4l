@@ -35,6 +35,20 @@ CONCRETE = 'Gta4lLegacyDisplay'
 # The original class's own bindings.  The vtable symbol includes the 16-byte
 # header that the compiler emits before the first entry.
 ZTV_OFFSET = 16
+# Mangled names of the base class's own IOService overrides, which the derived
+# vtable references by name. Each is bound to its slot's original method.
+NAMED = {
+    '4freeEv': 14,
+    '4initEP12OSDictionary': 21,
+    '13setPropertiesEP8OSObject': 44,
+    '18systemWillShutdownEj': 79,
+    '5probeEP9IOServicePi': 85,
+    '5startEP9IOService': 86,
+    '4stopEP9IOService': 87,
+    '13newUserClientEP4taskPvjPP12IOUserClient': 141,
+    '13setPowerStateEmP9IOService': 155,
+}
+CONST_NAMED = {'11getWorkLoopEv': 111}
 METACLASS = 0xfffffff006bbe580      # returned by the class's gMetaClass accessor
 CONSTRUCTOR = 0xfffffff004c1c034    # base constructor that installs the vtable
 
@@ -146,6 +160,10 @@ class {concrete} : public {cls} {{
 
 OSDefineMetaClassAndStructors({concrete}, {cls})
 
+// The original class's destructor slots are brk stubs, so its destructor body
+// is unreachable. The base subobject only needs a definition to link.
+{cls}::~{cls}() {{}}
+
 {definitions}
 extern "C" IOService *
 native_legacy_display_allocate(void)
@@ -228,6 +246,12 @@ def main():
                 f'.set __ZN25{CLASS}10gMetaClassE, {METACLASS:#x}\n'
                 f'.globl __ZN25{CLASS}C2EPK11OSMetaClass\n'
                 f'.set __ZN25{CLASS}C2EPK11OSMetaClass, {CONSTRUCTOR:#x}\n']
+    for name, slot in NAMED.items():
+        assembly.append(f'.globl __ZN25{CLASS}{name}\n'
+                        f'.set __ZN25{CLASS}{name}, {slots[slot]:#x}\n')
+    for name, slot in CONST_NAMED.items():
+        assembly.append(f'.globl __ZNK25{CLASS}{name}\n'
+                        f'.set __ZNK25{CLASS}{name}, {slots[slot]:#x}\n')
     for index in range(BASE_SLOTS, len(slots)):
         if index in OWNED:
             continue
