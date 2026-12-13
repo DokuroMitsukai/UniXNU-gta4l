@@ -182,6 +182,13 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      links (next/previous) are **not yet derived**; they moved in 26/27 too (current 5472→6720,
      request next 2960→3384). No abstract leaf is called from inside the family text, so they are the
      external client hooks, not the internal hardware path.
+   - **2026-12-13, IOSurface getters:** the board probe's surface bindings are re-derived from the
+     `IOSurface` module: descriptor `0xfffffff004a9ac60`, format `0xfffffff004a9ad24`, width
+     `0xfffffff004a9ad34`, height `0xfffffff004a9ad3c`, stride `0xfffffff004a9ad4c`, planes
+     `0xfffffff004a9ad6c`, allocation `0xfffffff004a9ad74`. The field offsets are unchanged from
+     21H461 (48/128/88/96/104/152/144) and only the addresses moved, which the fixture derivation
+     checks by requiring table order. The display-refresh sender, its vsync queue and the
+     completion/report bindings are still to be derived.
    - **2026-12-13, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---

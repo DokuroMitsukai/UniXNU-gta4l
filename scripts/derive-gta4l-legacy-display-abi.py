@@ -16,6 +16,19 @@ import sys
 
 FAMILY = 'com.apple.iokit.IOMobileGraphicsFamily'
 
+SURFACE = 'com.apple.iokit.IOSurface'
+# Field offsets of the IOSurface getters the board probe binds.  The names and
+# offsets are the IOSurface ABI; only the addresses move between builds.
+SURFACE_GETTERS = (
+    ('descriptor', 48, True),
+    ('format', 128, False),
+    ('width', 88, True),
+    ('height', 96, True),
+    ('stride', 104, True),
+    ('planes', 152, False),
+    ('allocation', 144, True),
+)
+
 
 def read_plan(kernel):
     report = json.loads(kernel.with_suffix('.json').read_text())
@@ -37,8 +50,43 @@ def read_plan(kernel):
     def word(va):
         return struct.unpack('<Q', read(va, 8))[0]
 
-    return report, word
+    return report, read, word
 
+
+
+def two_instruction_getters(read, report, module):
+    """``ldr wN/xN, [x0, #imm]; ret`` getters, as (va, wide, offset)."""
+    extent = next(entry for entry in report['extents']
+                  if entry['module'] == module and
+                  entry['segment'] == '__TEXT_EXEC')
+    blob = read(extent['va'], extent['size'])
+    found = []
+    for at in range(0, len(blob) - 8, 4):
+        instruction, ret = struct.unpack_from('<2I', blob, at)
+        if ret != 0xd65f03c0 or instruction & 0xffc00000 not in (0xf9400000,
+                                                                 0xb9400000):
+            continue
+        if instruction >> 5 & 31 != 0:
+            continue
+        wide = instruction & 0xffc00000 == 0xf9400000
+        offset = (instruction >> 10 & 0xfff) * (8 if wide else 4)
+        found.append((extent['va'] + at, wide, offset))
+    return found
+
+
+def surface_getters(read, report):
+    found = two_instruction_getters(read, report, SURFACE)
+    by_name = {}
+    for name, offset, wide in SURFACE_GETTERS:
+        matches = [va for va, is_wide, value in found
+                   if value == offset and is_wide == wide]
+        if len(matches) < 1:
+            raise SystemExit(f'no {name} getter at offset {offset}')
+        by_name[name] = matches[-1]
+    ordered = [by_name[name] for name, _, _ in SURFACE_GETTERS]
+    if ordered != sorted(ordered):
+        raise SystemExit('IOSurface getters are not in table order')
+    return by_name
 
 def vtable_slots(word, va):
     """Nonzero run from ``va``; a vtable ends at its first null entry."""
@@ -59,7 +107,7 @@ def main():
     parser.add_argument('--legacy-vtable', default='0xfffffff005d4fd00')
     parser.add_argument('--base-vtable', default='0xfffffff005d4c4b8')
     args = parser.parse_args()
-    report, word = read_plan(args.kernel)
+    report, read, word = read_plan(args.kernel)
     pure = int(args.pure, 16)
     legacy_va = int(args.legacy_vtable, 16)
     base_va = int(args.base_vtable, 16)
@@ -94,6 +142,9 @@ def main():
         'legacy_only_slots': len(legacy) - len(base),
         'slots': [hex(value) for value in legacy],
     }
+    getters = surface_getters(read, report)
+    fixture['iosurface_getters'] = {name: hex(va)
+                                    for name, va in getters.items()}
     if not 8 <= len(abstract) <= 12:
         raise SystemExit(f'abstract leaf count {len(abstract)} is not the '
                          'qualified range')
@@ -104,6 +155,8 @@ def main():
     print(f'{args.out}: {len(base)} base slots, {len(legacy)} Legacy slots, '
           f'{len(abstract)} abstract leaves, {len(changed)} overrides')
     print('abstract', abstract)
+    print('iosurface getters',
+          {name: hex(va) for name, va in getters.items()})
     print('overrides below 168', fixture['changed_below_168'])
 
 
