@@ -342,6 +342,7 @@ kernel_args = [
   "fb-height=2000",
   "fb-stride=4800",
   "panel-rot=270",
+  "gta4l-legacy-display=1",
   "offline-mobile-graphics-load=1",
   "offline-legacy-register=1",
   "offline-legacy-phase=4",
@@ -402,6 +403,7 @@ archives = [
   "build-gta4l-emmc-block.py",
   "build-mockfs-fixture.py",
   "build-libpthread-kernel.py",
+  "build-gta4l-legacy-display-22H390.py",
 ]
 
 # S5z34: the Tab A7 has no mechanical Home button, so the ADT declares the

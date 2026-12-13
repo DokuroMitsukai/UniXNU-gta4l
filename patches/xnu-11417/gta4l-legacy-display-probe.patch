@@ -1,0 +1,21 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1333,7 +1333,17 @@
+ 		}
+ 	}
+ 
++	int gta4l_display = 0;
++	if (PE_parse_boot_argn("gta4l-legacy-display", &gta4l_display,
++	    sizeof(gta4l_display)) && gta4l_display) {
++		extern void native_legacy_display_probe(void);
++		native_legacy_display_probe();
++	}
+ 	kern_return_t result = IOKitBSDInit();
++	if (gta4l_display) {
++		extern void native_legacy_display_late_probe(void);
++		native_legacy_display_late_probe();
++	}
+ #if (DEVELOPMENT || DEBUG) && defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
+ 	/* The original IOSurface personality requires the genuine IOBSD resource.
+ 	 * The default-off framebuffer instrument may start only after publication.

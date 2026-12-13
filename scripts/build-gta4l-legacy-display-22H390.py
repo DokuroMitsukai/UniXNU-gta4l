@@ -19,10 +19,20 @@ Static only: no device access, no instruction patching.
 """
 import argparse
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 
 INSTANCE_SIZE = 0x19c0
+ARCHIVE = 'build/gta4l-legacy-display-22/libGta4lLegacyDisplay22.a'
+CXX_RECORD = ('build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/'
+              'DEVELOPMENT/IOPlatformExpert.cpo.json')
+PROBE = 'package/Gta4lLegacyDisplay22.cpp'
+ROOT = Path(__file__).resolve().parents[1]
+IN_TREE = ((ROOT / 'kits/XnuPrelink/native_prelink.py').is_file() and
+           (ROOT / '.cache/xnu-work').is_dir())
+WORK = 'build/gta4l-legacy-display-22'
 BASE_SLOTS = 168
 
 # Original overrides of the IOService slots this class installs (21H461 and
@@ -96,19 +106,82 @@ __attribute__((naked)) {ret} IOMobileFramebufferLegacy::{name}{args}
 '''
 
 
+
+
+def record(path):
+    return json.loads(Path(path).read_text().strip().rstrip(','))
+
+
+def compile_archive(tree, sources, include):
+    """Compile the generated sources and the probe into the force-loaded archive."""
+    entry = tree / CXX_RECORD
+    if not entry.is_file():
+        raise SystemExit(f'no compile record at {entry}')
+    unit = record(entry)
+    flags = []
+    skip = {unit['file'], '-c', '-o'}
+    values = list(unit['arguments'])
+    index = 0
+    while index < len(values):
+        value = values[index]
+        if value in ('-c', '-o'):
+            index += 2 if value == '-o' else 1
+            continue
+        if value in skip or value.endswith('.cpo'):
+            index += 1
+            continue
+        flags.append(value)
+        index += 1
+    objects = []
+    for source in sources:
+        out = source.with_suffix('.o')
+        if source.suffix == '.S':
+            subprocess.run(['clang', '-c', '--target=arm64-apple-ios18.0',
+                            str(source), '-o', str(out)], check=True)
+        else:
+            command = flags + ['-c', str(source), '-o', str(out),
+                               '-I', str(include), '-I', str(source.parent)]
+            subprocess.run(command, cwd=unit['directory'], check=True)
+        objects.append(out)
+    archive = tree / ARCHIVE
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    for obj in objects:
+        if obj.stem == 'LegacyDisplayStubs':
+            subprocess.run(['llvm-objcopy', '--globalize-symbol='
+                            '__GLOBAL__sub_I_LegacyDisplayStubs.cpp',
+                            str(obj)], check=True)
+    subprocess.run(['llvm-ar', 'rcs', str(archive)] +
+                   [str(obj) for obj in objects], check=True)
+    print(f'{archive}: {len(objects)} objects')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('fixture', type=Path)
-    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('fixture', type=Path, nargs='?')
+    parser.add_argument('--out', type=Path)
     args = parser.parse_args()
-    fixture = json.loads(args.fixture.read_text())
+    if IN_TREE:
+        out = args.out or ROOT / WORK
+        if args.fixture is None:
+            kernel = ROOT.parent / 'kernel/kernel.macho'
+            fixture_path = out / 'fixture.json'
+            subprocess.run([sys.executable,
+                            str(ROOT / 'scripts/derive-gta4l-legacy-display-abi.py'),
+                            str(kernel), '--out', str(fixture_path)], check=True)
+        else:
+            fixture_path = args.fixture
+    else:
+        if args.fixture is None or args.out is None:
+            raise SystemExit('pass the fixture and --out outside the tree')
+        fixture_path = args.fixture
+        out = args.out
+    fixture = json.loads(Path(fixture_path).read_text())
     slots = [int(value, 16) for value in fixture['slots']]
     abstract = set(fixture['abstract_slots'])
     if len(slots) != 368:
         raise SystemExit(f'fixture has {len(slots)} slots, not 368')
     if not abstract or min(abstract) < BASE_SLOTS or max(abstract) >= len(slots):
         raise SystemExit('abstract slots outside the declared range')
-    out = args.out
     out.mkdir(parents=True, exist_ok=True)
 
     overrides = []
@@ -151,12 +224,16 @@ def main():
 
     assembly = ''.join(f'.globl gta4l_legacy_slot_{index}\n'
                        f'.set gta4l_legacy_slot_{index}, {slots[index]:#x}\n'
-                       for index in range(BASE_SLOTS, len(slots)))
+                       for index in range(len(slots)))
     (out / 'original-bindings.S').write_text(assembly)
 
     print(f'{out}: 368 slots, {len(abstract)} abstract stubs, '
           f'{len(slots) - len(abstract)} trampolines')
     print('abstract', sorted(abstract))
+    if IN_TREE:
+        sources = [out / 'LegacyDisplayStubs.cpp', ROOT / PROBE,
+                   out / 'original-bindings.S']
+        compile_archive(ROOT, sources, out)
 
 
 if __name__ == '__main__':
