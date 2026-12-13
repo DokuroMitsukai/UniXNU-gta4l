@@ -210,6 +210,13 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      `completeCurrentSwap` 312, `validateSwap` 313, `getRefreshAttributes` 319,
      `collectCompletionReports` 358, `applyStateRequest` 375, `create_default_fb_surface` 316,
      `cancelSwapsAfterTimeout` 366) and is the template for what a full port needs.
+   - **2026-12-14, queue and request links:** the 22H390 class keeps its swap list at **0x1668 /
+     0x1670 / 0x1678** (21H461: 0x1560 / 0x1568 / 0x1570), with a second link at 0x1688 and a
+     per-entry field at 0x16e0. Each swap entry links through **0xc00 (next) / 0xc08 (previous)**
+     (21H461: 0xB90 / 0xB98); those two also appear in `swap_submit`, which confirms the entry type.
+     Entry state words are at 0x314 (state), 0x318 (flags), 0x320; rectangles seen at 0x2e0 /
+     0x2e8 / 0x2f0. The list manager is slot **356**, and `swap_submit`'s destination rectangle is
+     still at 0x51.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
