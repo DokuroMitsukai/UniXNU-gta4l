@@ -1,0 +1,56 @@
+diff --git a/osfmk/arm64/genassym.c b/osfmk/arm64/genassym.c
+--- a/osfmk/arm64/genassym.c
++++ b/osfmk/arm64/genassym.c
+@@ -130,6 +130,7 @@
+ #endif /* CONFIG_SPTM */
+ 	DECLARE("TH_RECOVER", offsetof(struct thread, recover));
+ 	DECLARE("TH_KSTACKPTR", offsetof(struct thread, machine.kstackptr));
++	DECLARE("TH_KERNEL_STACK", offsetof(struct thread, kernel_stack));
+ #if __has_feature(ptrauth_calls)
+ 	DECLARE("TH_KSTACKPTR_DIVERSIFIER", ptrauth_string_discriminator("machine_thread.kstackptr"));
+ #endif
+diff --git a/osfmk/arm64/locore.s b/osfmk/arm64/locore.s
+--- a/osfmk/arm64/locore.s
++++ b/osfmk/arm64/locore.s
+@@ -1170,6 +1170,41 @@
+ 	b		exception_return_dispatch
+ UNWIND_EPILOGUE
+ 
++
++/*
++ * Bytes left below SP on the current kernel stack or interrupt stack, for the
++ * prelinked CoreEntitlements stack guard. The original Apple check compares
++ * (SP + frame) against a 16 KiB page boundary, which misfires on the 4 KiB
++ * kernel pages this port builds with. Clobbers only x8, x9, x16, x17.
++ */
++	.text
++	.align 2
++	.globl EXT(sheng_ce_stack_remaining)
++LEXT(sheng_ce_stack_remaining)
++	mrs		x16, TPIDR_EL1
++	cbz		x16, 2f
++	mov		x17, sp
++	ldr		x9, [x16, TH_KERNEL_STACK]
++	cbz		x9, 1f
++	sub		x8, x17, x9
++	adrp		x9, EXT(kernel_stack_size)@page
++	ldr		x9, [x9, EXT(kernel_stack_size)@pageoff]
++	cbz		x9, 1f
++	cmp		x8, x9
++	b.lo		3f
++1:
++	ldr		x9, [x16, ACT_CPUDATAP]
++	cbz		x9, 2f
++	ldr		x9, [x9, CPU_INTSTACK_TOP]
++	sub		x9, x9, INTSTACK_SIZE_NUM
++	sub		x8, x17, x9
++	cmp		x8, INTSTACK_SIZE_NUM
++	b.lo		3f
++2:
++	mov		x8, xzr
++3:
++	ret
++
+ /*
+  * Register state saved before we get here.
+  */

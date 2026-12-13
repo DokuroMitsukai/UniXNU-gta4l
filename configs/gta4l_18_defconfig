@@ -22,10 +22,22 @@ CONFIG_XNU_NATIVE_GTA4L_EMMC_BLOCK=y
 CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/gta4l-sdhci-snapshot/libGta4lSdhciSnapshot.a -Wl,-force_load,{tree}/build/gta4l-handoff-audit/libGta4lHandoffAudit.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcCore.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcProbe.a -Wl,-force_load,{tree}/build/gta4l-emmc-block/libGta4lEmmcBlock.a"
 # RamBlock carries the only kernel-visible log path (gta4l-log) and the Data
 # provider; the store itself stays opt-in through the gta4l-data-persist arg.
+# The 22H390 AES bindings are still 21H461 addresses, so RamBlock builds
+# standalone until audit-aes-interface.py has a 22H390 candidate.
 CONFIG_XNU_NATIVE_RAM_BLOCK=y
+CONFIG_XNU_NATIVE_RAM_BLOCK_STANDALONE=y
 CONFIG_XNU_SHENG_PMGR=y
 # Phase 3: the owner-root decision for the 22H390 OS/SystemOS windows.
 CONFIG_XNU_OWNER_ROOT_AUDIT=y
 CONFIG_XNU_OWNER_ROOT_TRUST=y
 CONFIG_XNU_VERIFIED_BLOCK_PROVIDER="gta4l-emmc"
 CONFIG_XNU_VERIFIED_ROOT_PROBE=y
+# Same owner userspace path as the 17 profile: SystemOS union, boot manifest
+# and a writable Data volume from the 22H390 seed.
+CONFIG_XNU_OWNER_CACHE_MOUNT=y
+CONFIG_XNU_OWNER_CACHE_STARTUP=y
+CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
+CONFIG_XNU_OWNER_CACHE_CARRIER=n
+CONFIG_XNU_OWNER_BOOT_MANIFEST=y
+CONFIG_XNU_OWNER_DATA_MOUNT=y
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="11564716-D2C0-4EE6-AF18-B4D5F2B68DA5"

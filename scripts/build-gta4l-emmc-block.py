@@ -361,6 +361,9 @@ def check_archive_imports(undefined):
             'native_ram_block_gate_lost_wakeups',
             'native_ram_block_reader_queue_max',
             'native_ram_block_writer_queue_max',
+            'native_ram_block_reads',
+            'native_ram_block_writes',
+            'native_ram_block_seed_sha256',
             'native_data_persist_state'):
             continue
         checked.add(name.lstrip('_'))
@@ -679,6 +682,7 @@ stub_source = OUT / 'PendingTouchStub.s'
 stub_object = OUT / 'PendingTouchStub.o'
 stub_source.write_text(
     '.text\n'
+    '.weak_definition __ZN14Gta4lEmmcBlock17touchFirmwareLoadEv\n'
     '.globl __ZN14Gta4lEmmcBlock17touchFirmwareLoadEv\n'
     '__ZN14Gta4lEmmcBlock17touchFirmwareLoadEv:\n'
     '\tret\n'

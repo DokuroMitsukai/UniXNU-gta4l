@@ -173,6 +173,11 @@ static uint32_t g_stats_started __attribute__((unused));
 static uint32_t g_stats_armed __attribute__((unused));
 
 extern "C" {
+#if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
+/* RamBlock's persist overlay reads this diagnostic cut mode. Weak so the 17
+ * series' canary global stays the strong definition; the 18 series has none. */
+__attribute__((weak)) volatile uint32_t gta4l_store_cut_mode;
+#endif
 extern volatile uint64_t native_ram_block_reads;
 extern volatile uint64_t native_ram_block_writes;
 extern volatile uint64_t native_ram_block_read_bytes;
@@ -13165,6 +13170,11 @@ Gta4lEmmcBlock::logStopNow(void)
 	(void)gta4l_log_owner;
 }
 
+extern "C" void
+gta4l_log_flush_now(void)
+{
+}
+
 #else
 /* The board's persistent Data store: one bounded window inside userdata,
  * owned by the RamBlock overlay and opened only by gta4l-data-persist.
@@ -14421,6 +14431,14 @@ Gta4lEmmcBlock::logStopNow(void)
 	logArmed = false;
 	if (gta4l_log_owner == this) {
 		gta4l_log_owner = nullptr;
+	}
+}
+
+extern "C" void
+gta4l_log_flush_now(void)
+{
+	if (gta4l_log_owner != nullptr) {
+		gta4l_log_owner->logFlushNow(true);
 	}
 }
 
