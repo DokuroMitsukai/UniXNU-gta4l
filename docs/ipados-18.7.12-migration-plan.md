@@ -234,6 +234,18 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      trap. Booted image: `boot-18-display4.img` sha256 `8a2fc2e9…`, 386 s up. The next image,
      `boot-18-display5.img` sha256 `72262ad2…`, keeps that path and raises the crash backtrace to
      32 frames so the throwing frame is visible.
+   - **2026-12-14, SpringBoard stack:** with 32-frame stacks the throw site is visible: `SpringBoard`
+     raises through `libobjc`/`libc++abi` from SpringBoard.framework `+0x578618`, called from
+     `+0x78aba8` and `+0x8fe270` through FrontBoardServices `+0x1eb30..+0x1fd38` and FrontBoard
+     `+0x4e10c`, on a libdispatch queue. It is an uncaught NSException, not a display-driver trap.
+     Booted image: `boot-18-display5.img` sha256 `72262ad2…`; display reported `started on
+     1200x2000 GOP range` again.
+   - **2026-12-14, matching constraint:** clients find a framebuffer by class, so the stand-in needs
+     a meta class whose superclass is the original `IOMobileFramebufferLegacy`. A runtime
+     `new OSMetaClass(...)` is not possible: `OSMetaClass` has six pure virtuals. The 21H461 port
+     instead binds the original `gMetaClass`, `C2`, `D2` and vtable symbols; their 22H390 addresses
+     are the next thing to derive (the name string has no data pointer, so they must come from the
+     metaclass constructor's arguments).
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
