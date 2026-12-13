@@ -28,20 +28,23 @@ BASE_SLOTS = 168
 # Original overrides of the IOService slots this class installs (21H461 and
 # 22H390 agree: the pre-168 override list is identical in both).
 BASE_OVERRIDES = {
-    0: ('void', 'free', '()'),
-    1: ('bool', 'init', '(OSDictionary *properties = nullptr)'),
-    7: ('IOReturn', 'setProperties', '(OSObject *properties)'),
-    14: ('void', 'systemWillShutdown', '(IOOptionBits spec)'),
-    21: ('IOService *', 'probe', '(IOService *provider, SInt32 *score)'),
-    44: ('bool', 'start', '(IOService *provider)'),
-    79: ('void', 'stop', '(IOService *provider)'),
-    85: ('IOWorkLoop *', 'getWorkLoop', '() const'),
-    86: ('IOReturn', 'newUserClient',
-         '(task_t owningTask, void *securityID, UInt32 type, '
-         'IOUserClient **handler)'),
-    87: ('IOReturn', 'setPowerState',
-         '(unsigned long powerStateOrdinal, IOService *device)'),
+    14: ('void', 'free', '()'),
+    21: ('bool', 'init', '(OSDictionary *properties = nullptr)'),
+    44: ('IOReturn', 'setProperties', '(OSObject *properties)'),
+    79: ('void', 'systemWillShutdown', '(IOOptionBits spec)'),
+    85: ('IOService *', 'probe', '(IOService *provider, SInt32 *score)'),
+    86: ('bool', 'start', '(IOService *provider)'),
+    87: ('void', 'stop', '(IOService *provider)'),
+    111: ('IOWorkLoop *', 'getWorkLoop', '() const'),
+    141: ('IOReturn', 'newUserClient',
+          '(task_t owningTask, void *securityID, UInt32 type, '
+          'IOUserClient **handler)'),
+    155: ('IOReturn', 'setPowerState',
+          '(unsigned long powerStateOrdinal, IOService *device)'),
 }
+# These are the slots the compiler assigns for this kernel's IOService, and
+# they are exactly the original class's own pre-168 overrides.  Slots 0/1
+# (destructors) and 7 (getMetaClass) stay compiler-generated.
 # Slots 111, 141 and 155 are overridden by the original class as well but are
 # inherited from other IOService bases with signatures this generator cannot
 # name safely; they stay trampolined through the declarations below.
