@@ -246,6 +246,15 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      instead binds the original `gMetaClass`, `C2`, `D2` and vtable symbols; their 22H390 addresses
      are the next thing to derive (the name string has no data pointer, so they must come from the
      metaclass constructor's arguments).
+   - **2026-12-14, derived from the original:** the archive now keeps the real class as its base:
+     vtable `0xfffffff005d4fcf0` (symbol points 16 bytes before the entries), `gMetaClass`
+     `0xfffffff006bbe580` and constructor `0xfffffff004c1c034` are bound to the kernel's own, and each
+     of the 190 inherited slots aliases that slot's original method. The concrete
+     `Gta4lLegacyDisplay` overrides the nine abstract leaves and `startHardware`. The base destructor
+     is a no-op because the original's destructor slots are `brk` stubs.
+     Host check on the built kernel: **368/368 vtable slots as expected**, and the meta class
+     superclass is the bound original. The class initializer is not in `__mod_init_func`.
+     Image: `boot-18-bound.img` sha256 `f5de553b…`.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
