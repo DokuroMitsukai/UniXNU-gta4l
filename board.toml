@@ -306,6 +306,8 @@ boot_partition_bytes = 100663296
 # the ABI-bound archives stay out until their 22H390 bindings are measured.
 [os_overrides."ipados-18.7.12-22H390".payload]
 kernel_args = [
+  "disable-watchdogd=1",
+  "disable-jobs=com.apple.locationd,com.apple.identityservicesd",
   "sheng-pmgr=2",
   "serial=3",
   "offline-key-events=1",
@@ -325,8 +327,6 @@ kernel_args = [
   "gta4l-emmc-dma=1",
   "gta4l-emmc-root=1",
   "gta4l-data-persist=0",
-  "gta4l-data-canary=2",
-  "gta4l-store-verify=0",
   "gta4l-touch=1",
   "gta4l-touch-spimode=3",
   "gta4l-touch-hid=1",
@@ -356,7 +356,6 @@ kernel_args = [
   "gta4l-backlight=1",
   "gta4l-buttons-hid=1",
   "gta4l-panel-power=1",
-  "-no_corpses",
 ]
 # The 17 dyld fixups are 21H461 bytes; the 18 cache is not patched.
 text_fixups = []

@@ -57,6 +57,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('kernel', type=Path)
     ap.add_argument('--check', action='store_true', help='report, write nothing')
+    ap.add_argument('--restore', action='store_true', help='put the original guard words back')
     args = ap.parse_args()
     data = bytearray(args.kernel.read_bytes())
     segs = segments(data)
@@ -120,6 +121,14 @@ def main():
         if (add_word, and_word) != (0x94000000 | ((helper - add_at) >> 2 & 0x3FFFFFF),
                                     ADD_X8_X8_0X50):
             raise SystemExit('kernel does not carry the patched guard')
+        return 0
+    if args.restore:
+        if (add_word, and_word) != (0x94000000 | ((helper - add_at) >> 2 & 0x3FFFFFF),
+                                    ADD_X8_X8_0X50):
+            raise SystemExit('kernel does not carry the patched guard')
+        struct.pack_into('<II', data, add_fo, ADD_X9_SP_0X50, AND_X8_X8_X9)
+        args.kernel.write_bytes(data)
+        print('restored the original AMFI stack guard')
         return 0
     if (add_word, and_word) == (0x94000000 | ((helper - add_at) >> 2 & 0x3FFFFFF),
                                 ADD_X8_X8_0X50):
