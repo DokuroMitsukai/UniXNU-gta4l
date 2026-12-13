@@ -222,6 +222,11 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      and compares its 0x320 against `self+0x17dc`, which is the shape of `validateSwap`. Slots 317,
      319, 350 and 356 walk or pop the list; 317 returns `0xe00002be`. These are candidates, not yet
      named: the 21H461 control run cannot confirm them because its -O0 bodies spill `this`.
+   - **2026-12-14, kick candidate:** slot **319** takes the self slot-244 lock, checks `self+0x19b4`
+     against 1, errors `0xe00002c2` when `self+0x1670` is empty, queries through slots 293 and 323,
+     then walks `self+0x1670` and each entry's 0xc00 link, handing every request to
+     `0xfffffff004c28268` with `entry+0x10`. That is the shape of `kickSwapQueue`; the processing
+     helper and entry fields 0x328 (state) are part of it.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---

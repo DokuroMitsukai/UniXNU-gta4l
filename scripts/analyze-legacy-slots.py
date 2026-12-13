@@ -118,9 +118,16 @@ class Kernel:
         return sites
 
     def this_fields(self, start, length):
-        """Offsets touched relative to the method's ``this``, with tracking."""
+        """Offsets touched relative to the method's ``this``.
+
+        Tracks register copies, immediate adds and the stack spills that the
+        -O0 21H461 bodies use for ``this`` (``stur x0,[x29,#-8]`` then
+        ``ldur x8,[x29,#-8]``), so the same scan works on both builds.
+        """
         tracked = {'x0': 0}
+        spilled = {}
         seen = {}
+        frame = 0
         for code in MD.disasm(self.read(start, length), start):
             op, args = code.mnemonic, code.op_str
             try:
@@ -128,6 +135,20 @@ class Kernel:
             except Exception:
                 written = set()
             explicit = None
+            stack = re.search(r'\[(x29|sp)(?:, #(-?0x[0-9a-f]+))?\]', args)
+            if op in ('stur', 'str') and stack:
+                slot = int(stack.group(2), 16) if stack.group(2) else 0
+                src = args.split(',')[0].strip()
+                if src in tracked:
+                    spilled[(stack.group(1), slot)] = tracked[src]
+                    continue
+            if op in ('ldur', 'ldr') and stack:
+                slot = int(stack.group(2), 16) if stack.group(2) else 0
+                dst = args.split(',')[0].strip()
+                key = (stack.group(1), slot)
+                if key in spilled:
+                    tracked[dst] = spilled[key]
+                    explicit = dst
             if op == 'mov' and ',' in args:
                 dst, src = [v.strip() for v in args.split(',', 1)]
                 if src in tracked:
@@ -139,8 +160,9 @@ class Kernel:
                     delta = int(imm[1:], 16)
                     tracked[dst] = tracked[src] + (delta if op == 'add' else -delta)
                     explicit = dst
-            elif op in ('ldr', 'str', 'ldrb', 'strb', 'ldrh', 'strh', 'ldur',
-                        'stur') and ',' in args:
+                elif op == 'sub' and dst == 'sp':
+                    frame += int(imm[1:], 16) if imm.startswith('#') else 0
+            elif op in ('ldr', 'str', 'ldrb', 'strb', 'ldrh', 'strh') and ',' in args:
                 match = re.search(r'\[(x\d+)(?:, #(0x[0-9a-f]+))?\]', args)
                 if match and match.group(1) in tracked:
                     offset = tracked[match.group(1)]
