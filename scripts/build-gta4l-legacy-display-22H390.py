@@ -314,6 +314,7 @@ def compile_archive(tree, sources, include):
                             str(obj)], check=True)
     archive = tree / ARCHIVE
     archive.parent.mkdir(parents=True, exist_ok=True)
+    archive.unlink(missing_ok=True)
     subprocess.run(['llvm-ar', 'rcs', str(archive)] +
                    [str(obj) for obj in objects], check=True)
     print(f'{archive}: {len(objects)} objects')
