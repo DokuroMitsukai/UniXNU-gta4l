@@ -284,6 +284,11 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      abort does not terminate. `gta4l-abort-payload-log.patch` prints every `abort_with_payload`
      reason, which is the only place that text is visible without a crash reporter.
      Image: `boot-18-abortlog.img` sha256 `90fa78eb…`, kernel `6afad0f0…`.
+     That image booted for 1800 s with no kernel panic (1009 log blocks), display started, and printed
+     **no** `gta4l abort:` line: the FrontBoardServices trap is not `abort_with_payload`. Its stack
+     is unchanged (FBS `+0x93e4` after a call returned, from FBS `+0x9de4`, `+0x8878` and the
+     FrontBoard dispatch path), so the assertion text has to come from userland itself (FBS's own
+     strings or an os_log capture), not from the kernel exit reason.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
