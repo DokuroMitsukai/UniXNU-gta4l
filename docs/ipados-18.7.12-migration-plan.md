@@ -289,6 +289,20 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      is unchanged (FBS `+0x93e4` after a call returned, from FBS `+0x9de4`, `+0x8878` and the
      FrontBoard dispatch path), so the assertion text has to come from userland itself (FBS's own
      strings or an os_log capture), not from the kernel exit reason.
+   - **2026-12-14, audit of the stand-in:** proven by evidence: the 368-slot vtable matches the
+     fixture in the built kernel, the meta class superclass is the original, the class boots and
+     starts, the client opens, and slot 188 was the only method that faulted when called. Still
+     missing compared with the 21H461 backend: `isMainDisplay`, `validateSwap` (candidate 318),
+     `kickSwapQueue` (319), `completeCurrentSwap`, `collectCompletionReports`,
+     `supportedFrameInfo`, `applyStateRequest`, the swap copy into the GOP range, the vsync timer
+     and the unit-scale/rotation properties. Assumptions still unchecked: slot 188 is
+     `getDotPitch` (shape and 21H461 agreement only), the nine leaves return 0, and the base
+     destructor is a no-op because the original's slots are `brk` stubs.
+   - **2026-12-14, refresh properties:** `setDisplayRefreshProperties()` at `0xfffffff004c26f00`
+     calls slot **309** (`getRefreshAttributes`) and publishes `displayMinRefreshInterval`,
+     `displayMaxRefreshInterval` and their `…MachTime` words. Slot 309 writes 1/60 s minimum and
+     either 1/60 (fixed) or 1/24 s maximum from `self+0x189a`. `registerService` now calls the
+     original publisher before `IOService::registerService`, as the 21H461 backend does.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---

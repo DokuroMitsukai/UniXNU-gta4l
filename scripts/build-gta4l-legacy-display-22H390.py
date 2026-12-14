@@ -79,6 +79,7 @@ OWNED = {
     188: ('IOReturn', 'getDotPitch', '(uint32_t *pitch)'),
     296: ('bool', 'startHardware', '()'),
 }
+REFRESH_PUBLISHER = 0xfffffff004c26f00   # IOMobileFramebufferLegacy::setDisplayRefreshProperties()
 
 ARCHIVE = 'build/gta4l-legacy-display-22/libGta4lLegacyDisplay22.a'
 CXX_RECORD = ('build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/'
@@ -172,6 +173,7 @@ CONCRETE_SRC = '''\
 class {concrete} : public {cls} {{
   OSDeclareDefaultStructors({concrete})
  public:
+  void registerService(IOOptionBits options = 0) override;
 {owned}
 {leaves}
 }};
@@ -181,6 +183,18 @@ OSDefineMetaClassAndStructors({concrete}, {cls})
 // The original class's destructor slots are brk stubs, so its destructor body
 // is unreachable. The base subobject only needs a definition to link.
 {cls}::~{cls}() {{}}
+
+extern "C" void gta4l_set_refresh(void *);
+
+void
+{concrete}::registerService(IOOptionBits options)
+{{
+	/* Nothing in the family publishes the display refresh intervals by itself;
+	 * its platform subclass does. Publish them before clients can find the
+	 * display, then register as usual. */
+	gta4l_set_refresh(this);
+	IOService::registerService(options);
+}}
 
 {definitions}
 extern "C" IOService *
@@ -260,7 +274,9 @@ def main():
                             owned='\n'.join(owned), leaves='\n'.join(leaves),
                             definitions='\n'.join(definitions)))
 
-    assembly = [f'.globl __ZTV25{CLASS}\n'
+    assembly = [f'.globl gta4l_set_refresh\n'
+                f'.set gta4l_set_refresh, {REFRESH_PUBLISHER:#x}\n'
+                f'.globl __ZTV25{CLASS}\n'
                 f'.set __ZTV25{CLASS}, {slots and fixture["legacy_vtable"]:#x}'
                 f' - {ZTV_OFFSET}\n'
                 f'.globl __ZN25{CLASS}10gMetaClassE\n'
