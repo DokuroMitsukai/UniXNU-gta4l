@@ -305,7 +305,12 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      original publisher before `IOService::registerService`, as the 21H461 backend does.
      Image: `boot-18-refresh.img` sha256 `108dc78a…`, kernel `4111dc5f…`; host check shows
      registerService overridden at slot 84, `gta4l_set_refresh` bound to `0xfffffff004c26f00`, and
-     no slot mismatches.
+     no slot mismatches. `boot-18-refresh.img` panicked: `setDisplayRefreshProperties` is at
+     **0xfffffff004c26ef8**, not 0xfffffff004c26f00 (that is the first instruction after the
+     prologue's `stp x29,x30`), so calling it skipped the stack adjustment and the x20/x19 saves
+     and the saved `this` became garbage in `IOService::registerService`.
+     Image: `boot-18-refresh2.img` sha256 `794ab477…`, kernel `581b72ef…` (publisher bound at
+     0xfffffff004c26ef8, prologue word `0xd10183ff`).
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
