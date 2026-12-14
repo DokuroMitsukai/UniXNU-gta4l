@@ -356,6 +356,23 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      payload input `aaa0fe9b…`, embedded payload kernel `ff6afcbb…`, AMFI
      `--check` passing on the extracted kernel) was written to BOOT only and read
      back verified; not yet booted.
+   - **2026-12-15, generation 44:** `boot-18-client.img` booted to generation 44
+     (362 log blocks, system past 433 s, no panic, display still ready and blank).
+     The user-client trace shows `IOMFB_FDR_Loader[85]`, `MobileGestaltHelper[95]`
+     (twice), `backboardd[58]` and `PerfPowerService[73]` opening
+     `IOMobileFramebufferUserClient` with status 0. The one client whose vtable was
+     actually wrapped called selector 8 (`1200,2000` output, status 0) and selector
+     28 (status `0xe00002f0`). The other opens reused the same freed client address
+     (for example `backboardd` reused the object from `IOMFB_FDR_Loader`), and the
+     interposition table treated a repeated pointer as already wrapped, so their
+     selector calls were not logged. The probe now refreshes the table entry and
+     installs a new vtable copy on every open; the builder also keeps archive object
+     files in the build directory and recognizes the renamed LegacyDisplay object
+     when globalizing its class initializer. Image `boot-18-client2.img`
+     (`a88fdb6b…`, 85,696,512 bytes; unpatched kernel `2e965d0b…`, AMFI-patched
+     payload input `726e5141…`, embedded payload kernel `0adeb073…`, AMFI
+     `--check` passing on the extracted kernel) was written to BOOT only and read
+     back verified; not yet booted.
 
 ---
 

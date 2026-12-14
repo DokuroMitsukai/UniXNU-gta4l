@@ -1649,7 +1649,7 @@ def compile_archive(tree, sources, include):
     # force-loaded __mod_init_func entries at boot, and registering the class
     # twice clears its meta class fields mid-registration.
     for obj in objects:
-        if obj.stem == 'LegacyDisplay':
+        if obj.name.startswith('LegacyDisplay'):
             subprocess.run(['llvm-objcopy',
                             '--globalize-symbol=__GLOBAL__sub_I_LegacyDisplay.cpp',
                             '--remove-section=__DATA,__mod_init_func',

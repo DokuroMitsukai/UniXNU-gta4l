@@ -185,19 +185,22 @@ gta4lInterpose(IOUserClient *client, int pid, uint32_t type, const char *name)
 	copy[175] = reinterpret_cast<uintptr_t>(&gta4lWrappedRegister);
 	IOLockLock(gta4lClientLock);
 	unsigned count = gta4lClientCount;
+	unsigned index = count;
 	for (unsigned i = 0; i < count; i++) {
 		if (gta4lClients[i].object == client) {
-			IOLockUnlock(gta4lClientLock);
-			IOFree(copy, kVtableSlots * sizeof(uintptr_t));
-			return;
+			/* User-client objects are freed and reallocated at the same
+			 * address across opens; refresh the entry for the new instance
+			 * instead of treating it as already wrapped. */
+			index = i;
+			break;
 		}
 	}
-	if (count >= kClients) {
+	if (index >= kClients) {
 		IOLockUnlock(gta4lClientLock);
 		IOFree(copy, kVtableSlots * sizeof(uintptr_t));
 		return;
 	}
-	Gta4lClient &stat = gta4lClients[count];
+	Gta4lClient &stat = gta4lClients[index];
 	memset(&stat, 0, sizeof(stat));
 	stat.object = client;
 	stat.pid = pid;
@@ -205,7 +208,8 @@ gta4lInterpose(IOUserClient *client, int pid, uint32_t type, const char *name)
 	if (name) gta4lCopyName(stat.name, name, sizeof(stat.name));
 	stat.original_external = originalExternal;
 	stat.original_register = originalRegister;
-	__atomic_store_n(&gta4lClientCount, count + 1, __ATOMIC_RELEASE);
+	__atomic_store_n(&gta4lClientCount, count + (index == count ? 1 : 0),
+	    __ATOMIC_RELEASE);
 	*reinterpret_cast<uintptr_t **>(client) = copy;
 	IOLockUnlock(gta4lClientLock);
 }
