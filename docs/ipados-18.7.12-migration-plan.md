@@ -331,6 +331,31 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      Image `boot-18-fixed.img` sha256 `09d6d5b0…`, kernel `d59c965a…`, AMFI-patched
      payload kernel `163af95a…`, boot kernel `ee94ece5…`, 85,696,512 bytes; written to
      BOOT only and read back verified. Not yet booted.
+   - **2026-12-15, generations 41-43:** `boot-18-fixed2.img` (`fb7fe805…`, generation 41)
+     booted with the standard-property default surface created and valid
+     (`1200x2000`, stride `4864`, `9728000` bytes) and no panic, but the user client's
+     power request returned unsupported because `self+0x8c` was 0. `boot-18-ready.img`
+     (`7a70fb73…`, generation 42) set that ready byte after `startHardware`; the log
+     reports `state online=1 fixed=1 ready=1 requested=0 powered=1 default=…`, the
+     power request returns `0x0`, `applyState` updates `req=1 pow=1`, and the system
+     ran past 561 s with no swap activity. `boot-18-smp.img` (`2b79dd96…`, generation
+     43) added the secondary CPUs (`cpu_start() cpu: 0..7`); the display state is
+     still ready, the default surface is non-null at `0x1730`, the power request
+     succeeds and the system ran past 579 s, but `swap_submit` is never entered and
+     the screen stays blank. The user-client selector dispatch table and its display
+     slot targets were mapped from the 22H390 kernel; selectors 3/4/5/6/12 are the
+     default surface, swap begin, swap (0x514-byte input), swap wait and power
+     request paths. The next image instruments `IOUserClient` by copying the client
+     vtable and wrapping slots 168 (`externalMethod`) and 175
+     (`registerNotificationPort`) to log every selector's first calls, failures,
+     scalar inputs/outputs and status, and overrides slot 141
+     (`newUserClient`) to report client pid/name/type. The builder now resolves the
+     board probe through `kits/gta4l/Gta4lLegacyDisplay22.cpp` in-tree instead of
+     an untracked copy under `UniXNU/package`. Image `boot-18-client.img`
+     (`47bc3a24…`, 85,696,512 bytes; unpatched kernel `764f0fda…`, AMFI-patched
+     payload input `aaa0fe9b…`, embedded payload kernel `ff6afcbb…`, AMFI
+     `--check` passing on the extracted kernel) was written to BOOT only and read
+     back verified; not yet booted.
 
 ---
 

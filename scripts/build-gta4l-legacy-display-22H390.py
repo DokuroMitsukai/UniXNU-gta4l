@@ -144,10 +144,11 @@ DISPLAY_HEIGHT = 0x17cc
 ARCHIVE = 'build/gta4l-legacy-display-22/libGta4lLegacyDisplay22.a'
 CXX_RECORD = ('build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/'
               'DEVELOPMENT/IOPlatformExpert.cpo.json')
-PROBE = 'package/Gta4lLegacyDisplay22.cpp'
 ROOT = Path(__file__).resolve().parents[1]
 IN_TREE = ((ROOT / 'kits/XnuPrelink/native_prelink.py').is_file() and
            (ROOT / '.cache/xnu-work').is_dir())
+PROBE = ('kits/gta4l/Gta4lLegacyDisplay22.cpp' if IN_TREE
+         else 'package/Gta4lLegacyDisplay22.cpp')
 WORK = 'build/gta4l-legacy-display-22'
 
 HEADER = '''\
@@ -238,6 +239,8 @@ extern "C" uint32_t native_legacy_surface_planes(OSObject *);
 extern "C" void FlushPoC_DcacheRegion(uintptr_t, size_t);
 extern "C" void native_legacy_vsync_notify(void *, uint64_t, uint64_t, uint64_t);
 extern "C" uint64_t mach_continuous_time(void);
+extern "C" void native_legacy_client_enter(task_t, uint32_t);
+extern "C" void native_legacy_client_observed(IOReturn, IOUserClient *);
 
 // Request-format helpers, matching the 21H461 backend and the shared
 // GopFramebuffer request contract; the field offsets are the 22H390 ones
@@ -607,6 +610,8 @@ class @CONCRETE@ : public @CLASS@ {
   void free() override;
   void registerService(IOOptionBits options = 0) override;
   IOReturn setPowerState(unsigned long powerStateOrdinal, IOService *device) override;
+  IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type,
+      IOUserClient **handler) override;
 @OWNED@
 @LEAVES@
 };
@@ -625,6 +630,18 @@ void
 	 * display, then register as usual. */
 	gta4l_set_refresh(this);
 	IOService::registerService(options);
+}
+
+IOReturn
+@CONCRETE@::newUserClient(task_t owningTask, void *securityID, UInt32 type,
+    IOUserClient **handler)
+{
+	native_legacy_client_enter(owningTask, type);
+	IOReturn status = @CLASS@::newUserClient(owningTask, securityID, type,
+	    handler);
+	native_legacy_client_observed(status,
+	    status == kIOReturnSuccess && handler ? *handler : nullptr);
+	return status;
 }
 
 void
@@ -1619,15 +1636,15 @@ def compile_archive(tree, sources, include):
         index += 1
     objects = []
     for source in sources:
-        out = source.with_suffix('.o')
+        obj = include / (source.name + '.o')
         if source.suffix == '.S':
             subprocess.run(['clang', '-c', '--target=arm64-apple-ios18.0',
-                            str(source), '-o', str(out)], check=True)
+                            str(source), '-o', str(obj)], check=True)
         else:
-            command = flags + ['-c', str(source), '-o', str(out),
+            command = flags + ['-c', str(source), '-o', str(obj),
                                '-I', str(include), '-I', str(source.parent)]
             subprocess.run(command, cwd=unit['directory'], check=True)
-        objects.append(out)
+        objects.append(obj)
     # The class initializer must only run from the probe: the kernel executes
     # force-loaded __mod_init_func entries at boot, and registering the class
     # twice clears its meta class fields mid-registration.
