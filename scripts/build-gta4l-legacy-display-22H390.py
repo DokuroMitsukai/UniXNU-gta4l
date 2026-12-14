@@ -75,16 +75,23 @@ BASE_OVERRIDES = {
 # Slots the concrete board class implements instead of inheriting. Qualified
 # from the original class's own virtual order and call sites:
 #   184 isMainDisplay, 188 getDotPitch, 214 supportedFrameInfo (abstract),
-#   296 startHardware, 298 kickSwapQueue, 304 validateSwap, 307
+#   178 swap_submit, 184 isMainDisplay, 188 getDotPitch, 214
+#   supportedFrameInfo (abstract), 232 setPowerStateRequest, 296
+#   startHardware, 298 kickSwapQueue, 304 validateSwap, 307
 #   create_default_fb_surface, 309 getRefreshAttributes, 347
 #   collectCompletionReports (abstract), 355 cancelSwapsAfterTimeout
-#   (abstract).  swap_submit's calls to 304 then 305 and the class's own
-#   completeCurrentSwap at 303 match the 21H461/24A446 ordering.
+#   (abstract), 364 applyStateRequest.  swap_submit's calls to 304 then 305
+#   and the class's own completeCurrentSwap at 303 match the 21H461/24A446
+#   ordering.
 OWNED = {
+    178: ('int', 'swap_submit',
+          '(const OriginalLegacySwapRequest *request)'),
     184: ('bool', 'isMainDisplay', '()'),
     188: ('IOReturn', 'getDotPitch', '(uint32_t *pitch)'),
     214: ('IOReturn', 'supportedFrameInfo',
           '(uint32_t index, uint32_t *count, char *key, uint32_t *mask)'),
+    232: ('int', 'setPowerStateRequest',
+          '(uint64_t powerState, uint64_t flags)'),
     296: ('bool', 'startHardware', '()'),
     298: ('void', 'kickSwapQueue', '()'),
     304: ('bool', 'validateSwap', '(const OriginalLegacySwapRequest *request)'),
@@ -93,6 +100,7 @@ OWNED = {
     347: ('IOReturn', 'collectCompletionReports',
           '(uint32_t swapID, void *output, uint32_t *count, uint32_t flags)'),
     355: ('bool', 'cancelSwapsAfterTimeout', '()'),
+    364: ('int', 'applyStateRequest', '(void *request, bool wait)'),
 }
 REFRESH_PUBLISHER = 0xfffffff004c26ef8   # IOMobileFramebufferLegacy::setDisplayRefreshProperties()
 # Original methods called by the concrete backend through C aliases.
@@ -110,6 +118,7 @@ DISPLAY_ONLINE = 0x1898
 DISPLAY_FIXED_REFRESH = 0x189a
 DISPLAY_REQUESTED = 0x17e4
 DISPLAY_POWERED = 0x17e8
+DISPLAY_READY = 0x8c
 
 # 22H390 IOMobileFramebufferLegacy request/instance layout, qualified from
 # swap_submit (slot 178), completeCurrentSwap (slot 303) and the queue helpers.
@@ -201,6 +210,7 @@ static constexpr uint32_t kDisplayOnline = @DISPLAY_ONLINE@;
 static constexpr uint32_t kDisplayFixedRefresh = @DISPLAY_FIXED_REFRESH@;
 static constexpr uint32_t kDisplayRequested = @DISPLAY_REQUESTED@;
 static constexpr uint32_t kDisplayPowered = @DISPLAY_POWERED@;
+static constexpr uint32_t kDisplayReady = @DISPLAY_READY@;
 static unsigned gta4lSwapAccepted, gta4lSwapRejected, gta4lSwapCopied, gta4lSwapRetired;
 static unsigned gta4lSwapRejectLogs;
 
@@ -208,6 +218,9 @@ extern "C" void gta4l_set_refresh(void *);
 extern "C" bool gta4l_get_refresh_attributes(void *, uint64_t *, bool);
 extern "C" void gta4l_complete_current_swap(void *);
 extern "C" int gta4l_apply_state_request(void *, void *, bool);
+extern "C" int gta4l_original_swap_submit(void *,
+    const OriginalLegacySwapRequest *);
+extern "C" int gta4l_original_power_request(void *, uint64_t, uint64_t);
 extern "C" void gta4l_get_display_dimensions(void *, uint32_t *, uint32_t *);
 extern "C" OSObject *native_legacy_surface_create(OSObject *, void *,
     OSDictionary *);
@@ -689,6 +702,55 @@ void
 	OSSafeReleaseNULL(layers);
 }
 
+int
+@CONCRETE@::swap_submit(const OriginalLegacySwapRequest *request)
+{
+	static unsigned logs;
+	if (logs >= 4) return gta4l_original_swap_submit(this, request);
+	logs++;
+	IOLog("gta4l legacy display: swap_submit %p\n", request);
+	int result = gta4l_original_swap_submit(this, request);
+	IOLog("gta4l legacy display: swap_submit %p -> 0x%x\n",
+	    request, (unsigned)result);
+	return result;
+}
+
+int
+@CONCRETE@::setPowerStateRequest(uint64_t powerState, uint64_t flags)
+{
+	IOLog("gta4l legacy display: power request %llu flags %llu ready %u\n",
+	    (unsigned long long)powerState, (unsigned long long)flags,
+	    (unsigned)(reinterpret_cast<const unsigned char *>(this)[kDisplayReady]));
+	int result = gta4l_original_power_request(this, powerState, flags);
+	IOLog("gta4l legacy display: power request -> 0x%x\n", (unsigned)result);
+	return result;
+}
+
+int
+@CONCRETE@::applyStateRequest(void *request, bool wait)
+{
+	uint32_t skipRequested = 0, requested = 0, skipPowered = 0, powered = 0;
+	unsigned changed = 0;
+	if (request) {
+		memcpy(&skipRequested, request, 4);
+		memcpy(&requested, reinterpret_cast<const char *>(request) + 4, 4);
+		memcpy(&skipPowered, reinterpret_cast<const char *>(request) + 8, 4);
+		memcpy(&powered, reinterpret_cast<const char *>(request) + 12, 4);
+		memcpy(&changed, reinterpret_cast<const char *>(request) + 16, 1);
+	}
+	IOLog("gta4l legacy display: applyState skipReq=%u req=%u skipPow=%u pow=%u chg=%u wait=%u\n",
+	    skipRequested, requested, skipPowered, powered, changed,
+	    wait ? 1 : 0);
+	int result = gta4l_apply_state_request(this, request, wait);
+	auto self = reinterpret_cast<const unsigned char *>(this);
+	uint32_t nowRequested = 0, nowPowered = 0;
+	memcpy(&nowRequested, self + kDisplayRequested, sizeof(nowRequested));
+	memcpy(&nowPowered, self + kDisplayPowered, sizeof(nowPowered));
+	IOLog("gta4l legacy display: applyState -> 0x%x state req=%u pow=%u\n",
+	    (unsigned)result, nowRequested, nowPowered);
+	return result;
+}
+
 void
 @CONCRETE@::create_default_fb_surface()
 {
@@ -812,17 +874,18 @@ bool
 	parseFrameOptions();
 	if (!startDisplay(provider)) return false;
 	auto self = reinterpret_cast<const unsigned char *>(this);
-	unsigned online = 0, fixed = 0;
+	unsigned online = 0, fixed = 0, ready = 0;
 	uint32_t requested = 0, powered = 0;
 	const void *defaultSurface = nullptr;
 	memcpy(&online, self + kDisplayOnline, 1);
 	memcpy(&fixed, self + kDisplayFixedRefresh, 1);
+	memcpy(&ready, self + kDisplayReady, 1);
 	memcpy(&requested, self + kDisplayRequested, sizeof(requested));
 	memcpy(&powered, self + kDisplayPowered, sizeof(powered));
 	memcpy(&defaultSurface, self + kDisplayDefaultSurface,
 	    sizeof(defaultSurface));
-	IOLog("gta4l legacy display: state online=%u fixed=%u requested=%u powered=%u default=%p\n",
-	    online, fixed, requested, powered, defaultSurface);
+	IOLog("gta4l legacy display: state online=%u fixed=%u ready=%u requested=%u powered=%u default=%p\n",
+	    online, fixed, ready, requested, powered, defaultSurface);
 	publishOneLayer();
 	startVsync();
 	return true;
@@ -1040,6 +1103,8 @@ bool
 		    kDisplayOnline) = 1;
 		*reinterpret_cast<unsigned char *>(reinterpret_cast<char *>(this) +
 		    kDisplayFixedRefresh) = optVsyncFixed == 1 ? 1 : 0;
+		*reinterpret_cast<unsigned char *>(reinterpret_cast<char *>(this) +
+		    kDisplayReady) = 1;
 		uint32_t width = 0, height = 0;
 		gta4l_get_display_dimensions(this, &width, &height);
 		valid = width == video.v_width && height == video.v_height;
@@ -1455,6 +1520,7 @@ def main():
         'DISPLAY_FIXED_REFRESH': f'0x{DISPLAY_FIXED_REFRESH:x}',
         'DISPLAY_REQUESTED': f'0x{DISPLAY_REQUESTED:x}',
         'DISPLAY_POWERED': f'0x{DISPLAY_POWERED:x}',
+        'DISPLAY_READY': f'0x{DISPLAY_READY:x}',
         'VSYNC_CLIENTS': f'0x{VSYNC_CLIENTS:x}',
     }.items():
         concrete_cpp = concrete_cpp.replace('@' + key + '@', value)
@@ -1487,7 +1553,11 @@ def main():
                 f'.globl _native_legacy_surface_create\n'
                 f'.set _native_legacy_surface_create, {SURFACE_CREATE:#x}\n'
                 f'.globl _native_legacy_surface_allocate\n'
-                f'.set _native_legacy_surface_allocate, {SURFACE_ALLOCATE:#x}\n']
+                f'.set _native_legacy_surface_allocate, {SURFACE_ALLOCATE:#x}\n'
+                f'.globl _gta4l_original_swap_submit\n'
+                f'.set _gta4l_original_swap_submit, {slots[178]:#x}\n'
+                f'.globl _gta4l_original_power_request\n'
+                f'.set _gta4l_original_power_request, {slots[232]:#x}\n']
     for name, address in fixture['iosurface_getters'].items():
         assembly.append(f'.globl _native_legacy_surface_{name}\n'
                         f'.set _native_legacy_surface_{name}, {int(address, 16):#x}\n')
