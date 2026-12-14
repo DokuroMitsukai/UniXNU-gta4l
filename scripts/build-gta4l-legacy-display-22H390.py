@@ -274,8 +274,8 @@ def main():
                             owned='\n'.join(owned), leaves='\n'.join(leaves),
                             definitions='\n'.join(definitions)))
 
-    assembly = [f'.globl gta4l_set_refresh\n'
-                f'.set gta4l_set_refresh, {REFRESH_PUBLISHER:#x}\n'
+    assembly = [f'.globl _gta4l_set_refresh\n'
+                f'.set _gta4l_set_refresh, {REFRESH_PUBLISHER:#x}\n'
                 f'.globl __ZTV25{CLASS}\n'
                 f'.set __ZTV25{CLASS}, {slots and fixture["legacy_vtable"]:#x}'
                 f' - {ZTV_OFFSET}\n'
