@@ -1,0 +1,23 @@
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1367,6 +1367,19 @@
+ {
+ 	os_reason_t exit_reason = OS_REASON_NULL;
+ 	kern_return_t kr = KERN_SUCCESS;
++	char gta4l_reason[160] = { 0 };
++
++	/*
++	 * gta4l: the abort reason is otherwise only visible to a crash reporter,
++	 * which a looping bring-up never reaches. Print it while it is still in
++	 * the caller's address space.
++	 */
++	if (reason_string && copyin(reason_string, gta4l_reason,
++	    sizeof(gta4l_reason) - 1) == 0) {
++		printf("gta4l abort: %s[%d] namespace %u code 0x%llx: %s\n",
++		    p->p_comm, proc_getpid(p), reason_namespace,
++		    (unsigned long long)reason_code, gta4l_reason);
++	}
+ 
+ 	if (internal_flags & OS_REASON_IFLAG_USER_FAULT) {
+ 		uint32_t old_value = atomic_load_explicit(&p->p_user_faults,
