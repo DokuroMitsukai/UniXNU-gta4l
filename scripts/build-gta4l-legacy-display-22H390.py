@@ -79,7 +79,7 @@ OWNED = {
     188: ('IOReturn', 'getDotPitch', '(uint32_t *pitch)'),
     296: ('bool', 'startHardware', '()'),
 }
-REFRESH_PUBLISHER = 0xfffffff004c26f00   # IOMobileFramebufferLegacy::setDisplayRefreshProperties()
+REFRESH_PUBLISHER = 0xfffffff004c26ef8   # IOMobileFramebufferLegacy::setDisplayRefreshProperties()
 
 ARCHIVE = 'build/gta4l-legacy-display-22/libGta4lLegacyDisplay22.a'
 CXX_RECORD = ('build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/'
