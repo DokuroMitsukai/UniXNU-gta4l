@@ -265,6 +265,13 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      is confirmed by this path.
      Image: `boot-18-nouser.img` sha256 `ebb8fe56…`; host check on kernel `dc1be1d9…`: all checked
      slots as expected and slot 141 is the owned `newUserClient`.
+   - **2026-12-14, boot with the real class:** `boot-18-nouser.img` boots: no kernel panic, 654 log
+     blocks, the display reports `started on 1200x2000 GOP range`, and the system ran past 571 s.
+     SpringBoard's failure moved again: it now traps (`brk`) inside FrontBoardServices
+     `+0x9aa0`/`+0x8b30` from FBS `+0x1e9b8`/`+0x1fd38`/`+0x1e484` and FrontBoard `+0x4e10c`, on a
+     dispatch queue. So the remaining blocker is the display *client*: the family's user client
+     needs the object its `start` stores at `self+0x1758` (null here because the provider is not an
+     `AppleARMIODevice`), and an external method dereferences it.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
