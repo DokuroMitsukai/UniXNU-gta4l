@@ -119,6 +119,8 @@ DISPLAY_HEAD_SWAP = 0x1670
 DISPLAY_TAIL_SWAP = 0x1678
 DISPLAY_WIDTH = 0x17c8
 DISPLAY_HEIGHT = 0x17cc
+DISPLAY_ONLINE = 0x1898
+DISPLAY_FIXED_REFRESH = 0x189a
 
 ARCHIVE = 'build/gta4l-legacy-display-22/libGta4lLegacyDisplay22.a'
 CXX_RECORD = ('build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/'
@@ -186,6 +188,8 @@ static constexpr uint32_t kDisplayHeadSwap = @DISPLAY_HEAD_SWAP@;
 static constexpr uint32_t kDisplayTailSwap = @DISPLAY_TAIL_SWAP@;
 static constexpr uint32_t kDisplayWidth = @DISPLAY_WIDTH@;
 static constexpr uint32_t kDisplayHeight = @DISPLAY_HEIGHT@;
+static constexpr uint32_t kDisplayOnline = @DISPLAY_ONLINE@;
+static constexpr uint32_t kDisplayFixedRefresh = @DISPLAY_FIXED_REFRESH@;
 static unsigned gta4lSwapAccepted, gta4lSwapRejected, gta4lSwapCopied, gta4lSwapRetired;
 static unsigned gta4lSwapRejectLogs;
 
@@ -935,6 +939,10 @@ bool
 		    kDisplayWidth) = (uint32_t)video.v_width;
 		*reinterpret_cast<uint32_t *>(reinterpret_cast<char *>(this) +
 		    kDisplayHeight) = (uint32_t)video.v_height;
+		*reinterpret_cast<unsigned char *>(reinterpret_cast<char *>(this) +
+		    kDisplayOnline) = 1;
+		*reinterpret_cast<unsigned char *>(reinterpret_cast<char *>(this) +
+		    kDisplayFixedRefresh) = optVsyncFixed == 1 ? 1 : 0;
 		uint32_t width = 0, height = 0;
 		gta4l_get_display_dimensions(this, &width, &height);
 		valid = width == video.v_width && height == video.v_height;
@@ -1344,6 +1352,8 @@ def main():
         'DISPLAY_TAIL_SWAP': f'0x{DISPLAY_TAIL_SWAP:x}',
         'DISPLAY_WIDTH': f'0x{DISPLAY_WIDTH:x}',
         'DISPLAY_HEIGHT': f'0x{DISPLAY_HEIGHT:x}',
+        'DISPLAY_ONLINE': f'0x{DISPLAY_ONLINE:x}',
+        'DISPLAY_FIXED_REFRESH': f'0x{DISPLAY_FIXED_REFRESH:x}',
         'VSYNC_CLIENTS': f'0x{VSYNC_CLIENTS:x}',
     }.items():
         concrete_cpp = concrete_cpp.replace('@' + key + '@', value)
