@@ -314,6 +314,23 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      39, 287 s, display started); SpringBoard's FrontBoardServices trap is unchanged, so the refresh
      properties were not its blocker.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
+   - **2026-12-15, display backend and online crash:** the full 22H390 swap backend
+     (`boot-18-swap.img`, sha256 `3f2499c2…`, kernel `63448198…`) boots without panic to
+     SpringBoard, backboardd and `budd`; `/chosen display-scale=1` stops the
+     FrontBoardServices SpringBoard crash loop. Generation 40 showed no swap activity by
+     300 s (`s_map_display_type` at 160.7 s, `request_power_change … powerstate 1` at
+     192.4 s; no `first swap` lines). `boot-18-online.img` (`bf503b6a…`) set `self+0x1898=1`
+     and panicked at `0xfffffff004c1f5e0` in `layout_buffers` after the original slot 307
+     `create_default_fb_surface` built a PurpleGfxMem surface; that surface has a null
+     `+0x28` region because this provider has no `/vram` region. The concrete class now
+     owns slot 307 and creates the default surface through standard IOSurfaceRoot
+     properties and `IOSurface::allocate` (`0xfffffff004aa6d14` and
+     `0xfffffff004a98218`), validates geometry and allocation, and stores it at
+     `self+0x1738`; the online and fixed-refresh bytes stay set. It also logs the default
+     surface, power words (`0x17e4`/`0x17e8`) and `setPowerState` calls.
+     Image `boot-18-fixed.img` sha256 `09d6d5b0…`, kernel `d59c965a…`, AMFI-patched
+     payload kernel `163af95a…`, boot kernel `ee94ece5…`, 85,696,512 bytes; written to
+     BOOT only and read back verified. Not yet booted.
 
 ---
 

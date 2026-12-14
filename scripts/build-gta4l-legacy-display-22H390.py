@@ -75,11 +75,11 @@ BASE_OVERRIDES = {
 # Slots the concrete board class implements instead of inheriting. Qualified
 # from the original class's own virtual order and call sites:
 #   184 isMainDisplay, 188 getDotPitch, 214 supportedFrameInfo (abstract),
-#   296 startHardware, 298 kickSwapQueue, 304 validateSwap, 309
-#   getRefreshAttributes, 347 collectCompletionReports (abstract), 355
-#   cancelSwapsAfterTimeout (abstract).  swap_submit's calls to 304 then 305
-#   and the class's own completeCurrentSwap at 303 match the 21H461/24A446
-#   ordering.
+#   296 startHardware, 298 kickSwapQueue, 304 validateSwap, 307
+#   create_default_fb_surface, 309 getRefreshAttributes, 347
+#   collectCompletionReports (abstract), 355 cancelSwapsAfterTimeout
+#   (abstract).  swap_submit's calls to 304 then 305 and the class's own
+#   completeCurrentSwap at 303 match the 21H461/24A446 ordering.
 OWNED = {
     184: ('bool', 'isMainDisplay', '()'),
     188: ('IOReturn', 'getDotPitch', '(uint32_t *pitch)'),
@@ -88,6 +88,7 @@ OWNED = {
     296: ('bool', 'startHardware', '()'),
     298: ('void', 'kickSwapQueue', '()'),
     304: ('bool', 'validateSwap', '(const OriginalLegacySwapRequest *request)'),
+    307: ('void', 'create_default_fb_surface', '()'),
     309: ('bool', 'getRefreshAttributes', '(uint64_t *words, bool fixed)'),
     347: ('IOReturn', 'collectCompletionReports',
           '(uint32_t swapID, void *output, uint32_t *count, uint32_t flags)'),
@@ -101,6 +102,14 @@ SLOT_GET_DISPLAY_DIMENSIONS = 251       # reads self+0x17c8/self+0x17cc
 SLOT_GET_REFRESH_ATTRIBUTES = 309       # original 1/60..1/24 attributes
 VSYNC_NOTIFY = 0xfffffff004c23b18       # original six-word vsync sender
 VSYNC_CLIENTS = 0x16e0                  # client list the sender walks
+SURFACE_CREATE = 0xfffffff004aa6d14     # IOSurfaceRoot factory (22H390 create)
+SURFACE_ALLOCATE = 0xfffffff004a98218   # IOSurface::allocate (22H390)
+DISPLAY_DEFAULT_SURFACE = 0x1738
+DISPLAY_SURFACE_ROOT = 0x1718
+DISPLAY_ONLINE = 0x1898
+DISPLAY_FIXED_REFRESH = 0x189a
+DISPLAY_REQUESTED = 0x17e4
+DISPLAY_POWERED = 0x17e8
 
 # 22H390 IOMobileFramebufferLegacy request/instance layout, qualified from
 # swap_submit (slot 178), completeCurrentSwap (slot 303) and the queue helpers.
@@ -186,6 +195,12 @@ static constexpr uint32_t kDisplayHeadSwap = @DISPLAY_HEAD_SWAP@;
 static constexpr uint32_t kDisplayTailSwap = @DISPLAY_TAIL_SWAP@;
 static constexpr uint32_t kDisplayWidth = @DISPLAY_WIDTH@;
 static constexpr uint32_t kDisplayHeight = @DISPLAY_HEIGHT@;
+static constexpr uint32_t kDisplayDefaultSurface = @DISPLAY_DEFAULT_SURFACE@;
+static constexpr uint32_t kDisplaySurfaceRoot = @DISPLAY_SURFACE_ROOT@;
+static constexpr uint32_t kDisplayOnline = @DISPLAY_ONLINE@;
+static constexpr uint32_t kDisplayFixedRefresh = @DISPLAY_FIXED_REFRESH@;
+static constexpr uint32_t kDisplayRequested = @DISPLAY_REQUESTED@;
+static constexpr uint32_t kDisplayPowered = @DISPLAY_POWERED@;
 static unsigned gta4lSwapAccepted, gta4lSwapRejected, gta4lSwapCopied, gta4lSwapRetired;
 static unsigned gta4lSwapRejectLogs;
 
@@ -194,6 +209,9 @@ extern "C" bool gta4l_get_refresh_attributes(void *, uint64_t *, bool);
 extern "C" void gta4l_complete_current_swap(void *);
 extern "C" int gta4l_apply_state_request(void *, void *, bool);
 extern "C" void gta4l_get_display_dimensions(void *, uint32_t *, uint32_t *);
+extern "C" OSObject *native_legacy_surface_create(OSObject *, void *,
+    OSDictionary *);
+extern "C" IOReturn native_legacy_surface_allocate(OSObject *);
 extern "C" IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *);
 extern "C" uint64_t native_legacy_surface_width(OSObject *);
 extern "C" uint64_t native_legacy_surface_height(OSObject *);
@@ -672,6 +690,75 @@ void
 }
 
 void
+@CONCRETE@::create_default_fb_surface()
+{
+	auto self = reinterpret_cast<unsigned char *>(this);
+	/* Keep the original slot's fixed parameter-block initialization, then
+	 * build the surface through the standard IOSurfaceRoot properties path.
+	 * The original PurpleGfxMem path expects a /vram region this provider
+	 * does not publish and dereferences its null region in layout_buffers. */
+	bzero(self + 0x130, 0x514);
+	*reinterpret_cast<uint32_t *>(self + 0x27c) = 0xffffffffU;
+	*reinterpret_cast<uint32_t *>(self + 0x280) = 0xffffffffU;
+	memcpy(self + 0x644, self + 0x130, 0x514);
+	bzero(self + 0xb58, 0x588);
+	uint32_t width = 0, height = 0;
+	gta4l_get_display_dimensions(this, &width, &height);
+	if (!primary || !bootMapping || !width || !height) return;
+	OSObject *existing = nullptr;
+	memcpy(&existing, self + kDisplayDefaultSurface, sizeof(existing));
+	if (existing) return;
+	OSObject *root = nullptr;
+	memcpy(&root, self + kDisplaySurfaceRoot, sizeof(root));
+	if (!root) {
+		IOLog("gta4l legacy display: default surface has no root\n");
+		return;
+	}
+	const uint64_t stride = ((uint64_t)width * 4 + 127) & ~(uint64_t)127;
+	const uint64_t bytes = (stride * height + 4095) & ~(uint64_t)4095;
+	OSDictionary *properties = OSDictionary::withCapacity(6);
+	const char *keys[] = {
+		"IOSurfaceWidth", "IOSurfaceHeight", "IOSurfaceBytesPerRow",
+		"IOSurfaceBytesPerElement", "IOSurfacePixelFormat",
+		"IOSurfaceAllocSize",
+	};
+	const uint64_t values[] = {
+		width, height, stride, 4, 0x42475241U, bytes,
+	};
+	bool valid = properties != nullptr;
+	for (unsigned i = 0; i < 6 && valid; ++i) {
+		OSNumber *number = OSNumber::withNumber(values[i], 64);
+		valid = number && properties->setObject(keys[i], number);
+		OSSafeReleaseNULL(number);
+	}
+	OSObject *surface = valid
+	    ? native_legacy_surface_create(root, nullptr, properties) : nullptr;
+	OSSafeReleaseNULL(properties);
+	if (!surface) {
+		IOLog("gta4l legacy display: default surface factory failed\n");
+		return;
+	}
+	IOReturn status = native_legacy_surface_allocate(surface);
+	IOMemoryDescriptor *memory = native_legacy_surface_descriptor(surface);
+	valid = status == kIOReturnSuccess && memory &&
+	    memory->getLength() >= bytes &&
+	    native_legacy_surface_width(surface) == width &&
+	    native_legacy_surface_height(surface) == height &&
+	    native_legacy_surface_stride(surface) == stride &&
+	    native_legacy_surface_format(surface) == 0x42475241U &&
+	    native_legacy_surface_planes(surface) == 0;
+	IOLog("gta4l legacy display: default surface %p status 0x%x valid %u %ux%u stride %llu bytes %llu\n",
+	    surface, status, valid ? 1 : 0, (unsigned)width,
+	    (unsigned)height, (unsigned long long)stride,
+	    (unsigned long long)bytes);
+	if (!valid) {
+		surface->release();
+		return;
+	}
+	memcpy(self + kDisplayDefaultSurface, &surface, sizeof(surface));
+}
+
+void
 @CONCRETE@::announcePoweredByFirmware()
 {
 	struct StateRequest {
@@ -724,6 +811,18 @@ bool
 {
 	parseFrameOptions();
 	if (!startDisplay(provider)) return false;
+	auto self = reinterpret_cast<const unsigned char *>(this);
+	unsigned online = 0, fixed = 0;
+	uint32_t requested = 0, powered = 0;
+	const void *defaultSurface = nullptr;
+	memcpy(&online, self + kDisplayOnline, 1);
+	memcpy(&fixed, self + kDisplayFixedRefresh, 1);
+	memcpy(&requested, self + kDisplayRequested, sizeof(requested));
+	memcpy(&powered, self + kDisplayPowered, sizeof(powered));
+	memcpy(&defaultSurface, self + kDisplayDefaultSurface,
+	    sizeof(defaultSurface));
+	IOLog("gta4l legacy display: state online=%u fixed=%u requested=%u powered=%u default=%p\n",
+	    online, fixed, requested, powered, defaultSurface);
 	publishOneLayer();
 	startVsync();
 	return true;
@@ -762,6 +861,8 @@ void
 IOReturn
 @CONCRETE@::setPowerState(unsigned long ordinal, IOService *device)
 {
+	IOLog("gta4l legacy display: setPowerState ordinal=%lu logicalPM=%u\n",
+	    ordinal, logicalPM ? 1 : 0);
 	if (!logicalPM) return @CLASS@::setPowerState(ordinal, device);
 	if (ordinal > 1 || !bootMapping) return kIOReturnUnsupported;
 	return @CLASS@::setPowerState(ordinal, device);
@@ -935,9 +1036,10 @@ bool
 		    kDisplayWidth) = (uint32_t)video.v_width;
 		*reinterpret_cast<uint32_t *>(reinterpret_cast<char *>(this) +
 		    kDisplayHeight) = (uint32_t)video.v_height;
-		/* Do not set self+0x1898: the original create_default_fb_surface
-		 * (slot 307) then tries Apple's shared-surface path and faults on
-		 * this generic GOP provider. The clients create their own surfaces. */
+		*reinterpret_cast<unsigned char *>(reinterpret_cast<char *>(this) +
+		    kDisplayOnline) = 1;
+		*reinterpret_cast<unsigned char *>(reinterpret_cast<char *>(this) +
+		    kDisplayFixedRefresh) = optVsyncFixed == 1 ? 1 : 0;
 		uint32_t width = 0, height = 0;
 		gta4l_get_display_dimensions(this, &width, &height);
 		valid = width == video.v_width && height == video.v_height;
@@ -1347,6 +1449,12 @@ def main():
         'DISPLAY_TAIL_SWAP': f'0x{DISPLAY_TAIL_SWAP:x}',
         'DISPLAY_WIDTH': f'0x{DISPLAY_WIDTH:x}',
         'DISPLAY_HEIGHT': f'0x{DISPLAY_HEIGHT:x}',
+        'DISPLAY_DEFAULT_SURFACE': f'0x{DISPLAY_DEFAULT_SURFACE:x}',
+        'DISPLAY_SURFACE_ROOT': f'0x{DISPLAY_SURFACE_ROOT:x}',
+        'DISPLAY_ONLINE': f'0x{DISPLAY_ONLINE:x}',
+        'DISPLAY_FIXED_REFRESH': f'0x{DISPLAY_FIXED_REFRESH:x}',
+        'DISPLAY_REQUESTED': f'0x{DISPLAY_REQUESTED:x}',
+        'DISPLAY_POWERED': f'0x{DISPLAY_POWERED:x}',
         'VSYNC_CLIENTS': f'0x{VSYNC_CLIENTS:x}',
     }.items():
         concrete_cpp = concrete_cpp.replace('@' + key + '@', value)
@@ -1375,7 +1483,11 @@ def main():
                 f'.set _gta4l_get_refresh_attributes, '
                 f'{slots[SLOT_GET_REFRESH_ATTRIBUTES]:#x}\n'
                 f'.globl _native_legacy_vsync_notify\n'
-                f'.set _native_legacy_vsync_notify, {VSYNC_NOTIFY:#x}\n']
+                f'.set _native_legacy_vsync_notify, {VSYNC_NOTIFY:#x}\n'
+                f'.globl _native_legacy_surface_create\n'
+                f'.set _native_legacy_surface_create, {SURFACE_CREATE:#x}\n'
+                f'.globl _native_legacy_surface_allocate\n'
+                f'.set _native_legacy_surface_allocate, {SURFACE_ALLOCATE:#x}\n']
     for name, address in fixture['iosurface_getters'].items():
         assembly.append(f'.globl _native_legacy_surface_{name}\n'
                         f'.set _native_legacy_surface_{name}, {int(address, 16):#x}\n')
