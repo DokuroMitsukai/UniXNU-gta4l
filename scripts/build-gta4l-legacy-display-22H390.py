@@ -112,7 +112,10 @@ VSYNC_NOTIFY = 0xfffffff004c23b18       # original six-word vsync sender
 VSYNC_CLIENTS = 0x16e0                  # client list the sender walks
 SURFACE_CREATE = 0xfffffff004aa6d14     # IOSurfaceRoot factory (22H390 create)
 SURFACE_ALLOCATE = 0xfffffff004a98218   # IOSurface::allocate (22H390)
-DISPLAY_DEFAULT_SURFACE = 0x1738
+# 0x1730 is the client-visible default surface (slot 343/default_fb_surface
+# and the 26/27 default_surface field); 0x1738 is the temporary surface the
+# original slot 307 frees as "Default Temp surface".
+DISPLAY_DEFAULT_SURFACE = 0x1730
 DISPLAY_SURFACE_ROOT = 0x1718
 DISPLAY_ONLINE = 0x1898
 DISPLAY_FIXED_REFRESH = 0x189a
