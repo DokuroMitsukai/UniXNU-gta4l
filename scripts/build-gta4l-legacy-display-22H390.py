@@ -72,6 +72,12 @@ BASE_OVERRIDES = {
 
 # Slots the concrete board class implements instead of inheriting.
 OWNED = {
+    # No user client until the backend initialises the objects its external
+    # methods dereference (the 22H390 family reads self+0x1758 on the first
+    # method call, and a stand-in has nothing there).
+    141: ('IOReturn', 'newUserClient',
+          '(task_t owningTask, void *securityID, UInt32 type, '
+          'IOUserClient **handler)'),
     296: ('bool', 'startHardware', '()'),
 }
 
@@ -227,9 +233,10 @@ def main():
         if index == 296:
             definitions.append(START_HARDWARE.format(concrete=CONCRETE))
             continue
+        value = 'kIOReturnUnsupported' if index == 141 else 'false'
         definitions.append(
             f'{OWNED[index][0]} {CONCRETE}::{OWNED[index][1]}'
-            f'{OWNED[index][2]}\n{{\n\treturn false;\n}}\n')
+            f'{OWNED[index][2]}\n{{\n\treturn {value};\n}}\n')
     for index in sorted(abstract):
         definitions.append(
             f'__attribute__((naked)) void {CONCRETE}::opaque{index}()\n'

@@ -255,6 +255,14 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      Host check on the built kernel: **368/368 vtable slots as expected**, and the meta class
      superclass is the bound original. The class initializer is not in `__mod_init_func`.
      Image: `boot-18-bound.img` sha256 `f5de553b…`.
+   - **2026-12-14, first client contact:** `boot-18-bound.img` registers the class and clients reach it,
+     then panic in the family's user-client path: `pc 0xfffffff004c246d8` runs `ldr x8,[x0]` with
+     `x0 = NULL`, loaded from `self+0x1758`. The stack is
+     `IOUserClient::callExternalMethod` → `is_io_connect_method` → `mach_msg2`, so a client
+     (`backboardd`) opened a user client and called an external method that needs objects the real
+     backend initialises. The stand-in never sets them up. `newUserClient` now returns
+     `kIOReturnUnsupported` until those objects exist, which restores bootability; matching itself
+     is confirmed by this path.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
