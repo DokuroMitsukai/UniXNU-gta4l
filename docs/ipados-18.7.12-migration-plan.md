@@ -263,6 +263,8 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      backend initialises. The stand-in never sets them up. `newUserClient` now returns
      `kIOReturnUnsupported` until those objects exist, which restores bootability; matching itself
      is confirmed by this path.
+     Image: `boot-18-nouser.img` sha256 `ebb8fe56…`; host check on kernel `dc1be1d9…`: all checked
+     slots as expected and slot 141 is the owned `newUserClient`.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
