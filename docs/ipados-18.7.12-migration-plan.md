@@ -303,6 +303,9 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      `displayMaxRefreshInterval` and their `…MachTime` words. Slot 309 writes 1/60 s minimum and
      either 1/60 (fixed) or 1/24 s maximum from `self+0x189a`. `registerService` now calls the
      original publisher before `IOService::registerService`, as the 21H461 backend does.
+     Image: `boot-18-refresh.img` sha256 `108dc78a…`, kernel `4111dc5f…`; host check shows
+     registerService overridden at slot 84, `gta4l_set_refresh` bound to `0xfffffff004c26f00`, and
+     no slot mismatches.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
