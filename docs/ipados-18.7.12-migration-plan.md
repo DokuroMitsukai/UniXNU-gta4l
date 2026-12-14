@@ -278,7 +278,12 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      an AppleARMIODevice provider". 22H390 and 21H461 agree on this one. Slot 188 is now owned and
      returns `kIOReturnNotFound` with a zero pitch, and the user client is enabled again.
      Image: `boot-18-dot.img` sha256 `8bd74b68…`; kernel `0d6ca468…` passes the slot check with 188
-     owned and 141 back on the original method.
+     owned and 141 back on the original method. That image boots with no kernel panic (479 log
+     blocks, display started, system up past the capture); SpringBoard still traps, now in
+     FrontBoardServices `+0x93e4` right after a noreturn call returned, so FBS is aborting and the
+     abort does not terminate. `gta4l-abort-payload-log.patch` prints every `abort_with_payload`
+     reason, which is the only place that text is visible without a crash reporter.
+     Image: `boot-18-abortlog.img` sha256 `90fa78eb…`, kernel `6afad0f0…`.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
