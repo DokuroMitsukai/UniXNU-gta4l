@@ -272,6 +272,11 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      dispatch queue. So the remaining blocker is the display *client*: the family's user client
      needs the object its `start` stores at `self+0x1758` (null here because the provider is not an
      `AppleARMIODevice`), and an external method dereferences it.
+   - **2026-12-14, the 0x1758 caller is slot 188:** the function that panicked
+     (`pc 0xfffffff004c246d8`) is vtable slot **188**, the method whose output is a `uint32_t` —
+     the same method the 21H461 port overrode as `getDotPitch` because "its implementation assumes
+     an AppleARMIODevice provider". 22H390 and 21H461 agree on this one. Slot 188 is now owned and
+     returns `kIOReturnNotFound` with a zero pitch, and the user client is enabled again.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
