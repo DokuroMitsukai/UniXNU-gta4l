@@ -310,7 +310,9 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      prologue's `stp x29,x30`), so calling it skipped the stack adjustment and the x20/x19 saves
      and the saved `this` became garbage in `IOService::registerService`.
      Image: `boot-18-refresh2.img` sha256 `794ab477…`, kernel `581b72ef…` (publisher bound at
-     0xfffffff004c26ef8, prologue word `0xd10183ff`).
+     0xfffffff004c26ef8, prologue word `0xd10183ff`). That image boots with no kernel panic (generation
+     39, 287 s, display started); SpringBoard's FrontBoardServices trap is unchanged, so the refresh
+     properties were not its blocker.
    - **2026-12-14, open:** the 22H390 legacy display port. Follow sheng's static-fixture shape (`build-gop-legacy-display-27.py` plus a reviewed fixture) rather than the 21H461 builder's runtime `gdb-stop.json` observation, which this host cannot produce.
 
 ---
