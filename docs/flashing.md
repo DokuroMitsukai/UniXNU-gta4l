@@ -82,8 +82,8 @@ firmware and can be skipped.
 
 BOOT is `/dev/block/mmcblk0p69` on the reference unit, 100,663,296 bytes
 (24,576 blocks of 4 KiB). Confirm with `readlink -f /dev/block/by-name/boot`
-before the first write to a unit. Diagnostic images are 85,688,320 bytes
-(20,920 blocks).
+before the first write to a unit. The 18.7.12 images are 85,696,512 bytes
+(20,922 blocks); older 17 images were 85,688,320 bytes (20,920 blocks).
 
 1. Confirm TWRP and the device: `adb shell getprop ro.product.device` prints
    `gta4l`, `getprop ro.twrp.version` prints a version, and the battery

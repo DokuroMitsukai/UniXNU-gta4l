@@ -444,7 +444,14 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      `57c66f58…` (83,886,080 bytes). `check-gta4l-boot-image.py` passes 18/18
      against `boot-18-client2.img`: only the payload ramdisk differs, while
      header, firmware, boot kernel and DTB match. This rung tests the seed
-     ownership/mode hypothesis alone; it is not yet written to BOOT or booted.
+     ownership/mode hypothesis alone. It was written once to BOOT only
+     (20,922 blocks = 85,696,512 bytes at 100% battery, userdata unmounted)
+     and read back verified: pre p69 `a88fdb6b…` (the client2 image region) ->
+     post image `024e876e…`, full p69 `dedaa1e2…` -> `2b9abb0e…`, first 4 KiB
+     `e16549c7…`, tail `b001365d…` (14,966,784 bytes) and last block
+     `575bebc5…` unchanged; RECOVERY, EFS, sec_efs, the 18 userdata manifest
+     (`ed7c121f…`) and both `.vroot`s (`c563014b…`, `aa92e09f…`) matched
+     before and after; staging was removed. Not yet booted; owner boot pending.
 
 ---
 
