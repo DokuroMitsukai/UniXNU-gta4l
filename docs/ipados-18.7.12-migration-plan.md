@@ -658,6 +658,44 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      last partition block `575bebc5…`, RECOVERY `4a43a8d4…`, EFS `51fa824c…`,
      sec_efs `3a265d58…`, userdata manifest `ed7c121f…` and both `.vroot`s
      matched; staging removed. Owner boot pending.
+   - **2026-12-15, generation 51 (touch boot):** the owner booted
+     `boot-18-touch.img`; the decoded log is generation 51 (slot 1, 498
+     blocks, 392,790 bytes, 0 missing/torn, ending at 639.911 s, no panic).
+     Himax hardware works on the first 22H390 touch boot: the board driver
+     loaded `Himax_firmware_djn_jdi.bin` from vendor (131,072 bytes), logged
+     `GTA4L-HIMAX: ready reset=0 irq=0 poll=1` and `exit st=11 err=0
+     id=002e1083 hid=1/0/0`, then `poll=… ev=989 dn=14 up=14` with
+     `hid=1/989/6/0`; HID started and `IOHIDEventDriver:0x100000251` attached
+     (keyboard: 232, digitizer: 10). The owner reported the clock did not
+     change on touch and only the same three swaps remained. Root causes from
+     the log: (1) the client selector 6 path at `0xfffffff004c16dac` ->
+     slot 176 `0xfffffff004c1fa78` -> command-gate callback
+     `0xfffffff004c1e980` checks display byte `+0x8c` (ready=1) and
+     `+0x17ec` (0), then calls slot 332 `0xfffffff004c276bc`, the original
+     zero-return leaf; that returns `0xe00002e3` (`kIOReturnNoPower`) four
+     times and backboardd never submits another swap. The concrete
+     `Gta4lLegacyDisplay` now overrides slot 332 (`isDisplayPowered`) to
+     return the firmware-powered word. (2) Every touch report reached 18's
+     `IOHIDEventDriver` and generated ten `createDigitizerTransducerEventForReport
+     generates null event: dispatched input report not present in digitizer
+     collection` lines (57 lines in six bursts 615.7–637.2 s), while the
+     element container parsed `Report count: 4` and report 3 with 496 input
+     bits. Added temporary diagnostics in `NativeHidInput.cpp`: log
+     `_readyForInputReports`/`_reportCount`, walk the driver's Digitizer
+     transducers and call element report IDs, and log the first four touch
+     report submissions (`len/id/slot/result`). Candidate
+     `out/gta4l/combined2/boot-18-touch2.img` (`ea728458…`, 85,696,512 bytes;
+     unpatched kernel `8584f2f0…`, AMFI-patched `242c57f3…`, payload kernel
+     `e5d800e7…`, payload `fdf98c8e…`, ADT `6202c295…`) passes
+     `check-gta4l-boot-image.py` 18/18 against `boot-18-touch.img` and the
+     extracted payload kernel passes the AMFI stack-guard and 22H390 HID ABI
+     checks. Written once to BOOT only (20,922 blocks at 100% battery,
+     userdata unmounted) with full readback: pre p69 `9993bcfe…` -> post
+     image `ea728458…`, full p69 `7673e64e…` -> `ceab1b94…`, tail
+     `b001365d…` (14,966,784 bytes), last partition block `575bebc5…`,
+     RECOVERY `4a43a8d4…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata
+     manifest `ed7c121f…` and both `.vroot`s matched; staging removed. Owner
+     boot pending.
 
 ---
 

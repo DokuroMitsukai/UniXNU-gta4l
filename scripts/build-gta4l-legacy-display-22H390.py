@@ -82,7 +82,9 @@ BASE_OVERRIDES = {
 #   collectCompletionReports (abstract), 355 cancelSwapsAfterTimeout
 #   (abstract), 364 applyStateRequest.  swap_submit's calls to 304 then 305
 #   and the class's own completeCurrentSwap at 303 match the 21H461/24A446
-#   ordering.
+#   ordering.  332 is the power gate the original selector-6 swap path calls
+#   when ready=1 and self+0x17ec is still 0: the base leaf is a zero-return
+#   stub (kIOReturnNoPower), while this board keeps the firmware GOP powered.
 OWNED = {
     178: ('int', 'swap_submit',
           '(const OriginalLegacySwapRequest *request)'),
@@ -97,6 +99,7 @@ OWNED = {
     304: ('bool', 'validateSwap', '(const OriginalLegacySwapRequest *request)'),
     307: ('void', 'create_default_fb_surface', '()'),
     309: ('bool', 'getRefreshAttributes', '(uint64_t *words, bool fixed)'),
+    332: ('bool', 'isDisplayPowered', '()'),
     347: ('IOReturn', 'collectCompletionReports',
           '(uint32_t swapID, void *output, uint32_t *count, uint32_t flags)'),
     355: ('bool', 'cancelSwapsAfterTimeout', '()'),
@@ -955,6 +958,16 @@ bool
 @CONCRETE@::isMainDisplay()
 {
 	return primary;
+}
+
+bool
+@CONCRETE@::isDisplayPowered()
+{
+	uint32_t powered = 0;
+	memcpy(&powered,
+	    reinterpret_cast<const unsigned char *>(this) + kDisplayPowered,
+	    sizeof(powered));
+	return powered != 0;
 }
 
 IOReturn

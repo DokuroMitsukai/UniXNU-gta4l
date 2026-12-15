@@ -14,6 +14,9 @@
 #include <IOKit/IOTimerEventSource.h>
 #include <libkern/c++/OSString.h>
 #include <libkern/c++/OSIterator.h>
+#include <libkern/c++/OSArray.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSNumber.h>
 #include <pexpert/pexpert.h>
 #if __has_feature(ptrauth_calls)
 #include <ptrauth.h>
@@ -325,6 +328,8 @@ class NativeHidInput : public IOHIDDevice {
         IOBufferMemoryDescriptor *buffer=IOBufferMemoryDescriptor::withBytes(report,sizeof(report),kIODirectionNone);
         IOReturn result=buffer?self->submitReport(buffer):kIOReturnNoMemory;
         OSSafeReleaseNULL(buffer);
+        static unsigned diagLogs;
+        if(diagLogs<4) {diagLogs++;IOLog("gta4l hid touch: len=%u id=%u slot=%u result=0x%x\n",(unsigned)sizeof(report),(unsigned)report[0],slot,(unsigned)result);}
         native_hid_input_observed(6,result);
         native_touch_hid_reports=native_touch_hid_reports+1;
     }
@@ -344,11 +349,46 @@ class NativeHidInput : public IOHIDDevice {
         native_hid_input_observed(4,result);
         return kIOReturnSuccess;
     }
+    void diagnoseHid(IORegistryEntry *driver) {
+        const unsigned char *self=reinterpret_cast<const unsigned char *>(this);
+        unsigned char ready=0; uint32_t reportCount=0;
+        memcpy(&ready,self+0xb0,1); memcpy(&reportCount,self+0xb4,4);
+        IOLog("gta4l hid diag: ready=%u reportCount=%u\n",ready,(unsigned)reportCount);
+        OSDictionary *digitizer=OSDynamicCast(OSDictionary,driver->getProperty("Digitizer"));
+        if(!digitizer) {IOLog("gta4l hid diag: no Digitizer property\n");return;}
+        OSArray *transducers=OSDynamicCast(OSArray,digitizer->getObject("Transducers"));
+        if(!transducers) {IOLog("gta4l hid diag: no Transducers array\n");return;}
+        unsigned count=transducers->getCount();
+        IOLog("gta4l hid diag: transducers=%u\n",count);
+        for(unsigned i=0;i<count && i<12;++i) {
+            OSObject *object=transducers->getObject(i);
+            if(!object) continue;
+            const unsigned char *raw=reinterpret_cast<const unsigned char *>(object);
+            void *elementsRaw=nullptr; memcpy(&elementsRaw,raw+0x10,sizeof(elementsRaw));
+            OSArray *elements=OSDynamicCast(OSArray,reinterpret_cast<OSObject *>(elementsRaw));
+            if(!elements) {IOLog("gta4l hid diag: td%u no elements object\n",i);continue;}
+            unsigned n=elements->getCount();
+            char ids[64]={0}; int at=0;
+            for(unsigned j=0;j<n && j<8;++j) {
+                OSObject *element=elements->getObject(j);
+                if(!element) continue;
+                void **vtable=*reinterpret_cast<void ***>(element);
+                typedef uint32_t (*GetReportID)(void *);
+                uint32_t id=reinterpret_cast<GetReportID>(vtable[0x148/8])(element);
+                at+=snprintf(ids+at,sizeof(ids)-at,"%s%u",j?",":"",id);
+            }
+            IOLog("gta4l hid diag: td%u elements=%u ids=%s\n",i,n,ids);
+        }
+    }
     bool hasEventDriverCached() {
         if(!eventDriverFound) {
             IORegistryEntry *driver=eventDriver(this,4);
             eventDriverFound=driver!=nullptr;
-            if(driver && (touchEnabled || touchOnly))edge::install(driver);
+            if(driver && (touchEnabled || touchOnly)) {
+                edge::install(driver);
+                static bool diagnosed;
+                if(!diagnosed) {diagnosed=true;diagnoseHid(driver);}
+            }
         }
         return eventDriverFound;
     }
