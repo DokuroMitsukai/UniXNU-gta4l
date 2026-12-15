@@ -611,6 +611,19 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      RECOVERY `4a43a8d4…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata
      manifest `ed7c121f…` and both `.vroot`s matched; staging removed. Owner
      boot pending.
+   - **2026-12-15, generation 50 (ident boot):** the owner booted
+     `boot-18-ident.img` and confirmed the normal Lock Screen (the info icon
+     is gone), the first 22H390 boot past Setup. Log generation 50 (slot 0)
+     is 539 blocks, 452,593 bytes, 0 missing/torn, ending at 555.293 s with
+     no panic. The key store again reported `probe 3/0/0/0/0/0`. The display
+     powered on at 198.090 s (`power request 1`), the first swap/frame was
+     at 357.665/357.692 s, and three swaps retired through 358.028 s; no
+     `power request 0` or `pow=0` occurred before the end. SpringBoard[27]
+     was triaged at 331.865 s (type 10 code 100663296) and respawned before
+     rendering the frame. Twenty-five long-idle daemon kills occurred with
+     no vnode jetsam. Touch remains absent (`gta4l touch` log lines: 0); the
+     next rung is the 22H390 touch/HID input port, with parity against the
+     17 build and the sheng 26/27 profiles.
 
 ---
 
