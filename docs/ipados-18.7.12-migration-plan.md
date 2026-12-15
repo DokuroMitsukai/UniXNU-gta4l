@@ -452,6 +452,18 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      `575bebc5…` unchanged; RECOVERY, EFS, sec_efs, the 18 userdata manifest
      (`ed7c121f…`) and both `.vroot`s (`c563014b…`, `aa92e09f…`) matched
      before and after; staging was removed. Not yet booted; owner boot pending.
+   - **2026-12-15, generation 46 (seedfix boot):** the repaired seed booted with
+     no panic and ran past 542 s; the log window is generation 46, 401 blocks,
+     318,261 bytes, 0 missing/torn. The selector trace is unchanged from
+     generation 45: `backboardd[58]` reaches selector `50` at 201.597 s and
+     stops, with no selector `3/4/5/72`, no `swap_submit`, no
+     `registerNotificationPort` and no frame. SpringBoard (pid 27) and lsd
+     (pid 103) stay alive and container path caching works; the same lsd
+     `syscall-mig 138` and appprotectiond sandbox denials and the
+     `liveactivitiesd` crash loop remain. No keybag/AppleKeyStore activity is
+     logged because the 18 kernel has no `AppleKeyStoreState` archive or probe
+     hook. The seed ownership/mode hypothesis is disproved; the next rung is
+     the 22H390 AppleKeyStore ABI qualification and key-store port.
 
 ---
 
