@@ -378,14 +378,6 @@ objects = [
 # 22H390 OS volume on the rebuilt userdata; the board-wide value is the 17.7.11 volume.
 root_match_volume_uuid = "C14D385C-1CEA-4BB7-A6CB-67A37F310C92"
 
-[os_overrides."ipados-18.7.12-22H390".adt.chosen.string]
-# 22H390 AppleImage4 panics without this; iPads use sha2-384.
-crypto-hash-method = "sha2-384"
-
-[os_overrides."ipados-18.7.12-22H390".adt.chosen.u32]
-# 22H390 AMFI panics without this; the QEMU fixture always sets it.
-amfi-only-platform-code = 1
-
 [os_overrides."ipados-18.7.12-22H390".components]
 include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "AppleKeyStoreState", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "QcomGeniSpi"]
 
