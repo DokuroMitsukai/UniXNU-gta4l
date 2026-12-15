@@ -498,6 +498,34 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      `b001365d…` and last block `575bebc5…` unchanged; RECOVERY, EFS,
      sec_efs, the 18 userdata manifest (`ed7c121f…`) and both `.vroot`s
      matched before and after; staging removed. Owner boot pending.
+   - **2026-12-15, generation 47 (AES + key-store boot):** the new image ran
+     past 394 s with no panic (388 blocks, 444,012 bytes, 0 missing/torn). The
+     userland behavior changed materially: no `gta4l exception raised` lines
+     (the generation 46 log had 16, the `liveactivitiesd` crash loop is gone),
+     process starts rose from 51 to 101, and APFS reported 57
+     `rejecting class open because we're not content protected` (52 class 1,
+     5 class 2 vs 4 class 2 before). No key-store log was emitted yet because
+     the probe had no IOLog. The display trace is still unchanged: backboardd
+     reaches selector `50` and waits with no selector `3/4/5/72`, no
+     `swap_submit` and no frame. At 366.308 s the kernel hit the xsmall
+     `CONFIG_VNODES=1024` ceiling (`1950 numvnodes`, 0 free) and began vnode
+     jetsam: 201 kills through 394 s, including backboardd pid 58 at 385.615 s
+     (respawned as pid 450 and repeated the selector trace) and SpringBoard
+     (pid 462 appeared near the end). The next rung raises `CONFIG_VNODES` to
+     the standard small value 10240 and adds key-store probe/open diagnostics.
+   - **2026-12-15, vnodes candidate:** `out/gta4l/combined2/boot-18-vnodes.img`
+     (`2250ba40…`, 85,696,512 bytes; payload `45cd190c…`, payload kernel
+     `c019caaf…`; AMFI-patched input `ed4dddd6…`, unpatched kernel
+     `b16c7e01…`) raises `CONFIG_VNODES` to 10240 in the bcm2837 machine config
+     and logs the key-store probe summary plus the first eight opens
+     (`gta4l key store: probe …` / `open pid=…`). The panic cave remains
+     `0xfffffff0074b304c`; the boot-image check passes 18/18 and the extracted
+     payload kernel passes the AMFI stack-guard check. It was written once to
+     BOOT only (20,922 blocks at 100% battery, userdata unmounted) with full
+     readback: pre p69 `de10f0f1…` -> post image `2250ba40…`, full p69
+     `240077ef…` -> `ca1b26fd…`, tail and protected partitions unchanged;
+     RECOVERY, EFS, sec_efs, manifest and both `.vroot`s matched; staging
+     removed. Owner boot pending.
 
 ---
 
