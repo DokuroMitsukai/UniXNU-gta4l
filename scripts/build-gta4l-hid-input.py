@@ -14,6 +14,7 @@ HID methods are bound to their kernelcache addresses (scripts/
 gta4l_hid_abi.py); the archive keeps every object-level ABI check.
 """
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -26,7 +27,16 @@ OUT.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(ROOT / 'kits/XnuPrelink'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_prelink import macho
-from gta4l_hid_abi import BINDINGS, KEXT_SLOTS, OWNED, SLOTS
+PROFILE = os.environ.get('UNIXNU_OS_PROFILE', '')
+if (os.environ.get('UNIXNU_IPSW_BUILD') == '22H390' or
+        'ipados-18.7.12-22H390' in PROFILE):
+    from gta4l_hid_abi_22H390 import BINDINGS, KEXT_SLOTS, OWNED, SLOTS
+    EXPECTED_BUILD_VERSION = (2, 0x120000)
+    ASM_TARGET = 'arm64-apple-ios18.0'
+else:
+    from gta4l_hid_abi import BINDINGS, KEXT_SLOTS, OWNED, SLOTS
+    EXPECTED_BUILD_VERSION = (2, 0x110000)
+    ASM_TARGET = 'arm64-apple-ios17.0'
 
 DEVICE = ROOT / 'kits/gta4l'
 if not (DEVICE / 'NativeHidInput.cpp').is_file():
@@ -122,7 +132,7 @@ info = macho(raw)
 require(info['kind'] == 1, 'Require actual ARM64 subtype-0 Mach-O object')
 build_version = [struct.unpack_from('<2I', raw, at + 8)
                  for cmd, at, _ in info['commands'] if cmd == 0x32]
-require(build_version == [(2, 0x110000)], 'Require iOS17 build target')
+require(build_version == [EXPECTED_BUILD_VERSION], 'Require target build version')
 sym_at = next(at for cmd, at, _ in info['commands'] if cmd == 2)
 at, count, strings, _ = struct.unpack_from('<4I', raw, sym_at + 8)
 symbols = []
@@ -170,7 +180,7 @@ asm.write_text(''.join(f'.globl {name}\n.set {name}, {va:#x}\n'
                        for name, va in sorted(bindings.items())))
 sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'],
           text=True).strip()
-run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-isysroot', sdk,
+run(['xcrun', 'clang', '-target', ASM_TARGET, '-isysroot', sdk,
      '-c', asm, '-o', OUT / 'hid-original-bindings.o'])
 late = OUT / 'NativeHidInput.late.o'
 objcopy = shutil.which('llvm-objcopy') or '/opt/homebrew/opt/llvm/bin/llvm-objcopy'
