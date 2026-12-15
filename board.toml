@@ -365,7 +365,7 @@ text_fixups = []
 # panic screen draws through the kernel vinfo and uses the larger zero cave
 # after the entry padding.
 panic_screen = true
-entry_probe_panic_cave = "0xfffffff0074aa4c4"
+entry_probe_panic_cave = "0xfffffff0074b304c"
 
 [os_overrides."ipados-18.7.12-22H390".userdata]
 # Signed 22H390 window policies (owner key; anchor 24375cde...).
@@ -387,7 +387,7 @@ crypto-hash-method = "sha2-384"
 amfi-only-platform-code = 1
 
 [os_overrides."ipados-18.7.12-22H390".components]
-include = ["ArmDTPlatform", "ArmCpu", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "QcomGeniSpi"]
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "AppleKeyStoreState", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "QcomGeniSpi"]
 
 [os_overrides."ipados-18.7.12-22H390".kernel]
 patch_series = ["device:patches/xnu/series-18-core"]
@@ -396,6 +396,8 @@ archives = [
   "build-corecrypto-14.py --namespace",
   "component:ArmDTPlatform",
   "component:ArmCpu",
+  "component:SoftwareAES",
+  "build-software-aes-bindings.py",
   "component:RamBlock",
   "build-platform-power.py",
   "build-gta4l-sdhci-snapshot.py",
@@ -405,6 +407,8 @@ archives = [
   "build-mockfs-fixture.py",
   "build-libpthread-kernel.py",
   "build-gta4l-legacy-display-22H390.py",
+  "build-gta4l-key-store.py",
+  "component:AppleKeyStoreState",
 ]
 
 # S5z34: the Tab A7 has no mechanical Home button, so the ADT declares the

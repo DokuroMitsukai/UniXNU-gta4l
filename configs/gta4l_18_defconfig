@@ -17,15 +17,12 @@ CONFIG_XNU_SOURCE_PTHREAD=y
 CONFIG_XNU_TRUST_CACHE_RUNTIME=y
 CONFIG_XNU_SOURCE_MOCKFS=y
 CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
-CONFIG_XNU_NATIVE_AES=n
+CONFIG_XNU_NATIVE_AES=y
 CONFIG_XNU_NATIVE_GTA4L_EMMC_BLOCK=y
-CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/gta4l-sdhci-snapshot/libGta4lSdhciSnapshot.a -Wl,-force_load,{tree}/build/gta4l-handoff-audit/libGta4lHandoffAudit.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcCore.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcProbe.a -Wl,-force_load,{tree}/build/gta4l-emmc-block/libGta4lEmmcBlock.a -Wl,-force_load,{tree}/build/gta4l-legacy-display-22/libGta4lLegacyDisplay22.a"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/gta4l-sdhci-snapshot/libGta4lSdhciSnapshot.a -Wl,-force_load,{tree}/build/gta4l-handoff-audit/libGta4lHandoffAudit.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcCore.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcProbe.a -Wl,-force_load,{tree}/build/gta4l-emmc-block/libGta4lEmmcBlock.a -Wl,-force_load,{tree}/build/gta4l-legacy-display-22/libGta4lLegacyDisplay22.a -Wl,-force_load,{tree}/build/gta4l-key-store/libGta4lKeyStore.a"
 # RamBlock carries the only kernel-visible log path (gta4l-log) and the Data
 # provider; the store itself stays opt-in through the gta4l-data-persist arg.
-# The 22H390 AES bindings are still 21H461 addresses, so RamBlock builds
-# standalone until audit-aes-interface.py has a 22H390 candidate.
 CONFIG_XNU_NATIVE_RAM_BLOCK=y
-CONFIG_XNU_NATIVE_RAM_BLOCK_STANDALONE=y
 CONFIG_XNU_SHENG_PMGR=y
 # Phase 3: the owner-root decision for the 22H390 OS/SystemOS windows.
 CONFIG_XNU_OWNER_ROOT_AUDIT=y

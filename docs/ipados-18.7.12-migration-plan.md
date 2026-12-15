@@ -464,6 +464,35 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      logged because the 18 kernel has no `AppleKeyStoreState` archive or probe
      hook. The seed ownership/mode hypothesis is disproved; the next rung is
      the 22H390 AppleKeyStore ABI qualification and key-store port.
+   - **2026-12-15, 22H390 key-store and AES rung:** the 22H390
+     `scripts/check-gta4l-key-store-abi.py --build 22H390 --dyld-cache DIR`
+     contract check passes: MobileKeyBag `__TEXT` `3bb0a9c2…` extracts lock
+     bit 2 at `0x1b59feb4c`; AppleKeyStore `__TEXT` `ed9ababa…` uses
+     selectors `7`, `14`, `17`, `35` (wrappers at `0x21af0e1b0`,
+     `0x21af46000`, `0x21af0eaa8`/`0x21af0eab4`), `__get_device_state` at
+     `0x21af0d148` with `0x1000` structure capacity and `_decode_extended_state`
+     at `0x21af0d418` with the same ten DER key TLVs (`0x21af5149c…`).
+     The AES bindings were measured from the prelinked 18 kernel (stable
+     across four builds) into `scripts/data/native-aes-original-bindings-22H390.S`:
+     IOCryptoAccelerator has 168 virtual slots and `0x88` bytes, and its
+     Darwin 24 shape already declares `getAlgorithmName` at slot 168 (the
+     parent's stub panics); IOAESAccelerator has 181 slots and `0x120` bytes.
+     `build-software-aes-bindings.py` selects the 22H390 table by pinned
+     kernelcache hash and `build-arm-driver.py` compiles NativeAES with
+     `NATIVE_AES_DARWIN26=1` for this profile. The 18 profile now links
+     `SoftwareAES` plus `AppleKeyStoreState`, `build-gta4l-key-store.py` and
+     the display probe's `native_keyevents_probe()` call; the Gta4lKeyStoreProbe
+     duplicate `proc_best_name` declaration was removed to match xnu-11417.
+     The resulting kernel (`faaf13d4…` unpatched, `b6638563…` AMFI-patched,
+     `1b451e6e…` embedded payload kernel) has a 181-slot NativeAES vtable with
+     the expected module overrides at slots 0/1/7/86/111/117/168–172 and the
+     key-store probe/allocate symbols linked. The panic cave moved to
+     `0xfffffff0074b304c` (zero run `0xfb5` bytes) because
+     `0xfffffff0074aa4c4` is code in this build. Candidate
+     `out/gta4l/combined2/boot-18-aks.img` (`de10f0f1…`, 85,696,512 bytes;
+     payload `32b20aa0…`) passes `check-gta4l-boot-image.py` 18/18 and the
+     extracted payload kernel passes the AMFI stack-guard check; it is not yet
+     written to BOOT or booted.
 
 ---
 

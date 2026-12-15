@@ -23,6 +23,7 @@ extern "C" void gta4l_legacy_class_init(void)
     __asm__("__GLOBAL__sub_I_LegacyDisplay.cpp");
 extern "C" void native_legacy_display_probe(void);
 extern "C" void native_legacy_display_late_probe(void);
+extern "C" void native_keyevents_probe(void);
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_client_enter(task_t, uint32_t);
 extern "C" void native_legacy_client_observed(IOReturn, IOUserClient *);
@@ -269,6 +270,7 @@ gta4l_gop_range(PE_Video *video)
 extern "C" void
 native_legacy_display_probe(void)
 {
+	native_keyevents_probe();
 	if (gta4l_display_stage) {
 		return;
 	}

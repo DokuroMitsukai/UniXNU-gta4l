@@ -33,8 +33,6 @@
 #include <stdarg.h>
 #include <stdint.h>
 
-extern "C" char *proc_best_name(struct proc *);
-
 extern kmod_info_t g_kernel_kmod_info;
 extern "C" void native_keyevents_static_init(void)
     __asm__("__GLOBAL__sub_I_NativeKeyStoreEvents.cpp");
