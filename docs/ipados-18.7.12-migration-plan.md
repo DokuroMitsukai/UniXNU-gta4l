@@ -564,9 +564,14 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      `050b9684…`, seed `834ec650…`) passes `check-gta4l-boot-image.py` 18/18
      against `boot-18-vnodes.img` with the expected payload hash and the
      extracted payload kernel passes the AMFI stack-guard check. The BOOT
-     write is pending because the USB bridge host went offline before the
-     write; BOOT still holds `boot-18-vnodes.img` and the tablet remains in
-     TWRP.
+     write was briefly blocked because the USB bridge host went offline; once
+     it returned the image was written once to BOOT only (20,922 blocks at
+     100% battery, userdata unmounted) with full readback: pre p69
+     `2250ba40…` -> post image `32153686…`, full p69 `ca1b26fd…` ->
+     `e893dcee…`, tail `b001365d…` (14,966,784 bytes), last partition block
+     `575bebc5…`, RECOVERY `4a43a8d4…`, EFS `51fa824c…`, sec_efs `3a265d58…`,
+     userdata manifest `ed7c121f…` and both `.vroot`s matched; staging
+     removed. Owner boot pending.
 
 ---
 
