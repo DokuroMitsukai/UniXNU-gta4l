@@ -491,8 +491,13 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      `0xfffffff0074aa4c4` is code in this build. Candidate
      `out/gta4l/combined2/boot-18-aks.img` (`de10f0f1…`, 85,696,512 bytes;
      payload `32b20aa0…`) passes `check-gta4l-boot-image.py` 18/18 and the
-     extracted payload kernel passes the AMFI stack-guard check; it is not yet
-     written to BOOT or booted.
+     extracted payload kernel passes the AMFI stack-guard check. It was written
+     once to BOOT only (20,922 blocks at 100% battery, userdata unmounted) and
+     read back verified: pre p69 `024e876e…` -> post image `de10f0f1…`, full
+     p69 `2b9abb0e…` -> `240077ef…`, first 4 KiB `eae333a2…`, tail
+     `b001365d…` and last block `575bebc5…` unchanged; RECOVERY, EFS,
+     sec_efs, the 18 userdata manifest (`ed7c121f…`) and both `.vroot`s
+     matched before and after; staging removed. Owner boot pending.
 
 ---
 
