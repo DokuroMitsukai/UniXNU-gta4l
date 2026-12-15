@@ -572,6 +572,45 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      `575bebc5…`, RECOVERY `4a43a8d4…`, EFS `51fa824c…`, sec_efs `3a265d58…`,
      userdata manifest `ed7c121f…` and both `.vroot`s matched; staging
      removed. Owner boot pending.
+   - **2026-12-15, generation 49 (sleepoff boot):** log generation 49 (slot 1)
+     is 504 blocks, 436,616 bytes, 0 missing/torn, ending at 518.285 s with
+     no panic. The sleep-off keys worked: the display powered on (power
+     request 1 at 197.420 s), first swap/frame at 367.688/367.713 s, swaps
+     at 367.688, 367.902 and 368.027 s, and no `power request` 0 or `pow=0`
+     through the end; the owner confirmed no black screen after two minutes
+     and left it running. Key store again reported `probe 3/0/0/0/0/0`.
+     SpringBoard[27] was triaged at 336.015 s (type 10 code 100663296) and
+     respawned as pid 327; ManagedSettingsExtension[276] (294.868 s) and
+     cloudd[134] (327.255 s) also crashed once. From 428 s the kernel killed
+     23 long-idle daemons (25 MB freed); no vnode jetsam or panic. The owner
+     identified the visible screen by its bottom-right info icon as the
+     Setup/not-activated lock screen. The 18 seed already has every Skip
+     Setup preference (purplebuddy SetupDone/SetupFinishedAllSteps etc.).
+     A dyld-cache audit of 22H390 SetupAssistant showed `-[BYRunState
+     hasCompletedInitialRun]` checks only `SetupFinishedAllSteps` in
+     `com.apple.purplebuddy` (or the internal `ForceNoBuddy` override); it
+     does not read `SetupVersion`. Root cause: the 18 OS profile had no
+     `[adt]` section, so `/chosen` lacked `osenvironment=main`,
+     `certificate-production-status=0`, `effective-production-status-ap=0`,
+     `certificate-security-mode=1` and `effective-security-mode-sep=1` that
+     17/26.5.2/27.0.1 all set and that let `mobileactivationd` activate
+     locally. Those five values are now added to UniXNU
+     `profiles/os/ipados-18.7.12-22H390/profile.toml` (immediately before
+     `[userdata]`).
+   - **2026-12-15, ident candidate:** `out/gta4l/combined2/boot-18-ident.img`
+     (`56f08f5b…`, 85,696,512 bytes; payload `175c893f…`, ADT `43841b2e…`,
+     payload kernel unchanged `c019caaf…`, seed `834ec650…`) was built from
+     the edited profile with only the ADT changing; the extracted ADT shows
+     all five chosen properties plus `crypto-hash-method=sha2-384` and
+     `amfi-only-platform-code=1` from the board override. Boot-image check
+     passes 18/18 against `boot-18-sleepoff.img`, and the AMFI check passes.
+     It was written once to BOOT only (20,922 blocks at 92% battery charging,
+     userdata unmounted) with full readback: pre p69 `32153686…` -> post
+     image `56f08f5b…`, full p69 `e893dcee…` -> `63516670…`, tail
+     `b001365d…` (14,966,784 bytes), last partition block `575bebc5…`,
+     RECOVERY `4a43a8d4…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata
+     manifest `ed7c121f…` and both `.vroot`s matched; staging removed. Owner
+     boot pending.
 
 ---
 
