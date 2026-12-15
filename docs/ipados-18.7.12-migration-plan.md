@@ -373,6 +373,78 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      payload input `726e5141…`, embedded payload kernel `0adeb073…`, AMFI
      `--check` passing on the extracted kernel) was written to BOOT only and read
      back verified; not yet booted.
+   - **2026-12-15, generation 45 and selector chronology:** the
+     `boot-18-client2.img` boot (`gen46.log` capture, past 370 s) had no kernel
+     panic; SpringBoard (pid 27) and lsd stayed alive and the display remained
+     ready and blank. The refreshed interposer logged the complete
+     `backboardd[58]` sequence: `88` (`s_map_display_type`, status 0), `57`
+     (`0xe00002c7`), `15` (`0xe00002bc`), `22` unsupported, `8` (`1200,2000`,
+     status 0), `29`/`33`/`74` unsupported, a 30.66 s gap, then `12` (`in=1`,
+     status 0 at 202.725626), `79` (`so=44`), `6` (`in=(0,2147483651,0)`,
+     status 0), `27` (`so=3084`), `84` (`si=4`) and `50` (`in=65536`)
+     unsupported, then nothing. No selector `3/4/5/72`, no `swap_submit`, no
+     `registerNotificationPort` and no frame.
+   - **2026-12-15, 18 display selector audit:** the 22H390 client dispatch table
+     at `0xfffffff005d4bb90` has 92 entries (`0x5c`, dynamic selectors
+     `0x44/0x4e/0x4f/0x55`). Selector `12` checks the display `+0x8c` ready byte
+     and calls display vtable slot `0x740` (232, `setPowerStateRequest`),
+     matching `gta4l legacy display: power request 1 flags 0 ready 1`.
+     `-[CAWindowServerDisplay setEnabled:]` reaches server slot `0xc0` (24,
+     `IOMFBServer::set_enabled`), which calls display slot `0xe8`
+     (`IOMFBDisplay::set_enabled`), checks `is_enabled` slot `0xe0` and calls
+     `add_vsync_source`; the enable path reaches `set_power_state_locked(1,0,0)`
+     -> `update_power_state_locked` -> `RequestPowerChange`. The log sequence
+     matches this path; `power_assertion_changed(true)` converges on the same
+     state machine, so the trace alone cannot distinguish the caller.
+     `add_vsync_source` normally uses `CADisplayTimer`; selector `72` is only
+     used by the async-vsync branch (`server+0x3f6` bit 1), so its absence
+     before a render client commits is expected.
+   - **2026-12-15, pre-frame parity:** the archived 17 S5z5 histogram
+     `h=…6:1/0,12:1/1,15:1/1,22:1/1,27:1/1,28:1/1,29:1/1,33:1/1,8:2/0,88:1/0`
+     with `72:0/0` matches 18 pre-frame selector behavior. Selectors `3/4/5/72`
+     occur only after a render client commits; the unsupported/failing calls in
+     the 18 trace belong to inherited stubs also present on 17 pre-frame
+     (selector 79 is the known non-blocking T500 gap). No missing display
+     selector return has been identified.
+   - **2026-12-15, 18 Data seed metadata defect:** the booted 18 seed
+     (`out/gta4l/seed-22H390/data-22H390-1g.dbr`, `d88afddf…`; raw
+     `783553ab…`) stored every one of its 238 entries as `99:99`, the volume
+     root as `501:20`, and the mobile preferences as `0644`. This is the same
+     defect repaired for 17 in S5z4 (207/208 entries): upstream
+     `UniXNU/scripts/make-data-seed.py` mounts with `hdiutil -owners off` and
+     `merge()` chmods preference files to `0644`. The host-only raw APFS repair
+     changed only FSTREE inode owner/group/mode fields and the Fletcher-64
+     checksum of each of the 20 modified leaf nodes: 233 of 239 entries
+     changed (volume root to `0:0 0755`; all 217 entries with an 18 OS
+     `/private/var` counterpart to that metadata, with
+     `mobile/Library/Preferences/.GlobalPreferences.plist` normalized to
+     `501:501 0600`; the six non-OS mobile preference files to `501:501 0600`;
+     7 Skip-Setup container directories to `0:0 0755`; 2 root preference files
+     to `0:0 0644`). Six fixture-only entries
+     (`.fseventsd` tree, `keybags`, `mobile/tmp`) were preserved at `99:99`
+     to match the S5z4 policy. Output packed DBR is `8b1289d1…`, raw
+     `632752b7…`, 1,122,432 bytes; volume UUID
+     `11564716-D2C0-4EE6-AF18-B4D5F2B68DA5` is unchanged, every FSTREE leaf
+     checksum verifies, 7z/apfs-fuse metadata matches the repaired tree, and
+     all 102 extracted files/xattrs are byte-identical.
+   - **2026-12-15, 18 ABI pre-check:** `MobileKeyBag` and `AppleKeyStore` are
+     dyld-cache images 359 and 1493. The 18 `AppleKeyStore` still carries the
+     ten DER UTF8String TLVs (`ss`, `sls`, `sb`, `sfa`, `sgs`, `sas`, `sgpe`,
+     `srcd`, `sms`, `bh`) and `__get_device_state`/`_decode_extended_state`,
+     but selector constants 7/14/17/35 still need requalification. The
+     `AppleKeyStoreState` archive remains outside the 18 profile until that
+     check and the key-store probe hook are done.
+   - **2026-12-15, seed-repair candidate:** `out/gta4l/combined2/boot-18-seedfix.img`
+     (`024e876e…`, 85,696,512 bytes) packages the repaired seed
+     (`8b1289d1…`) with the reused unpatched kernel `2e965d0b…` (no kernel
+     source change; AMFI-patched input `726e5141…`, embedded payload kernel
+     `0adeb073…`, AMFI `--check` passing on the extracted payload kernel),
+     trust bundle `f88df9c3…`, ADT `62a806de…` (random seed differs per
+     build) and the 999-byte `gta4l-log=1` command line; payload
+     `57c66f58…` (83,886,080 bytes). `check-gta4l-boot-image.py` passes 18/18
+     against `boot-18-client2.img`: only the payload ramdisk differs, while
+     header, firmware, boot kernel and DTB match. This rung tests the seed
+     ownership/mode hypothesis alone; it is not yet written to BOOT or booted.
 
 ---
 
