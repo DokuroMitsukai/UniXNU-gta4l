@@ -526,6 +526,47 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      `240077ef…` -> `ca1b26fd…`, tail and protected partitions unchanged;
      RECOVERY, EFS, sec_efs, manifest and both `.vroot`s matched; staging
      removed. Owner boot pending.
+   - **2026-12-15, generation 48 (vnodes + key-store boot):** the owner
+     booted `boot-18-vnodes.img`; the decoded log is generation 48, 354 blocks,
+     328,690 bytes, 0 missing/torn, ending at 423.189 s with no panic. Raising
+     `CONFIG_VNODES` to 10240 removed the exhaustion: no vnode jetsam and no
+     `memorystatus: killing` lines. The key store published successfully:
+     `gta4l key store: probe 3/0/0/0/0/0` (stage 3, status 0, no refused
+     opens) followed by opens from `keybagd[45]`, `containerma[93]`,
+     `containerma[65]`, `powerd[40]`, `audioaccess[66]`, `DumpPanic[48]`,
+     `triald[100]` and `liveactivit[103]`. Display output then worked:
+     `backboardd[58]` selector `4` at 367.688 s, `sel=68` status 0 at
+     367.695 s, `swap_submit`, `applyState -> state req=1 pow=1`, `first frame
+     copied 1200x2000 from 1200x2000` and `first swap retired` at 367.721 s,
+     with further swaps at 367.903 s and 368.420 s. The owner saw the
+     Setup-Assistant-style frame at 5:46. At 389.363 s `backboardd[58]`
+     issued `request_power_change ... powerstate 0`; the display logged
+     `power request 0 flags 0 ready 1` and `applyState -> ... pow=0`, and the
+     screen went black about 15 s after the frame. SpringBoard[27] was
+     triaged at 339.192 s (type 10, code 100663296, result 5, corpse allowed
+     1 of 5) and respawned as pid 324; the frame came from that generation.
+     Cause of the blanking: the repaired 18 seed carries the 17-build seed's
+     `com.apple.springboard.plist` without `SBDisableAutoDim`,
+     `SBDisableIdleSleep` or `SBDontDimOrLockOnAC` (the 17 seed has all
+     three).
+   - **2026-12-15, sleepoff candidate:** patched only
+     `mobile/Library/Preferences/com.apple.springboard.plist` in the repaired
+     1 GiB seed, adding the three SpringBoard disable keys to match the 17
+     seed (`171` -> `242` bytes, same inode 247/data block `0x15f`; FSTREE
+     leaf block `0x17c` dstream size/total_written and Fletcher-64 checksum
+     updated). Across the whole APFS volume only 199 bytes in two blocks
+     changed; all 20 FSTREE leaf checksums validate, metadata is unchanged,
+     and extraction shows only that plist differs. New seed
+     `out/gta4l/seed-22H390/data-22H390-1g-sleepoff.dbr` (`834ec650…`, raw
+     `185f38e1…`, 1,122,432 bytes). Candidate
+     `out/gta4l/combined2/boot-18-sleepoff.img` (`32153686…`, 85,696,512
+     bytes; payload `f6ce7cce…`, payload kernel unchanged `c019caaf…`, ADT
+     `050b9684…`, seed `834ec650…`) passes `check-gta4l-boot-image.py` 18/18
+     against `boot-18-vnodes.img` with the expected payload hash and the
+     extracted payload kernel passes the AMFI stack-guard check. The BOOT
+     write is pending because the USB bridge host went offline before the
+     write; BOOT still holds `boot-18-vnodes.img` and the tablet remains in
+     TWRP.
 
 ---
 
