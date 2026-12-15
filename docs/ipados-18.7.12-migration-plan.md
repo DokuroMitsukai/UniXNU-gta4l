@@ -696,6 +696,56 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      RECOVERY `4a43a8d4…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata
      manifest `ed7c121f…` and both `.vroot`s matched; staging removed. Owner
      boot pending.
+   - **2026-12-16, generation 52 (touch2 boot):** the owner booted
+     `boot-18-touch2.img`; generation 52 (slot 0, 529 blocks, 586,336 bytes,
+     0 missing/torn, ending at 590.985 s, no panic). The slot 332 override
+     works: `backboardd[58] sel=6` returned `0x0` at 361.327 s (four
+     successes), swaps were accepted/retired (first at 361.288/361.317 s,
+     eight logged `swap_submit` calls), and the owner reported touch and the
+     screen working (navigated to Settings). The HID diagnostics at 367.2 s
+     showed `ready=1 reportCount=4`, `transducers=10`, all element report IDs
+     `3`, and the first four touch submissions were `len=62 id=3 slot=1
+     result=0x0`. The remaining 49 `createDigitizerTransducerEventForReport`
+     lines (575.7, 582.4, 585.4–585.5 s) cannot come from report 3, whose
+     elements all match; they correspond to non-digitizer report 2 button
+     reports. The owner saw three identity faults: About shows Name
+     `iPod touch`, empty Model Name, `N/A` Model/Serial; the home screen has
+     only Settings; layout/scaling is phone-like; and the "Misconfigured
+     Device: Default Event Timing Profile is missing
+     (/System/Library/EventTimingProfiles/.Default.plist)" alert repeats.
+     Root cause: the 18 profile never set `adt.root` or `adt.product`; the
+     22H390 payload ADT root was only `samsung,gta4l|qcom,sm6115` with an
+     empty `/product`.
+   - **2026-12-16, 22H390 iPad7,11 identity candidate:** fetched
+     `Firmware/all_flash/DeviceTree.j171ap.im4p` (33,890 B, SHA-256
+     `acf9c611…`, SHA-384 `b954f3ad…` matching the 22H390 BuildManifest
+     digest) via HTTP range; cached in `out/ipsw/22H390/`. Decoded ADT gives
+     root `model= iPad7,11`, `target-type= J171`, `target-sub-type= J171AP`,
+     `compatible= J171AP|iPad7,11|AppleARM`; product name/description
+     `iPad (7th generation)`, idiom `pad`, gamut `sRGB`, subtype `0`, scale
+     `2`, fallback `iPad7,5`, product-id
+     `4d013e8fae976e61a7b3b69cdb5a015fa7ff04bb`; audio wireless-splitter 1,
+     supports-always-listening 1, supports-advanced-vp-chatflavor 1,
+     supports-auto-mic-mode 0, supports-spatial-facetime 1. Added these to
+     `UniXNU/profiles/os/ipados-18.7.12-22H390/profile.toml` and moved
+     `crypto-hash-method`/`amfi-only-platform-code` into the profile's chosen
+     node (UniXNU commit `01df4d6`, device `board.toml` commit `a15a5c0`).
+     The 22H390 OS volume also contains
+     `System/Library/EventTimingProfiles/J171.Default.plist`, `J171.Touch.plist`
+     and `J171.Pencil.plist`. Candidate
+     `out/gta4l/combined2/boot-18-ipad711.img` (`9a5a4411…`, 85,696,512 B;
+     payload kernel unchanged `e5d800e7…`, payload `24d1a8e5…`, ADT
+     `86fe4c7c…`, AMFI-patched kernel `242c57f3…` unchanged) passes
+     `check-gta4l-boot-image.py` 18/18 against `boot-18-touch2.img`, the
+     extracted payload kernel passes the AMFI stack-guard and HID ABI checks,
+     and the dumped ADT shows `compatible= J171AP|samsung,gta4l|qcom,sm6115`,
+     the product/audio values above and unchanged chosen flags. Written once
+     to BOOT only (20,922 blocks at 97% charging, userdata unmounted) with
+     full readback: pre p69 `ea728458…` -> post image `9a5a4411…`, full p69
+     `ceab1b94…` -> `31f302e5…`, tail `b001365d…` (14,966,784 bytes), last
+     partition block `575bebc5…`, RECOVERY `4a43a8d4…`, EFS `51fa824c…`,
+     sec_efs `3a265d58…`, userdata manifest `ed7c121f…` and both `.vroot`s
+     matched; staging removed. Owner boot pending.
 
 ---
 
