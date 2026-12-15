@@ -624,6 +624,40 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      no vnode jetsam. Touch remains absent (`gta4l touch` log lines: 0); the
      next rung is the 22H390 touch/HID input port, with parity against the
      17 build and the sheng 26/27 profiles.
+   - **2026-12-15, 22H390 touch/HID port:** measured the 22H390 IOHIDFamily
+     2115.140.4.703.2 ABI from the prelinked kernel: `IOHIDDevice` keeps the
+     same 207 slots, slot 180 pure, 18 IOService overrides and 0xd0-byte
+     instance size as 17.7.11 (three metaclass constructors pass
+     `mov w3,#0xd0`); moved addresses are VPTR `0xfffffff005d64698`, `__ZTV`
+     `0xfffffff005d64688`, `gMetaClass` `0xfffffff006be2960`, constructor
+     `0xfffffff004c7ae5c`, destructor `0xfffffff004c7ae80` and 56 method
+     slots, recorded in new `scripts/gta4l_hid_abi_22H390.py`. The
+     `IOHIDEventDriver` class is also unchanged (0x108 instance, 220-slot
+     vtable, slot 198 `0xfffffff004c913c0` dispatch shape matching 17), so
+     the arm64 edge-event wrapper remains valid. The 17 and 26/27 comparison
+     confirmed 26/27 use the arm64e public-source path (`NATIVE_HID_SOURCE_API`
+     with pinned IOHIDFamily-2238.120.5 headers and pointer-auth vtable
+     tables), while 18 is arm64 and uses the 17 binary-ABI path with the new
+     22H390 table. `build-gta4l-hid-input.py` selects the 22H390 table and
+     iOS 18 target/build version from the profile; `check-gta4l-hid-abi.py
+     --build 22H390` passes on the final kernel. Linked the Himax, Novatek
+     and HID archives in the 18 defconfig and added their builders plus
+     `patches/xnu-11417/gta4l-himax-touch.patch` (previously absent from
+     `series-18-core`) to the 18 archives; fixed the Novatek `IODelay`
+     callback signature for clang 24 and made the eMMC archive's pending
+     touch stubs weak so the real Novatek symbol links. Added compact
+     `GTA4L-HIMAX: poll=…` (every 625 polls) and `exit st=…` diagnostics.
+     Kernel `681c3261…` (unpatched), AMFI-patched `25b12f44…`, payload
+     kernel `e12e453f…`, payload `5f28a87f…`, ADT `9edd694f…`. Candidate
+     `out/gta4l/combined2/boot-18-touch.img` (`9993bcfe…`, 85,696,512 bytes)
+     passes `check-gta4l-boot-image.py` 18/18 against `boot-18-ident.img` and
+     the extracted payload kernel passes the AMFI stack-guard check. Written
+     once to BOOT only (20,922 blocks at 100% battery, userdata unmounted)
+     with full readback: pre p69 `56f08f5b…` -> post image `9993bcfe…`, full
+     p69 `63516670…` -> `7673e64e…`, tail `b001365d…` (14,966,784 bytes),
+     last partition block `575bebc5…`, RECOVERY `4a43a8d4…`, EFS `51fa824c…`,
+     sec_efs `3a265d58…`, userdata manifest `ed7c121f…` and both `.vroot`s
+     matched; staging removed. Owner boot pending.
 
 ---
 
