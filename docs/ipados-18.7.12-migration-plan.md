@@ -746,6 +746,35 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      partition block `575bebc5…`, RECOVERY `4a43a8d4…`, EFS `51fa824c…`,
      sec_efs `3a265d58…`, userdata manifest `ed7c121f…` and both `.vroot`s
      matched; staging removed. Owner boot pending.
+   - **2026-12-16, generation 53 (iPad7,11 identity boot):** the owner booted
+     `boot-18-ipad711.img`; generation 53 (slot 1, 530 blocks, 551,874 bytes,
+     0 missing/torn, ending at 589.688 s, no panic). AMFI logged
+     `queried model name from device tree: iPad7,11`; the owner confirmed
+     Settings > About now identifies as iPad (7th generation), the phone
+     layout and the "Misconfigured Device / Default Event Timing Profile is
+     missing" alert are gone (OS image ships `J171.Default/Touch/Pencil`
+     profiles). Remaining fault: the home screen still shows only Settings
+     and a blank placeholder widget; App Store, Messages, Photos and the
+     other removable system apps do not appear. Cause: those 36 apps live in
+     the OS volume's `/private/var/staged_system_apps` (4,488 files,
+     668,198,802 bytes / 637.2 MiB) and the owner Data mount covers that OS
+     directory. The existing `zzy-staged-system-apps.patch` copy only runs
+     with boot argument `staged-apps=1`, which the 18 command line lacked.
+     The 1 GiB Data seed has 1,019 MiB free before the copy. Added
+     `staged-apps=1` to the 18 payload args and dropped the diagnostic-only
+     `armcpu-clock-probe=1` to stay under the 1,000-byte command-line cap
+     (991 bytes). Candidate
+     `out/gta4l/combined2/boot-18-stagedapps.img` (`d37f8e76…`, 85,696,512
+     B; kernel/AMFI/payload kernel unchanged `242c57f3…`/`e5d800e7…`,
+     payload `93bdd37a…`, ADT `cc45b983…`, 22H390 HID ABI and AMFI checks
+     pass) passes `check-gta4l-boot-image.py` 18/18 against
+     `boot-18-ipad711.img`. Written once to BOOT only (20,922 blocks at 97%
+     charging, userdata unmounted) with full readback: pre p69 `9a5a4411…`
+     -> post image `d37f8e76…`, full p69 `31f302e5…` -> `e4844396…`, tail
+     `b001365d…` (14,966,784 bytes), last partition block `575bebc5…`,
+     RECOVERY `4a43a8d4…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata
+     manifest `ed7c121f…` and both `.vroot`s matched; staging removed. Owner
+     boot pending.
 
 ---
 
