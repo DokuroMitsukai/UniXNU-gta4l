@@ -355,9 +355,8 @@ kernel_args = [
   "offline-legacy-cpu-present=1",
   "sheng-vsync=60",
   "sheng-vsync-fixed=1",
-  "gta4l-backlight=1",
   "gta4l-buttons-hid=1",
-  "gta4l-panel-power=1",
+  "-no_corpses",
 ]
 # The 17 dyld fixups are 21H461 bytes; the 18 cache is not patched.
 text_fixups = []

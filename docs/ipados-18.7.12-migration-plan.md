@@ -1,10 +1,21 @@
 # iPadOS 18.7.12 (`22H390`) / `iPad7,11` Migration Runbook for `gta4l`
 
-Dated snapshot: 2026-12-11 (refreshed from 2026-12-09 against `UniXNU-gta4l` `t500/gpt-userdata` `cce8716`, local `UniXNU` `226f822`, upstream `UniXNU/UniXNU` `7b12379`, and Mu-Silicium `gta4l` branch `6ae0956d`).  
+Dated snapshot: 2026-12-16 (updated from 2026-12-11 against `UniXNU-gta4l` `ipados-18.7.12` `4e13019`, `UniXNU` `gta4l-sync-20261121` `01df4d6`, and Mu-Silicium `gta4l` branch `6ae0956d`).  
 Companion audit: [docs/ipados-18.7.12-ipad7-11-audit.md](ipados-18.7.12-ipad7-11-audit.md).  
-Status: **Phase 0 host inspection complete** (IPSW fetched, AEA-decrypted and measured; kernelcache and DeviceTree extracted). Zero code changes; zero 18.7.12 images built or booted; zero tablet interaction.
+Status: **Device bring-up active on SM-T505N (gen 54 complete; `boot-18-appsbind.img` flashed and pending owner boot).** SM-T505N boots `22H390` to Lock/Home Screen with `iPad7,11` (`J171AP`) identity, 1200x2000 Legacy display, Himax touch (vendor firmware), and PM6125 buttons. **Top blocker:** the gen 54 staged-apps copy filled the 1 GiB volatile Data seed (ENOSPC from 432.54 s); the new candidate bind-mounts the OS staged apps read-only, adds `-no_corpses` and `gta4l cpufreq:` logging, and drops the inert backlight/panel-power args. Boot time remains ~6 min volatile; see [Section 4](#4-boot-time-regression-audit--recovery-plan-320--540).
 
-Evidence tags follow [docs/ipados-18.7.12-ipad7-11-audit.md](ipados-18.7.12-ipad7-11-audit.md): `[S]` repository/firmware fact, `[C]` conditional inference, `[H]` existing 17.7.11 hardware baseline, `[U]` unresolved until `22H390` IPSW inspection.
+Evidence tags follow [docs/ipados-18.7.12-ipad7-11-audit.md](ipados-18.7.12-ipad7-11-audit.md): `[S]` repository/firmware fact, `[C]` conditional inference, `[H]` hardware-observed measurement, `[U]` unresolved without an additional build/hardware test.
+
+---
+
+## Current Subsystem Status (2026-12-16)
+
+| State | Subsystems & Evidence |
+| --- | --- |
+| **Done & SM-T505N-verified (`[H]`)** | `xnu-11417.140.69.706.66` core + AMFI 4 KiB stack-guard (`ce-stack-remaining.patch` + `patch-amfi-ce-stack.py`); `ApplePMGR` bridge (`build-platform-power.py`); eMMC VerifiedRoot (`OS.vroot` 51 MiB + `SystemOS.vroot` 30 MiB) + `gta4l-log=1`; `SoftwareAES` (`NATIVE_AES_DARWIN26=1` + `native-aes-original-bindings-22H390.S`) + `AppleKeyStoreState` (`probe 3/0/0/0/0/0`); `CONFIG_VNODES=10240`; `sheng-watchdog-policy.patch`; 8-core SMP (`cpu_start() cpu: 0..7`); repaired 1 GiB volatile Data seed with Skip-Setup + SpringBoard sleep-off keys; full `iPad7,11` (`J171AP`) ADT; **Legacy Display** (`libGta4lLegacyDisplay22.a`: 368-slot `IOMobileFramebufferLegacy`, WC scanout, Copyback cache, 60 Hz vsync, slot 332 `isDisplayPowered` override); **Touch** (`libGta4lHimaxTouch.a` + `libGta4lHidInput.a` + `scripts/gta4l_hid_abi_22H390.py`, vendor firmware); **Buttons** (`libGta4lHandoffAudit.a` started via `Gta4lHidProbe.cpp:57`). |
+| **Flashed, pending owner boot (`[S]`)** | `boot-18-appsbind.img` (`11e46b88…`, 85,696,512 B): read-only bindfs mount of OS `/private/var/staged_system_apps` with `501:501` ownership replaces the 637.2 MiB Data copy; adds `-no_corpses`, `gta4l cpufreq:` print, removes `diagnoseHid`/first-touch logs; drops inert `gta4l-backlight=1`/`gta4l-panel-power=1`. BOOT-only write readback verified, userdata untouched. |
+| **Unwired, args removed (`[S]`)** | **Backlight** (`gta4l-backlight=1` is inert: `_gta4l_backlight_start` is a `ret` stub; `build-gta4l-backlight.py` and `libGta4lBacklight.a` are not linked in `configs/gta4l_18_defconfig`). **Panel Power** (`gta4l-panel-power=1` has no DSI sleep/wake hook on `setPowerStateRequest()`). Both args were dropped from the 18 command line until Step B4. |
+| **Not started / open (`[S]`/`[U]`)** | Verify gen 55 (bind-mounted apps, no ENOSPC, `SpringBoard[27]` no abort, `gta4l cpufreq:` result); cleanup of remaining bring-up diagnostics (`Gta4lLegacyDisplay22.cpp` user-client interposer + `IOLog`s, report-2 button `IOHIDEventDriver` warnings, `Gta4lHimaxTouch.c` 5 s `poll=` logs); `bcm2837-machine-config.patch` debug options and Tier A/B perf patches; persistent Data store (`<= 5.38 GiB` max, `4 GiB` `--auto` / `5 GiB` custom); SM-T500 (`gta4lwifi`, Novatek) hardware validation; optional `feature/apple-boot-splash`. |
 
 ---
 
@@ -44,7 +55,7 @@ Required for three host-only operations that depend on Apple macOS frameworks/to
 
 ## 3. Phased Execution Plan
 
-### Phase 0 — `22H390` IPSW Acquisition, AEA Decryption & Capacity Gate (Zero Code / Zero Device)
+### Phase 0 — `22H390` IPSW Acquisition, AEA Decryption & Capacity Gate (`Done`)
 
 **Objective:** Resolve every `[U]` input from `iPad_10.2_18.7.12_22H390_Restore.ipsw` before writing patches or profiles.
 
@@ -74,7 +85,7 @@ Required for three host-only operations that depend on Apple macOS frameworks/to
 
 ---
 
-### Phase 1 — Upstream `UniXNU` Sync, OS Profile, `xnu-11417` Kernel & Prelink (Host + QEMU)
+### Phase 1 — Upstream `UniXNU` Sync, OS Profile, `xnu-11417` Kernel & Prelink (`Done — upstream Tier A/B perf patches deferred`)
 
 0. **Sync `gta4lunix/UniXNU` with upstream `UniXNU/UniXNU` (`7b12379`) and qualify `17.7.11` baseline first `[S]`/`[C]`:**
    - Merge/rebase local `226f822` onto upstream `7b12379`. The upstream delta since the previous snapshot is two docs-only commits, but the local side gained `226f822` (extra-boot-args protocol + `Gta4lPanelArgsDxe` consumer), which must survive the sync. Preserve all `gta4l` deltas (`devicetree.py` `AAPL,phandle` rename `65b923b`, Linux `unifdef`/`strlcat` fixes `ca244da`/`a19ca4e`, idempotent `bootimg.py` `24593a9`, bootstrap hashing `f250dae`, `entry_probe_script` `36f8339`, the extra-boot-args protocol `226f822`) while integrating upstream `scripts/unixnu/feeds.py` linked-worktree protection (`a373ed9`, `c8045e7`) and `devicetree.py` updates (`c5e4924`).
@@ -102,7 +113,7 @@ The QEMU fixture is not authoritative in this environment: the known-good 17.7.1
 
 ---
 
-### Phase 2 — Binary ABI Re-Qualification (Strictly Ordered, Host + QEMU)
+### Phase 2 — Binary ABI Re-Qualification (`Done for PMGR/eMMC/Display/Touch/Buttons/KeyStore; Backlight ABI still open`)
 
 Update the 6 ABI-pinned board builders so target deployment checks (`kernel_target.py`) and `22H390` bindings match:
 
@@ -124,7 +135,7 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
 
 ---
 
-### Phase 3 — Userdata, Policies, Trust Cache & Fresh `22H390` Data Seed
+### Phase 3 — Userdata, Policies, Trust Cache & Fresh `22H390` Data Seed (`Done for volatile 1 GiB seed`)
 
 1. **Build `22H390` `SHNGROOT` & VerifiedRoot Policies `[S]`/`[C]`:**
    - Stage macOS-decrypted `22H390` `OS` and `SystemOS` disk images into `UniXNU` IPSW cache (`ipsw.py:303-325` check).
@@ -159,7 +170,7 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
    - Updating `userdata` replaces the on-device `21H461` `SHNGROOT` windows (and would disturb/overwrite the 6 GiB `21H461` persistent Data store if shrunk or relocated).
    - This applies to **both** tablets (SM-T505N and SM-T500); neither keeps its current 6 GiB store through an 18.7.12 install. The store's absolute start (LBA 33,710,032) lies inside the new root image, which overwrites it, and the remaining space below the reserve holds at most a 5.38 GiB Data volume (4 GiB with `seed-data-grow.py --auto`).
    - Before writing `22H390` `userdata-root.img`, capture/preserve exact hashes & backups of the working `21H461` `BOOT` image, `21H461` `userdata-root.img`, and the full `21H461` persistent Data extent snapshot on each unit. Rollback = re-flash `21H461` `userdata-root.img` + saved `21H461` `BOOT` in TWRP and verify protected hashes (`RECOVERY`, `EFS`, `sec_efs`, GPT).
-2. **Device Acceptance Rungs (one boot per image, cumulative `[C]`):**
+2. **Device Acceptance Rungs (`Rungs 1–4 SM-T505N Done; SM-T500 Novatek, Backlight/Panel-Power, Boot-Time Recovery, Tier A/B & Rung 5 Persistent Data open`):**
    - **Rung 1 — Early Boot & Console:** `BOOT <= 100,663,296` B, Mu-Silicium UEFI → DarwinBoot → `xnu-11417` stage bars → kernel video console / panic screen legible. Enable `gta4l-cpufreq=1` here (see Phase 1 step 2).
    - **Rung 2 — Verified Root, TrustCache & `launchd`:** `gta4l-emmc-block=3` + `gta4l-log=1` mounts `22H390` `OS` + `Cryptex1,SystemOS` over VerifiedRoot, validates `StaticTrustCache` + `Cryptex1,SystemTrustCache`, mounts volatile 1 GiB `22H390` Data seed, and execs `/sbin/launchd`; recover full `dmesg` via `scripts/pull-gta4l-log.sh` in TWRP (keeping `userdata` RO APFS mounts available for cross-checks) to determine whether any `text_fixups` are needed on 18.7.12.
    - **Rung 3 — Legacy Display, SpringBoard & Gesture Unlock:** `IOMobileGraphicsFamily` GOP scanout (`1200x2000`), Skip-Setup completes, `backboardd` + `SpringBoard` render Lock Screen / Home Screen with **no** `"Press Home to Open"` prompt (confirming `[adt.buttons] home-button-type = 2` under `iPad7,11`).
@@ -775,15 +786,126 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      RECOVERY `4a43a8d4…`, EFS `51fa824c…`, sec_efs `3a265d58…`, userdata
      manifest `ed7c121f…` and both `.vroot`s matched; staging removed. Owner
      boot pending.
+   - **2026-12-16, generation 54 (staged-apps copy boot):** the owner booted
+     `boot-18-stagedapps.img`; generation 54 (slot 1, 1,098 blocks,
+     1,852,359 bytes, 0 missing/torn, ending at 1039.424 s, no panic). All 36
+     removable system apps appeared. The pre-`launchd` copy (BSD root
+     29.17 s -> `load_init_program` 45.99 s, ~16.8 s) filled the 1 GiB Data
+     seed: first low-disk warning at 432.45 s with 6,533 free blocks, first
+     ENOSPC at 432.54 s, 1,099 ENOSPC lines total; `lsd` and `biomed` were
+     killed, SpringBoard/PosterBoard/Safari/FaceTime crashed on unlock, and
+     first swap slipped from 366.78 s (gen 53) to 631.56 s. Gen 54 had no
+     `SpringBoard[27]` abort: the earlier `SIGABRT` in gens 51-53 was an
+     uncaught exception in `LockedContentServices`
+     (`-[LCSCaptureApplicationMonitor _processMetadataChangeForBundleIdentifiers:]`
+     -> `-[__NSSetM addObject:]` -> `std::terminate`/`_objc_terminate`/abort,
+     symbolized against the 22H390 SystemOS dyld cache with slide
+     `0x1d4ac000`, all 27 frames in executable sections and 26 return
+     addresses preceded by `bl`/`blr`) caused by the missing staged apps, so
+     making them visible removes the ~134 s respawn stall. The 1 GiB volatile
+     seed is too small for the 637.2 MiB copy plus runtime containers/caches.
+   - **2026-12-16, 3 GiB seed check:** `out/gta4l/seed-22H390/data-22H390-3g.dbr`
+     (logical 3,221,225,472 B; SHA-256 `e1eecda7...` before repair) was patched
+     with the same metadata/sleepoff repair (`de5945f1...`, raw `72e66e74...`)
+     and verified host-side, but any seed above 2 GiB uses `SeedDisk` (`isBig`)
+     and has no volatile write path: writes return `kIOReturnNotReady` until
+     the persistent store is opened (mode 2/3). A 3 GiB persistent overlay
+     needs 1,579,009 4 KiB blocks (~6.02 GiB) in userdata plus mode-2 record
+     zeroing and owner approval, so the volatile fix is BOOT-only:
+     bind-mount the OS staged-apps directory read-only with bindfs.
+   - **2026-12-16, apps-bind audit candidate:** `boot-18-appsbind.img`
+     (`11e46b88…`, 85,696,512 B; unpatched kernel `3b40b1d6…`, AMFI-patched
+     `94acc84e…`, payload kernel `5effcd53…`, payload `d730e92f…`, ADT
+     `ed5a3dc6…`, trust `f88df9c3…`, seed `834ec650…`) uses shared XNU
+     patches that add a boot source-vnode path to bindfs and replace the
+     staged-apps copy with a read-only bind mount of the resolved OS
+     `/private/var/staged_system_apps` directory at the Data path (original
+     `501:501` ownership; no Data writes). `board.toml` now keeps
+     `gta4l-cpufreq=1`, drops inert `gta4l-backlight=1`/`gta4l-panel-power=1`,
+     restores `-no_corpses`, and is 954 bytes (966 with `gta4l-log=1`).
+     `gta4l-s5z35-cpufreq.patch` prints `gta4l cpufreq: %d/%u %d/%u now=%u`;
+     `NativeHidInput.cpp` diagnostics `diagnoseHid`/first touch logs were
+     removed. AMFI `--check`, 22H390 HID ABI (207 slots, 56 methods, 3 code
+     points) and `check-gta4l-boot-image.py` 18/18 against
+     `boot-18-stagedapps.img` pass. Written once to BOOT only (20,922 blocks
+     at 100% battery, userdata unmounted) with full readback: pre p69
+     `d37f8e76…` -> post image `11e46b88…`, full p69 `e4844396…` ->
+     `a2af6873…`, tail `b001365d…` (14,966,784 bytes), last partition block
+     `575bebc5…`, RECOVERY `4a43a8d4…`, EFS `51fa824c…`, sec_efs
+     `3a265d58…`, userdata manifest `ed7c121f…` and both `.vroot`s matched;
+     staging removed. Not booted; owner boot pending.
 
 ---
 
-## 4. Deferred Implementation File-Change Matrix
+## 4. Boot-Time Regression Audit & Recovery Plan (`3:20` → `5:40+`)
 
-For reference when implementation starts (none of these files were created or edited during this read-only audit):
+### 4.1 Baseline vs. `22H390` Timeline Comparison (`[H]`/`[S]`)
 
-| Repository | Files Requiring Updates When Implementing `18.7.12` |
-| --- | --- |
-| `UniXNU` | Sync local `226f822` with upstream `7b12379` (`components.toml`, `scripts/unixnu/devicetree.py` preserving `AAPL,phandle`, `scripts/unixnu/feeds.py`, `drivers/{ArmCpu,DarwinBoot,GopFramebuffer,RamBlock,AppleKeyStoreState,SoftwareAES}`, `kits/{XnuPrelink,VerifiedRoot}`); new `profiles/os/ipados-18.7.12-22H390/{profile.toml,configs/ipados.config,patches/xnu/series}`; new/rebased `xnu-11417` + Tier A/B upstream parity patches under `patches/xnu-11417/` (or `profiles/arch/arm64/patches/xnu/`); `scripts/unixnu/kernel.py` (`linux_env()` `UNIXNU_IOS_VERSION`); `scripts/linux/prepare-xnu.py` if Darwin 24 host rewrites differ. |
-| `UniXNU-gta4l` | `board.toml` (`[package.defconfig]`, `[os_overrides."ipados-18.7.12-22H390"]`, `text_fixups`); new `configs/gta4l_18_defconfig`; curated 18.7.12 board patch series under `patches/xnu/`; builders/ABI tables (`build-platform-power.py`, `build-gta4l-backlight.py`, `build-gta4l-handoff-audit.py`, `build-gta4l-emmc-block.py`, `audit-gta4l-storage-interface.py`, `build-gta4l-legacy-display.py`, `check-gta4l-legacy-display.py`, `gta4l_hid_abi.py`, `build-gta4l-hid-input.py`, `check-gta4l-hid-abi.py`, `build-gta4l-key-store.py`, `check-gta4l-key-store-abi.py`); policy/trust/seed/payload/preflash tools (`fetch-gta4l-trust-inputs.py`, `build-gta4l-original-trust.py`, `build-gta4l-window-policies.py`, `seed-data-skip-setup.py`, `build-gta4l-diagnostic-payload.py`, `patch-gta4l-entry-probe.py`, `check-gta4l-text-fixups.py`, `check-gta4l-log-window.py`, `test-gta4l-pcore-preference.py`, `check-gta4l-preflash.py`); `porting.toml` record once verified. |
-| `UniXNU-sm6115-common`, `Mu-Silicium` | Expected zero changes for the OS profile (`0` SoC XNU patches; Mu-Silicium UEFI/DTB handoff is OS-independent `[C]`). Mu-Silicium's `gta4l` branch (`6ae0956d`) now forwards the bootloader's panel token; keep it pinned. |
+- **`17.7.11` (`21H461`, daily image with `gta4l-cpufreq=1`, `gta4l-pcore-preference`, `-no_corpses`):**
+  - Observed lock-screen times on SM-T505N `[H]`: `3:15–3:20` (`~195–200 s` after power-on). In `out/logs/2026-12-07-gpt-userdata/log.log` (`21H461`), `cpu_start` completes at `26.2 s`, `BSD root` mounts at `28.6 s`, `load_init_program` runs at `37.8 s`, `launchd` boot tasks start at `113.7 s`, and `SpringBoard[26]` launches at `115.8 s`. (Note: an earlier volatile seed log before persistent tuning took `348 s` to first frame; persistent daily `21H461` with `gta4l-cpufreq=1` boots in `3:15`.)
+- **`18.7.12` (`22H390`, gens 48–53, volatile 1 GiB Data seed):**
+  - `backboardd[58]` issues `power request 1` at **`197.4–202.7 s` (`3:17–3:22`)** `[H]` (gen 49: `197.420 s`, gen 50: `198.090 s`, gen 45: `202.726 s`).
+  - Userspace then stalls for **`~134 s`** with no swaps submitted.
+  - **`SpringBoard[27]` crashes with `EXC_CRASH` (`type 10`, `code 100663296 = 0x06000000` = `SIGABRT`, `result 5`, `corpse allowed 1 of 5`) at `331.9–339.2 s` (`5:32–5:39`)** `[H]` (gen 50: `331.865 s`, gen 49: `336.015 s`, gen 48: `339.192 s`).
+  - Respawned `SpringBoard[324/327]` initializes and retires the **first frame just `25–28 s` later at `357.7–367.7 s` (`5:57–6:07`)** `[H]` (gen 50: `357.665/357.692 s`, gen 52: `361.288/361.317 s`, gen 48: `367.688/367.721 s`, gen 49: `367.688/367.713 s`; owner saw first Setup frame at `5:46`).
+
+### 4.2 Ranked Contributors & Evidence Tags
+
+1. **`SpringBoard[27]` `SIGABRT` stall + respawn (`+~130–160 s`, confirmed `[H]`/`[S]`):**
+   - Accounts for nearly the entire second half (`198 s -> 358 s`). Once `SpringBoard` respawns (`pid 324/327`), it renders its first frame within `25–28 s`, demonstrating that the display backend is capable of fast startup as soon as `SpringBoard` avoids whatever stalls and aborts `pid 27`.
+   - In `xnu-11417` `bsd/kern/kern_exit.c:1955–1963`, `code 100663296` (`0x06000000`) encodes `WTERMSIG = 6` (`SIGABRT`) with `uu_exception = 0` (`type 10 = EXC_CRASH`). `gta4l-abort-payload-log.patch` only prints `abort_with_payload` calls carrying a `reason_string`, so gens 48–50 showed no `gta4l abort:` line.
+   - Gen 53 did print `Process[27] SpringBoard user frames 28` from `gta4l-crash-forensics.patch`; resolving them against the 22H390 SystemOS dyld cache (slide `0x1d4ac000`, all 27 frames in executable sections, 26/26 return addresses preceded by `bl`/`blr`) gives the main dispatch queue -> CoreFoundation notification -> `LockedContentServices` `-[LCSCaptureApplicationMonitor _processMetadataChangeForBundleIdentifiers:]` -> `-[__NSSetM addObject:]` -> `failed_throw`/`std::terminate`/`_objc_terminate`/abort chain. Gen 54, with the staged system apps visible, had no `SpringBoard[27]` abort; the missing staged apps caused the uncaught exception, not the display/touch/identity path.
+
+2. **`gta4l_cpufreq_init()` is unverified on `xnu-11417` (`[S]`/`[U]`, high risk in `0 -> 198 s`):**
+   - `patches/xnu-11417/gta4l-s5z35-cpufreq.patch` writes EPSS and stores `gta4l_cpufreq_index[]`, `gta4l_cpufreq_vote_mhz[]`, and `gta4l_cpufreq_now_mhz`, and now prints `gta4l cpufreq: %d/%u %d/%u now=%u` at the end of `gta4l_cpufreq_init()`. Neither `gta4l-s5z34-clock-probe.patch` nor `gta4l-s5z36-timing.patch` is in `series-18-core`, and `armcpu-clock-probe=1` was dropped in `4e13019`.
+   - On `21H461`, an unboosted `300 MHz` A73 cluster turned a `3:15` boot into `5:30+`. The next boot's log must show the printed result (`d0/mhz d1/mhz now=mhz`); `gta4l-pcore-preference.patch` actively steers single-threaded work onto `cpu4..7` (`0xF0`), which slows boot dramatically if A73 is still at `300 MHz`.
+
+3. **`-no_corpses` is omitted from the 18 command line (`[S]`/`[H]`):**
+   - `board.toml:308–361` and `payload.json` omitted `-no_corpses` (unlike `21H461` at `board.toml:275`), and gen 48 directly logged `corpse allowed 1 of 5`.
+   - Every crashing daemon (`SpringBoard[27]`, `ManagedSettingsExtension`, `cloudd`, `iconservicesagent`) forks a DEVELOPMENT kernel corpse, burning CPU time and starving the 1,984 MiB DarwinBoot DRAM window (contributing to the 23–25 idle jetsam kills starting around `428 s`). Fixed: the inert `gta4l-backlight=1` and `gta4l-panel-power=1` args were dropped and `-no_corpses` restored; the 18 line is 954 bytes (966 with `gta4l-log=1`), under the 1,000-byte cap.
+
+4. **`staged-apps=1` synchronous pre-`launchd` copy on every volatile boot (`[S]`, measured in gen 54):**
+   - The gen 54 copy took ~16.8 s (BSD root 29.17 s -> `load_init_program` 45.99 s) and consumed 637.2 MiB of the 1 GiB Data seed, causing ENOSPC from 432.54 s and crashes on unlock. The copy is replaced by a read-only bindfs mount of the OS directory's resolved vnode over the Data mount point (`staged-apps=1`) with original `501:501` ownership, so the apps remain visible with no Data copy and no extra seed size.
+   - Under `gta4l-data-persist=0`, `lsd` caches still rebuild every boot; persistent Data remains the Rung 5 step (requires userdata-write approval).
+
+5. **Secondary / structural `22H390` deltas (`[S]`/`[U]`):**
+   - **Cold volatile Data (`gta4l-data-persist=0`):** forces full `lsd`/container/cache database population on every boot (`boot` -> `3:15` steady-state on `17.7.11` benefited from persistent state).
+   - **Larger `22H390` images (`[S]`):** `OS` + `SystemOS` grew by `1.35 GiB` (`10.07 GiB` vs `8.81 GiB`; `OS.vroot` `51 MiB` vs `46 MiB`, `SystemOS.vroot` `30 MiB` vs `25 MiB`), increasing VerifiedRoot SHA-256 and `cs_native4k_prepare()` hashing volume.
+   - **Extra `DEVELOPMENT` kernel config overhead (`[S]`):** `patches/xnu-11417/bcm2837-machine-config.patch` (`MASTER.arm64.bcm2837`) enables `lock_stats`, `config_debug_syscall_rejection`, `config_memory_microstackshot`, `config_deferred_reclaim`, and `config_proc_resource_limits` that `17.7.11` did not enable. (`MAX_CPU_CLUSTERS 2` is also set at `bcm2837-machine-config.patch:237`, verified harmless today because `BCM2837.h` defines `NO_ECORE 1` and keeps `__ARM_AMP__`/`CONFIG_SCHED_EDGE` off with zero `_sched_edge_*` symbols in `kernel.macho`, though it should be reset to `1` until AMP/Edge Finding 2A–2F prerequisites are intentionally landed.)
+   - **Unported upstream `UniXNU` Tier A performance patches (`[S]`):** `arm64-pmap-remove-batch`, `arm64-hotpath-cache-idle`, `arm64-memorystatus-idle-warn`, `arm64-ui-critical-tg-ageout` are not yet in `series-18-core`.
+   - **Bring-up logging & interposer noise (`[S]`):** `serial=3`, `-v`, `debug=0x14e`, `Gta4lLegacyDisplay22.cpp` user-client vtable interposition (`native_legacy_client_enter`/`observed` + `gta4l client:` `IOLog`s), unthrottled report-2 button `IOHIDEventDriver` warning spam (49+ kernel log bursts in gen 52), `Gta4lHimaxTouch.c` 5 s `poll=` logs, and `gta4l-log=1` 1 Hz flushes (minor: ~530 blocks across 500 s at ~5 ms/write is ~2.7 s raw eMMC time, not the primary cause). Removed in this candidate: `NativeHidInput.cpp` `diagnoseHid` and the first four `gta4l hid touch:` logs; the rest is Step B3 cleanup.
+
+### 4.3 Ordered Boot-Time & Feature Recovery Plan (One Question per Boot)
+
+1. **Step B0 — Record pending `boot-18-stagedapps.img` (gen 54):**
+   - Boot the already-flashed `4e13019` image (`boot-18-stagedapps.img`), confirm removable apps appear, and extract exact timestamps from `gta4l-log=1`: `cpu_start`, `BSD root`, `staged-apps` duration, `load_init_program`, `backboardd power request 1`, `SpringBoard[27]` exit/respawn, and `first frame`.
+2. **Step B1 — Verify A73 clocks + diagnose `SpringBoard[27]` `SIGABRT` + add `-no_corpses`:**
+   - Remove the two currently inert args (`gta4l-backlight=1`, `gta4l-panel-power=1`, reclaiming 37 cmdline bytes) and add **`-no_corpses`** to `board.toml` 18 `kernel_args`.
+   - Add a one-line `printf("gta4l cpufreq: %d/%u %d/%u now=%u\n", ...)` at the end of `gta4l_cpufreq_init()`, and log `p_pid`/`p_comm`/signal/`p_exit_reason`/user frames in `kern_exit.c` when `SpringBoard` hits `SIGABRT` / `EXC_CRASH` without a corpse.
+   - Single boot checks both hypotheses simultaneously: whether A73 is actually at `2016 MHz` and why `SpringBoard[27]` stalls `~134 s` then aborts.
+3. **Step B2 — Fix proven root causes (`SpringBoard[27]` `SIGABRT` and any `cpufreq` failure):**
+   - Resolve whatever stalls/aborts `SpringBoard[27]` (reclaiming up to `~134 s` in the `198 s -> 358 s` window) and fix `gta4l_cpufreq_init()` if `cf[1] < 0` or `now` reads low.
+4. **Step B3 — Strip extra `DEVELOPMENT` overhead, temporary diagnostics & port Tier A:**
+   - Remove `lock_stats`, `config_debug_syscall_rejection`, and `config_memory_microstackshot` from `patches/xnu-11417/bcm2837-machine-config.patch` (and reset `MAX_CPU_CLUSTERS` to `1` until AMP is ready); port upstream `UniXNU` Tier A perf patches (`arm64-pmap-remove-batch`, `arm64-hotpath-cache-idle`, `arm64-memorystatus-idle-warn`, `arm64-ui-critical-tg-ageout`).
+   - Retire bring-up scaffolding once display/touch are stable: `Gta4lLegacyDisplay22.cpp` user-client interposer (`native_legacy_client_*`), `NativeHidInput.cpp` `diagnoseHid`, `Gta4lHimaxTouch.c` 5 s `poll=` logs, and debug-only crash/abort patches if no longer needed.
+5. **Step B4 — Wire Backlight & Panel Power (`Rung 4b` parity):**
+   - Port `build-gta4l-backlight.py` for 22H390 (`AppleARMBacklight` metaclass + slot `7`), link `libGta4lBacklight.a` in `configs/gta4l_18_defconfig`, port/add `gta4l-handoff-audit.patch` and `gta4l-backlight-report.patch` if needed, wire `gta4l_dsi_panel_sleep()`/`wake()` into `scripts/build-gta4l-legacy-display-22H390.py` `setPowerStateRequest()`, re-add `gta4l-backlight=1` + `gta4l-panel-power=1` within the 1,000-byte cmdline cap, and route/suppress report-2 button `IOHIDEventDriver` warning spam in `NativeHidInput.cpp`.
+6. **Step B5 — Persistent Data, SM-T500 Novatek & Optional Features (`Rung 4`/`Rung 5`):**
+   - Qualify persistent Data (`<= 5.38 GiB` max on SM-T505N, `4 GiB` via `seed-data-grow.py --auto` or `5 GiB` custom, zeroing the 48 MiB record area on first mode-2 init) so `lsd` caches and `staged-apps` persist across boots.
+   - Validate SM-T500 (`gta4lwifi`, Novatek NT36523) on `22H390`, then evaluate Tier B (`lazy-cow`, `darwinboot-memory-outside`) and `feature/apple-boot-splash`.
+
+### 4.4 2026-12-16 Audit Follow-up Status
+
+- **B0/B1 done:** gen 54 recorded above; the `SpringBoard[27]` stack was symbolized to the missing staged-apps exception; `board.toml` dropped the inert backlight/panel-power args, restored `-no_corpses`, and is 954 bytes (966 with `gta4l-log=1`); `gta4l_cpufreq_init()` now prints `gta4l cpufreq: ...`; `NativeHidInput.cpp` lost `diagnoseHid` and the temporary touch logs.
+- **B2 candidate built and flashed (pending owner boot):** `boot-18-appsbind.img` (`11e46b88…`, see bring-up record) bind-mounts `/private/var/staged_system_apps` from the OS volume read-only through bindfs (resolved vnode, original `501:501` ownership) instead of copying 637.2 MiB into Data. Expected: all 36 apps visible, no ENOSPC, no `SpringBoard[27]` abort, volatile Data remains ~1 GiB free, and the log shows the `gta4l cpufreq:` line.
+- **Deferred:** backlight/panel-power wiring (B4); extra DEVELOPMENT options and Tier A ports (B3); persistent Data store (B5, userdata write approval required); remaining display/Himax diagnostics and report-2 warning spam.
+
+---
+
+## 5. Implemented vs. Remaining File Matrix
+
+| Repository | Already Implemented for `22H390` (`[S]`) | Remaining Edits for Steps B1–B5 (`[C]`) |
+| --- | --- | --- |
+| `UniXNU` (`gta4l-sync-20261121` `01df4d6` + apps-bind) | Merged upstream `7b12379`; added `profiles/os/ipados-18.7.12-22H390/` (`profile.toml`, `configs/ipados.config`, `IOStorageFamily-337.100.1`, full `iPad7,11` ADT, OS/SystemOS hashes & UUIDs); dynamic `ios_version` in `kernel.py`; `NativeAES` Darwin 24 ABI + 1 GiB seed in `RamBlock`; `SoftwareAES` bindings (`b4f0833`); shared `zzy-*` XNU patches now bind-mount staged system apps read-only via bindfs and support a resolved boot source vnode. | Optional Tier A/B perf patch ports (`arm64-pmap-remove-batch`, `arm64-hotpath-cache-idle`, `arm64-memorystatus-idle-warn`, `arm64-ui-critical-tg-ageout`, `lazy-cow`, `darwinboot-memory-outside`) if staged in shared `patches/`. |
+| `UniXNU-gta4l` (`ipados-18.7.12` `4e13019` + audit follow-up) | `configs/gta4l_18_defconfig`, `board.toml` `[os_overrides."ipados-18.7.12-22H390"]`, `patches/xnu/series-18-core` + `patches/xnu-11417/*` (incl. `ce-stack-remaining`, `sheng-watchdog-policy`, `cpufreq` with `gta4l cpufreq:` print, `pcore-preference`, `himax-touch`), `scripts/build-gta4l-legacy-display-22H390.py`, `scripts/derive-gta4l-legacy-display-abi.py`, `package/Gta4lLegacyDisplay22.cpp`, `scripts/gta4l_hid_abi_22H390.py`, `scripts/data/native-aes-original-bindings-22H390.S`, trust/seed/policy/preflight scripts updated for `22H390`; `board.toml` now restores `-no_corpses` and drops inert `gta4l-backlight=1`/`gta4l-panel-power=1`; `NativeHidInput.cpp` diagnostics removed. | Remaining: `bcm2837-machine-config.patch` (drop extra DEVELOPMENT debug options, `MAX_CPU_CLUSTERS 1`) + Tier A perf port (Step B3); `build-gta4l-backlight.py` + `gta4l_18_defconfig` (`libGta4lBacklight.a`) + `build-gta4l-legacy-display-22H390.py` (panel sleep/wake hook) for Step B4; remaining display/Himax logs; `porting.toml` once finalized. |
+| `Mu-Silicium` (`gta4l` `6ae0956d`) | Bootloader/GOP/DTB handoff + panel token forwarding unchanged and verified (`2f864243`). | No OS-version changes expected. |

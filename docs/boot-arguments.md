@@ -46,6 +46,20 @@ with another `--diagnostic` never inherits the store.
 The volatile T3a image in `docs/building.md` section 6 adds `gta4l-sample=450`
 and omits the eMMC/store block above.
 
+## iPadOS 18.7.12 (`22H390`) command line
+
+The 18 payload takes its list from
+`[os_overrides."ipados-18.7.12-22H390".payload]` in `board.toml`. It keeps
+`gta4l-cpufreq=1` and prints `gta4l cpufreq: d0/mhz d1/mhz now=mhz` after
+`bsd_autoconf`; drops the inert `gta4l-backlight=1` and
+`gta4l-panel-power=1` arguments until the backlight and panel sleep/wake
+services are wired (Step B4 in the migration plan); restores `-no_corpses`;
+and keeps `staged-apps=1`, which now bind-mounts the OS volume's
+`/private/var/staged_system_apps` read-only over the Data mount point with
+its original `501:501` ownership through `bindfs` instead of copying
+637.2 MiB into the volatile Data seed. The list is 954 bytes (966 bytes with
+`--kernel-arg gta4l-log=1`), under the 1,000-byte command-line cap.
+
 ## Persistence modes
 
 | Argument | Effect |
