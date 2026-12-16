@@ -802,8 +802,10 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      symbolized against the 22H390 SystemOS dyld cache with slide
      `0x1d4ac000`, all 27 frames in executable sections and 26 return
      addresses preceded by `bl`/`blr`) caused by the missing staged apps, so
-     making them visible removes the ~134 s respawn stall. The 1 GiB volatile
-     seed is too small for the 637.2 MiB copy plus runtime containers/caches.
+     making them visible removes the abort/respawn penalty (later measured at
+     ~20–35 s in gen 56); the ~131 s before the abort is cold volatile Data
+     container/`lsd` work. The 1 GiB volatile seed is too small for the
+     637.2 MiB copy plus runtime containers/caches.
    - **2026-12-16, 3 GiB seed check:** `out/gta4l/seed-22H390/data-22H390-3g.dbr`
      (logical 3,221,225,472 B; SHA-256 `e1eecda7...` before repair) was patched
      with the same metadata/sleepoff repair (`de5945f1...`, raw `72e66e74...`)
@@ -863,25 +865,27 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
   - Userspace then stalls for **`~134 s`** with no swaps submitted.
   - **`SpringBoard[27]` crashes with `EXC_CRASH` (`type 10`, `code 100663296 = 0x06000000` = `SIGABRT`, `result 5`, `corpse allowed 1 of 5`) at `331.9–339.2 s` (`5:32–5:39`)** `[H]` (gen 50: `331.865 s`, gen 49: `336.015 s`, gen 48: `339.192 s`).
   - Respawned `SpringBoard[324/327]` initializes and retires the **first frame just `25–28 s` later at `357.7–367.7 s` (`5:57–6:07`)** `[H]` (gen 50: `357.665/357.692 s`, gen 52: `361.288/361.317 s`, gen 48: `367.688/367.721 s`, gen 49: `367.688/367.713 s`; owner saw first Setup frame at `5:46`).
+- **`18.7.12` gen 56 (volatile 1 GiB Data, copy removed, `gen55-appsbind.log`):** `BSD root` 29.498 s -> `load_init_program` 29.564 s (0.066 s), `SpringBoard[27]` launch 122.31 s, `lsd` launch 162.38 s, `datamigrator` launch 293.03 s, `PosterBoard` 301.9 s, `SpringBoard[27]` abort 338.12 s, first frame 357.56 s (`5:57`; owner observed ~`5:40`). From 161.2 s to 292.2 s (~131 s), `containermanagerd`/`lsd` cold-create and cache 938 container paths on the fresh 1 GiB seed. `17.7.11` volatile Mode 0 also took `5:30–5:48` (`docs/storage.md:450`, `docs/history.md:23`); the `3:15–3:20` result was warm persistent Data.
 
 ### 4.2 Ranked Contributors & Evidence Tags
 
-1. **`SpringBoard[27]` `SIGABRT` stall + respawn (`+~130–160 s`, confirmed `[H]`/`[S]`):**
-   - Accounts for nearly the entire second half (`198 s -> 358 s`). Once `SpringBoard` respawns (`pid 324/327`), it renders its first frame within `25–28 s`, demonstrating that the display backend is capable of fast startup as soon as `SpringBoard` avoids whatever stalls and aborts `pid 27`.
-   - In `xnu-11417` `bsd/kern/kern_exit.c:1955–1963`, `code 100663296` (`0x06000000`) encodes `WTERMSIG = 6` (`SIGABRT`) with `uu_exception = 0` (`type 10 = EXC_CRASH`). `gta4l-abort-payload-log.patch` only prints `abort_with_payload` calls carrying a `reason_string`, so gens 48–50 showed no `gta4l abort:` line.
-   - Gen 53 did print `Process[27] SpringBoard user frames 28` from `gta4l-crash-forensics.patch`; resolving them against the 22H390 SystemOS dyld cache (slide `0x1d4ac000`, all 27 frames in executable sections, 26/26 return addresses preceded by `bl`/`blr`) gives the main dispatch queue -> CoreFoundation notification -> `LockedContentServices` `-[LCSCaptureApplicationMonitor _processMetadataChangeForBundleIdentifiers:]` -> `-[__NSSetM addObject:]` -> `failed_throw`/`std::terminate`/`_objc_terminate`/abort chain. Gen 54, with the staged system apps visible, had no `SpringBoard[27]` abort; the missing staged apps caused the uncaught exception, not the display/touch/identity path.
+1. **Cold volatile Data rebuild caused the ~131 s stall; `SpringBoard[27]` `SIGABRT` + respawn adds ~20–35 s (`[H]`/`[S]`):**
+   - In gen 56, from 161.2 s to 292.2 s (~131 s), `containermanagerd`/`lsd` cold-created and cached 938 container paths on the fresh 1 GiB seed, pushing `datamigrator` to 293.0 s and `PosterBoard` to 301.9 s. `17.7.11` Mode 0 volatile also took 5:30–5:48; the 3:15–3:20 time was warm persistent Data. This is the main `3:20 -> 5:40` cause, not the kernel or `SpringBoard[27]` alone.
+   - The `SpringBoard[27]` abort at 338.1 s and respawn to first frame at 357.6 s add ~20–35 s at the end, not +134 s. In `xnu-11417` `bsd/kern/kern_exit.c:1955–1963`, `code 100663296` (`0x06000000`) encodes `WTERMSIG = 6` (`SIGABRT`) with `uu_exception = 0` (`type 10 = EXC_CRASH`); `gta4l-abort-payload-log.patch` only prints `abort_with_payload` calls carrying a `reason_string`.
+   - Gen 53 printed `Process[27] SpringBoard user frames 28` from `gta4l-crash-forensics.patch`; resolving them against the 22H390 SystemOS dyld cache (slide `0x1d4ac000`, all 27 nonzero frames in executable sections, 26/26 return addresses preceded by `bl`/`blr`) gives the main dispatch queue -> CoreFoundation notification -> `LockedContentServices` `-[LCSCaptureApplicationMonitor _processMetadataChangeForBundleIdentifiers:]` -> `-[__NSSetM addObject:]` -> `failed_throw`/`std::terminate`/`_objc_terminate`/abort chain. Gen 54, with staged apps visible, had no `SpringBoard[27]` abort; gen 56 with the ineffective read-only bindfs mount had the identical 27-frame stack. The abort disappears when apps are present; the bindfs mount did not surface them.
 
-2. **`gta4l_cpufreq_init()` is unverified on `xnu-11417` (`[S]`/`[U]`, high risk in `0 -> 198 s`):**
-   - `patches/xnu-11417/gta4l-s5z35-cpufreq.patch` writes EPSS and stores `gta4l_cpufreq_index[]`, `gta4l_cpufreq_vote_mhz[]`, and `gta4l_cpufreq_now_mhz`, and now prints `gta4l cpufreq: %d/%u %d/%u now=%u` at the end of `gta4l_cpufreq_init()`. Neither `gta4l-s5z34-clock-probe.patch` nor `gta4l-s5z36-timing.patch` is in `series-18-core`, and `armcpu-clock-probe=1` was dropped in `4e13019`.
-   - On `21H461`, an unboosted `300 MHz` A73 cluster turned a `3:15` boot into `5:30+`. The next boot's log must show the printed result (`d0/mhz d1/mhz now=mhz`); `gta4l-pcore-preference.patch` actively steers single-threaded work onto `cpu4..7` (`0xF0`), which slows boot dramatically if A73 is still at `300 MHz`.
+2. **`gta4l_cpufreq_init()` verified; A73 starvation ruled out (`[H]`/`[S]`):**
+   - Gen 56 printed `gta4l cpufreq: 7/2995 8/2995 now=1759` at 26.947 s, before root mount. Both cluster indices are non-negative (top non-turbo rows selected) and the measured clock is 1759 MHz.
+   - `gta4l-pcore-preference.patch` steering single-threaded work onto `cpu4..7` (`0xF0`) is therefore not causing A73 `300 MHz` starvation; no cpufreq change is needed unless a future boot reports negative indices or a low measured clock.
 
-3. **`-no_corpses` is omitted from the 18 command line (`[S]`/`[H]`):**
-   - `board.toml:308–361` and `payload.json` omitted `-no_corpses` (unlike `21H461` at `board.toml:275`), and gen 48 directly logged `corpse allowed 1 of 5`.
-   - Every crashing daemon (`SpringBoard[27]`, `ManagedSettingsExtension`, `cloudd`, `iconservicesagent`) forks a DEVELOPMENT kernel corpse, burning CPU time and starving the 1,984 MiB DarwinBoot DRAM window (contributing to the 23–25 idle jetsam kills starting around `428 s`). Fixed: the inert `gta4l-backlight=1` and `gta4l-panel-power=1` args were dropped and `-no_corpses` restored; the 18 line is 954 bytes (966 with `gta4l-log=1`), under the 1,000-byte cap.
+3. **`-no_corpses` restored and verified (`[S]`/`[H]`):**
+   - `board.toml` dropped the inert `gta4l-backlight=1` and `gta4l-panel-power=1` args and restored `-no_corpses`; the 18 line is 954 bytes (966 with `gta4l-log=1`), under the 1,000-byte cap.
+   - Gen 56 logged `Process[27] was destined to be corpse. But corpse is disabled by config` while still printing user frames; it had zero `ENOSPC` and zero `memorystatus` kills. The earlier corpse cost and DRAM pressure are gone.
 
-4. **`staged-apps=1` synchronous pre-`launchd` copy on every volatile boot (`[S]`, measured in gen 54):**
-   - The gen 54 copy took ~16.8 s (BSD root 29.17 s -> `load_init_program` 45.99 s) and consumed 637.2 MiB of the 1 GiB Data seed, causing ENOSPC from 432.54 s and crashes on unlock. The copy is replaced by a read-only bindfs mount of the OS directory's resolved vnode over the Data mount point (`staged-apps=1`) with original `501:501` ownership, so the apps remain visible with no Data copy and no extra seed size.
-   - Under `gta4l-data-persist=0`, `lsd` caches still rebuild every boot; persistent Data remains the Rung 5 step (requires userdata-write approval).
+4. **`staged-apps=1` copy removed; bindfs visibility still open (`[S]`/`[H]`/`[U]`):**
+   - Gen 54's synchronous copy took ~16.8 s (BSD root 29.17 s -> `load_init_program` 45.99 s) and consumed 637.2 MiB of the 1 GiB Data seed, causing ENOSPC from 432.54 s and crashes on unlock.
+   - Gen 56 removed the copy (`BSD root` -> `load_init_program` 0.066 s) and has no ENOSPC, but the read-only bindfs mount did not surface the apps and the `SpringBoard[27]` abort remains. `native_staged_apps_stage`/`error` are not logged, so whether `mount()` failed or mounted read-only and was ignored by `installd`/`lsd` is unresolved; staged-apps work is paused by owner.
+   - Under `gta4l-data-persist=0`, `lsd` caches still rebuild every boot; persistent Data is the biggest boot-time and writable-staged-apps step (requires userdata-write approval).
 
 5. **Secondary / structural `22H390` deltas (`[S]`/`[U]`):**
    - **Cold volatile Data (`gta4l-data-persist=0`):** forces full `lsd`/container/cache database population on every boot (`boot` -> `3:15` steady-state on `17.7.11` benefited from persistent state).
@@ -897,9 +901,9 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
 2. **Step B1 — Verify A73 clocks + diagnose `SpringBoard[27]` `SIGABRT` + add `-no_corpses`:**
    - Remove the two currently inert args (`gta4l-backlight=1`, `gta4l-panel-power=1`, reclaiming 37 cmdline bytes) and add **`-no_corpses`** to `board.toml` 18 `kernel_args`.
    - Add a one-line `printf("gta4l cpufreq: %d/%u %d/%u now=%u\n", ...)` at the end of `gta4l_cpufreq_init()`, and log `p_pid`/`p_comm`/signal/`p_exit_reason`/user frames in `kern_exit.c` when `SpringBoard` hits `SIGABRT` / `EXC_CRASH` without a corpse.
-   - Single boot checks both hypotheses simultaneously: whether A73 is actually at `2016 MHz` and why `SpringBoard[27]` stalls `~134 s` then aborts.
-3. **Step B2 — Fix proven root causes (`SpringBoard[27]` `SIGABRT` and any `cpufreq` failure):**
-   - Resolve whatever stalls/aborts `SpringBoard[27]` (reclaiming up to `~134 s` in the `198 s -> 358 s` window) and fix `gta4l_cpufreq_init()` if `cf[1] < 0` or `now` reads low.
+   - Gen 56 answered both hypotheses: both clusters are boosted (`gta4l cpufreq: 7/2995 8/2995 now=1759`) and `SpringBoard[27]` still aborts at 338.1 s from the missing staged-apps exception; the abort/respawn costs ~20–35 s, while ~131 s of the delay is cold volatile Data container/`lsd` population.
+3. **Step B2 — Fix proven root causes (partially done):**
+   - `gta4l_cpufreq_init()` is verified and `-no_corpses` is active; the copy/ENOSPC is removed. The remaining ~131 s is cold volatile Data (persistent Data, owner approval needed) and the ~20–35 s abort needs writable staged apps; app-visibility work is paused.
 4. **Step B3 — Strip extra `DEVELOPMENT` overhead, temporary diagnostics & port Tier A:**
    - Remove `lock_stats`, `config_debug_syscall_rejection`, and `config_memory_microstackshot` from `patches/xnu-11417/bcm2837-machine-config.patch` (and reset `MAX_CPU_CLUSTERS` to `1` until AMP is ready); port upstream `UniXNU` Tier A perf patches (`arm64-pmap-remove-batch`, `arm64-hotpath-cache-idle`, `arm64-memorystatus-idle-warn`, `arm64-ui-critical-tg-ageout`).
    - Retire bring-up scaffolding once display/touch are stable: `Gta4lLegacyDisplay22.cpp` user-client interposer (`native_legacy_client_*`), `NativeHidInput.cpp` `diagnoseHid`, `Gta4lHimaxTouch.c` 5 s `poll=` logs, and debug-only crash/abort patches if no longer needed.
@@ -912,7 +916,7 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
 ### 4.4 2026-12-16 Audit Follow-up Status
 
 - **B0/B1 done:** gen 54 recorded above; the `SpringBoard[27]` stack was symbolized to the missing staged-apps exception; `board.toml` dropped the inert backlight/panel-power args, restored `-no_corpses`, and is 954 bytes (966 with `gta4l-log=1`); `gta4l_cpufreq_init()` now prints `gta4l cpufreq: ...`; `NativeHidInput.cpp` lost `diagnoseHid` and the temporary touch logs.
-- **B2 candidate booted (gen 56):** `boot-18-appsbind.img` (`11e46b88…`, see bring-up record) confirmed the `gta4l cpufreq:` line, `-no_corpses`, and no ENOSPC, but the read-only bindfs mount did not surface the staged apps and the identical `SpringBoard[27]` `SIGABRT` remains at 337.3 s. Staged-apps work is paused by owner.
+- **B2 candidate booted (gen 56):** `boot-18-appsbind.img` (`11e46b88…`, see bring-up record) confirmed `gta4l cpufreq: 7/2995 8/2995 now=1759`, `-no_corpses`, and no ENOSPC, but the read-only bindfs mount did not surface the staged apps and the identical `SpringBoard[27]` `SIGABRT` remains at 337.3 s. Corrected attribution: ~131 s of the `3:20 -> 5:40` regression is cold volatile Data container/`lsd` population; the abort/respawn adds ~20–35 s. Staged-apps work is paused by owner; persistent Data is the biggest single boot-time win.
 - **Deferred:** backlight/panel-power wiring (B4); extra DEVELOPMENT options and Tier A ports (B3); persistent Data store (B5, userdata write approval required); remaining display/Himax diagnostics and report-2 warning spam.
 
 ---
