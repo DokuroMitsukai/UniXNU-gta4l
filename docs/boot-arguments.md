@@ -86,6 +86,7 @@ its original `501:501` ownership through `bindfs` instead of copying
 | `gta4l-store-verify=1` | Read every 4 KiB CMD23+CMD25 page slot back and compare it before its record commit; a mismatch latches all writes closed |
 | `gta4l-emmc-scratch=1` | Retired. The legacy scratch LBA lies inside the 6 GiB store; the argument is logged and ignored |
 | `gta4l-log=1` | Keep the full `msgbuf` (`dmesg`) in a raw 16 MiB window at the end of `userdata` and flush it every second. Off by default; see [storage.md](storage.md) |
+| `gta4l-emmc-trace=SECONDS` | With `gta4l-log=1`, log one cumulative `GTA4L-EMMC TRACE:` line (root-window reads, Data store reads/writes, CMD24, gate and lock waits) every `SECONDS` (1–60) for the first 300 s. Temporary boot-time diagnostic |
 | `gta4l-emmc-gpt=1` | With `gta4l-emmc-windows=1`: stop after reading the verified GPT and panic with `GTA4L-EMMC GPT: userdata=<first>+<blocks> valid=<0|1> st=<step>`. Needs the disk, not an installed `userdata` image |[storage.md](storage.md#log-window) |
 | `gta4l-emmc-gpt-line=1` | With `gta4l-emmc-block=3 gta4l-emmc-windows=1`: discover `userdata` from the verified GPT, then leave the windows path without a panic. The Novatek panic line carries `gpt=<first>+<blocks> v=<0|1>`, so one boot reports both diagnostics |
 | `gta4l-touch-nt=1` | Bring up the Novatek NT36523, identify it and panic with `gta4l nt: st=... id=... match=... parts=... fw=... frame=...`; then downloads, boots the selected panel image and reads one frame. Diagnostic only; see [touch.md](touch.md#novatek-nt36523-first-stage) |
