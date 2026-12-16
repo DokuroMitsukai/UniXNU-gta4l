@@ -71,7 +71,7 @@ index 0000000..b167496
 +
 +#  PERF_DBG_BASE =  [ mach_kdp config_serial_kdp CPU_COUNTERS_BASE kperf PERF_EXTRAS_BASE ]
 +#  PERF_DBG_RELEASE=[ PERF_DBG_BASE ist_kdebug ]
-+#  PERF_DBG_DEV =   [ PERF_DBG_BASE config_dtrace lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace PERF_EXTRAS_DEV config_memory_microstackshot ]
++#  PERF_DBG_DEV =   [ PERF_DBG_BASE config_dtrace zleaks alternate_debugger sched_hygiene_debug config_iotrace PERF_EXTRAS_DEV ]
 +#  PERF_DBG_DEBUG = [ PERF_DBG_BASE config_dtrace lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace PERF_EXTRAS_DEBUG config_memory_microstackshot ]
 +#  PERF_DBG_KASAN = [ PERF_DBG_BASE config_dtrace lock_stats zleaks alternate_debugger config_debug_syscall_rejection config_iotrace PERF_EXTRAS_DEV config_memory_microstackshot ]
 +#if SOC_IS_VIRTUALIZED
@@ -234,7 +234,7 @@ index ba15ae4..b10034e 100644
 +
 +#define MAX_L2_CLINE                   6
 +#define MAX_CPUS                       8
-+#define MAX_CPU_CLUSTERS               2
++#define MAX_CPU_CLUSTERS               1
 +
 +#define CORE_NCTRS                     8 /* Placeholder; KPC is not enabled for this target */
 +#endif  /* ARM64_BOARD_CONFIG_BCM2837 */
