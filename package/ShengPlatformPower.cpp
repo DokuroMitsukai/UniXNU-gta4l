@@ -58,7 +58,7 @@ void ShengPlatformPower::operator delete(void *memory, size_t size)
 {
   OSObject::operator delete(memory, size);
 }
-static_assert(sizeof(ShengPlatformPower) == 0x56eb8, "Exact original provider storage");
+static_assert(sizeof(ShengPlatformPower) == GTA4L_PMGR_CLASS_SIZE, "Exact original provider storage");
 
 static const OSMetaClass *lookup(const char *text)
 {
@@ -76,8 +76,8 @@ extern "C" void sheng_pmgr_run(void)
   sheng_pmgr_observation[1] = static_cast<uint32_t>(kIOReturnError);
   if (mode > 3 || sheng_pmgr_observation[0]) { sheng_pmgr_checkpoint(); return; }
   sheng_pmgr_observation[0] = 1;
-  kern_return_t result = (kern_return_t)OSKext::loadKextWithIdentifier(
-      "com.apple.driver.ApplePMGR", true, false, kOSKextExcludeAll);
+  kern_return_t result = GTA4L_PMGR_LOAD_KEXT(
+      "com.apple.driver.ApplePMGR");
   if (result) { sheng_pmgr_observation[1] = static_cast<uint32_t>(result); sheng_pmgr_checkpoint(); return; }
   const OSMetaClass *parent = lookup("ApplePMGR"), *nubMeta = lookup("ApplePMGRNub");
   if (!parent || parent != &ApplePMGR::gMetaClass || parent->getClassSize() != sizeof(ApplePMGR) ||
