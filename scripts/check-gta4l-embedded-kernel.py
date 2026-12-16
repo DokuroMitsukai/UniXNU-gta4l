@@ -25,6 +25,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 DEVICE = Path(__file__).resolve().parents[1]
 UNIXNU_SCRIPTS = DEVICE.parent / 'UniXNU/scripts'
@@ -64,6 +65,21 @@ def regions(mod, kernel_path, kernel):
     cave_start = fs(min(mod.CAVES.values()))
     cave_end = fs(mod.PANIC_CAVE_END)
     spans['caves'] = (cave_start, cave_end)
+    board_path = DEVICE / 'board.toml'
+    if board_path.is_file():
+        board = tomllib.loads(board_path.read_text())
+        payloads = [board.get('payload', {})]
+        payloads += [override.get('payload', {}) for override in
+                     board.get('os_overrides', {}).values()]
+        for index, payload in enumerate(payloads):
+            text = payload.get('entry_probe_panic_cave')
+            if not text:
+                continue
+            start = fs(int(text, 16))
+            end = start
+            while end - start < 0x4000 and kernel[end] == 0:
+                end += 1
+            spans[f'panic-cave-{index}'] = (start, end)
     return spans, hooks, fs
 
 
@@ -91,7 +107,8 @@ def check_embedded(mod, kernel_path, kernel, embedded, no_entry_bars=False):
         imm = word & 0x3FFFFFF
         imm -= (1 << 26) if imm & (1 << 25) else 0
         target = va + imm * 4
-        in_caves = spans['caves'][0] <= fs(target) < spans['caves'][1]
+        in_caves = any(start <= fs(target) < end for name, (start, end) in spans.items()
+                        if name == 'caves' or name.startswith('panic-cave-'))
         branches[key] = {'branch': True, 'target': hex(target), 'in_cave_block': in_caves}
     detail = {
         'changed_bytes': len(diffs),
