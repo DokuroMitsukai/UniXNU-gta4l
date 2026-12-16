@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the iPadOS 17.7.11 static and System trust modules by HTTP range.
+"""Fetch the original static and System trust modules of one OS build by HTTP range.
 
 Only BuildManifest.plist and the two manifest-selected trust-cache members
 are read from the public restore image. A server that ignores Range is
@@ -15,9 +15,22 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-DEFAULT_URL = ('https://updates.cdn-apple.com/2025SpringFCS/fullrestores/'
-               '122-77166/DCA6CFE8-90E9-4B92-880D-3DE171798E40/'
-               'iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw')
+BUILDS = {
+    '21H461': {
+        'url': ('https://updates.cdn-apple.com/2025SpringFCS/fullrestores/'
+                '122-77166/DCA6CFE8-90E9-4B92-880D-3DE171798E40/'
+                'iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw'),
+        'product': 'iPad7,1', 'version': '17.7.11',
+        'device_class': 'j120ap', 'chip': 0x8011, 'board': 12,
+    },
+    '22H390': {
+        'url': ('https://updates.cdn-apple.com/2026WinterFCS/'
+                '97c69315-c496-45a3-9112-dca545d5188f/'
+                'iPad_10.2_18.7.12_22H390_Restore.ipsw'),
+        'product': 'iPad7,11', 'version': '18.7.12',
+        'device_class': 'j171ap', 'chip': 0x8010, 'board': 28,
+    },
+}
 MAX_RANGE_BYTES = 4 << 20
 
 
@@ -115,27 +128,30 @@ def read_member(archive, component, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--url', default=DEFAULT_URL)
+    parser.add_argument('--build', choices=sorted(BUILDS), default='21H461')
+    parser.add_argument('--url')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    build = BUILDS[args.build]
+    url = args.url or build['url']
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     manifest_path = output / 'BuildManifest.plist'
     if manifest_path.exists():
         raise SystemExit(f'{manifest_path}: already exists; inspect it first')
-    with zipfile.ZipFile(HttpRangeFile(args.url)) as archive:
+    with zipfile.ZipFile(HttpRangeFile(url)) as archive:
         manifest_bytes = archive.read('BuildManifest.plist')
         manifest = plistlib.loads(manifest_bytes)
-        if (manifest['ProductVersion'] != '17.7.11' or
-                manifest['ProductBuildVersion'] != '21H461' or
-                'iPad7,1' not in manifest['SupportedProductTypes']):
+        if (manifest['ProductVersion'] != build['version'] or
+                manifest['ProductBuildVersion'] != args.build or
+                build['product'] not in manifest['SupportedProductTypes']):
             raise SystemExit('wrong product, version or build')
         identities = [item for item in manifest['BuildIdentities']
-                      if item['Info']['DeviceClass'] == 'j120ap']
+                      if item['Info']['DeviceClass'] == build['device_class']]
         identity = next(item for item in identities
                         if item['Info']['RestoreBehavior'] == 'Erase' and
-                        int(item['ApChipID'], 16) == 0x8011 and
-                        int(item['ApBoardID'], 16) == 12)
+                        int(item['ApChipID'], 16) == build['chip'] and
+                        int(item['ApBoardID'], 16) == build['board'])
         records = {}
         for name in ('StaticTrustCache', 'Cryptex1,SystemTrustCache'):
             component = identity['Manifest'][name]
@@ -148,11 +164,11 @@ def main():
         for item in identities:
             for name in ('StaticTrustCache', 'Cryptex1,SystemTrustCache'):
                 if item['Manifest'][name]['Digest'] != identity['Manifest'][name]['Digest']:
-                    raise SystemExit(f'{name}: j120ap identities disagree')
+                    raise SystemExit(f'{name}: {build["device_class"]} identities disagree')
     manifest_path.write_bytes(manifest_bytes)
     report = {
-        'url': args.url,
-        'product': 'iPad7,1',
+        'url': url,
+        'product': build['product'],
         'version': manifest['ProductVersion'],
         'build': manifest['ProductBuildVersion'],
         'manifest': str(manifest_path),

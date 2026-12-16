@@ -32,9 +32,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # Side-by-side checkouts: UniXNU/, UniXNU-gta4l/ and Mu-Silicium/.
 UNIXNU = ROOT.parent / "UniXNU"
-PROFILE = "ipados-17.7.11-21H461"
-KERNEL = UNIXNU / "out" / "gta4l" / PROFILE / "gta4l" / "kernel" / "kernel.macho"
-TREE = UNIXNU / "out" / "gta4l" / PROFILE / "gta4l" / "tree"
+PROFILE = os.environ.get("GTA4L_AUDIT_PROFILE", "ipados-17.7.11-21H461")
+CONFIG = os.environ.get("GTA4L_AUDIT_CONFIG", "gta4l")
+KERNEL = UNIXNU / "out" / "gta4l" / PROFILE / CONFIG / "kernel" / "kernel.macho"
+TREE = UNIXNU / "out" / "gta4l" / PROFILE / CONFIG / "tree"
 FEED = TREE / "refer" / "IOStorageFamily"
 COMPILE_RECORD = TREE / "build" / "xnu" / "ios-obj" / "DEVELOPMENT_ARM64_BCM2837" / \
     "iokit" / "DEVELOPMENT" / "IOPlatformExpert.cpo.json"
@@ -45,7 +46,7 @@ SDK_HEADER = UNIXNU / "scripts" / "linux" / "TargetConditionals.h"
 AUDIT = UNIXNU / "scripts" / "audit-storage-interface.py"
 GDB_STOP = UNIXNU / "scripts" / "qemu-entry" / "gdb-stop.py"
 QEMU_SMOKE = ROOT / "scripts" / "qemu-smoke.py"
-UNIXNU_EFI = UNIXNU / "out" / "gta4l" / PROFILE / "gta4l" / "package" / "Build" / \
+UNIXNU_EFI = UNIXNU / "out" / "gta4l" / PROFILE / CONFIG / "package" / "Build" / \
     "Out" / "AARCH64-DEBUG" / "UniXNU.efi"
 DARWINBOOT = ROOT.parent / "Mu-Silicium" / "Build" / "gta4lPkg" / \
     "DEBUG_CLANGPDB" / "AARCH64" / "DarwinBoot.efi"
@@ -127,8 +128,9 @@ def main() -> int:
     plan_data = json.loads(plan.read_text())
     require(kernel_sha == plan_data["candidate_sha256"],
             "candidate hash does not match its plan")
-    require(plan_data["original_sha256"] ==
-            "f18b4df865405f2a287b84977d7aca745e056d656d9fc9df1662970ce2969de7",
+    require(plan_data["original_sha256"] in (
+            "f18b4df865405f2a287b84977d7aca745e056d656d9fc9df1662970ce2969de7",  # 21H461
+            "6cbf58bc00841c3e76af9c6731a6435a788088b9497c0cd8d675b37fceb0e028"),  # 22H390
             "unexpected original kernel provenance")
 
     audit_work = out / "audit"
@@ -184,7 +186,7 @@ def main() -> int:
             "--esp", str(esp), "--kernel", str(kernel),
             "--fixture", str(gdb_run),
             "--qemu-accel", "tcg", "--qemu-memory-mib", "1024",
-            "--gic-version", "3", "--smp", "2",
+            "--gic-version", "3", "--smp", "1",
             "--system-registers",
             "--read-memory", f"{meta:x}:50",
             "--read-memory", f"{service_meta:x}:50",

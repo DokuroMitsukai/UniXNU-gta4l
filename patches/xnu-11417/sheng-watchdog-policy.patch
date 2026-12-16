@@ -1,0 +1,191 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -97,6 +97,7 @@
+ #include <sys/vnode_internal.h>
+ #include <sys/file_internal.h>
+ #include <sys/stat.h>
++#include <sys/fcntl.h>
+ #include <sys/uio_internal.h>
+ #include <sys/acct.h>
+ #include <sys/exec.h>
+@@ -8424,6 +8425,165 @@
+  * 3		2		NA		/usr/appleinternal/sbin/launchd.development
+  * 4		3		1		/sbin/launchd
+  */
++
++static const char sheng_policy_head[] =
++    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++    "<plist version=\"1.0\"><dict>";
++static const char sheng_policy_tail[] = "</dict></plist>\n";
++
++/*
++ * Temporary launchd policy for an unavailable watchdog backend, adapted from
++ * UniXNU-sheng's BootWatchdogPolicy.c.  Runs after the Data mount and before
++ * launchd: writes the disabled list as root:wheel 0644 and the empty
++ * disabled.migrated marker that makes modern launchd read it.
++ */
++int
++sheng_boot_watchdog_policy(void *process, uint64_t scratch)
++{
++	proc_t p = process;
++	char policy[512], jobs[160];
++	int enabled = 0, error = 0, fd = -1;
++	int32_t result = 0;
++
++	PE_parse_boot_argn("disable-watchdogd", &enabled, sizeof(enabled));
++	if (!PE_parse_boot_argn("disable-jobs", jobs, sizeof(jobs))) {
++		jobs[0] = 0;
++	}
++	jobs[sizeof(jobs) - 1] = 0;
++	if (enabled != 1) {
++		enabled = 0;
++	}
++	if (!enabled && !jobs[0]) {
++		return 0;
++	}
++	for (const char *c = jobs; *c; c++) {
++		if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
++		    (*c >= '0' && *c <= '9') || *c == '.' || *c == '-' || *c == ',')) {
++			return EINVAL;
++		}
++	}
++	policy[0] = 0;
++	strlcat(policy, sheng_policy_head, sizeof(policy));
++	if (enabled) {
++		strlcat(policy, "<key>com.apple.watchdogd</key><true/>", sizeof(policy));
++	}
++	for (const char *c = jobs; *c;) {
++		const char *e = c;
++		while (*e && *e != ',') {
++			e++;
++		}
++		if (e > c) {
++			size_t at;
++			if (strlcat(policy, "<key>", sizeof(policy)) >= sizeof(policy)) {
++				return EINVAL;
++			}
++			at = strlen(policy);
++			if (at + (size_t)(e - c) + 1 >= sizeof(policy)) {
++				return EINVAL;
++			}
++			memcpy(policy + at, c, (size_t)(e - c));
++			policy[at + (size_t)(e - c)] = 0;
++			if (strlcat(policy, "</key><true/>", sizeof(policy)) >= sizeof(policy)) {
++				return EINVAL;
++			}
++		}
++		c = *e ? e + 1 : e;
++	}
++	strlcat(policy, sheng_policy_tail, sizeof(policy));
++
++	const char *directory = "/private/var/db/com.apple.xpc.launchd";
++	const char *path = "/private/var/db/com.apple.xpc.launchd/disabled.plist";
++	if ((error = copyout(directory, scratch, strlen(directory) + 1))) {
++		goto done;
++	}
++	struct mkdir_args md = { .path = scratch, .mode = 0755 };
++	error = mkdir(p, &md, &result);
++	if (error && error != EEXIST) {
++		goto done;
++	}
++	if ((error = copyout(path, scratch, strlen(path) + 1))) {
++		goto done;
++	}
++	struct open_args op = { .path = scratch,
++	    .flags = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, .mode = 0644 };
++	if ((error = open(p, &op, &result))) {
++		goto done;
++	}
++	fd = result;
++	for (size_t sent = 0, total = strlen(policy); sent < total;) {
++		size_t piece = total - sent < 0x1f0 ? total - sent : 0x1f0;
++		struct write_args wr;
++		user_ssize_t written = 0;
++		if ((error = copyout(policy + sent, scratch + 0x200, piece))) {
++			goto done;
++		}
++		wr.fd = fd;
++		wr.cbuf = scratch + 0x200;
++		wr.nbyte = piece;
++		if ((error = write(p, &wr, &written))) {
++			goto done;
++		}
++		if (written != (user_ssize_t)piece) {
++			error = EIO;
++			goto done;
++		}
++		sent += piece;
++	}
++	struct fchown_args owner = { .fd = fd, .uid = 0, .gid = 0 };
++	if ((error = fchown(p, &owner, &result))) {
++		goto done;
++	}
++	struct fchmod_args mode = { .fd = fd, .mode = 0644 };
++	if ((error = fchmod(p, &mode, &result))) {
++		goto done;
++	}
++	struct fsync_args sync = { .fd = fd };
++	if ((error = fsync(p, &sync, &result))) {
++		goto done;
++	}
++	struct fstat64_args sa = { .fd = fd, .ub = scratch + 0x800 };
++	struct stat64 st = {0};
++	if ((error = sys_fstat64(p, &sa, &result))) {
++		goto done;
++	}
++	if ((error = copyin(sa.ub, &st, sizeof(st)))) {
++		goto done;
++	}
++	if (st.st_uid != 0 || st.st_gid != 0 || !S_ISREG(st.st_mode) ||
++	    (st.st_mode & 0777) != 0644 || st.st_size != (off_t)strlen(policy)) {
++		error = EINVAL;
++		goto done;
++	}
++done:
++	if (fd >= 0) {
++		struct close_args cl = { .fd = fd };
++		int close_error = sys_close(p, &cl, &result);
++		if (!error) {
++			error = close_error;
++		}
++	}
++	if (!error) {
++		const char *marker =
++		    "/private/var/db/com.apple.xpc.launchd/disabled.migrated";
++		if ((error = copyout(marker, scratch, strlen(marker) + 1))) {
++			goto out;
++		}
++		struct open_args mk = { .path = scratch,
++		    .flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, .mode = 0644 };
++		error = open(p, &mk, &result);
++		if (!error) {
++			struct close_args cl = { .fd = result };
++			error = sys_close(p, &cl, &result);
++		} else if (error == EEXIST) {
++			error = 0;
++		}
++	}
++out:
++	printf("gta4l watchdog policy: %d\n", error);
++	return error;
++}
++
+ void
+ load_init_program(proc_t p)
+ {
+@@ -8463,6 +8623,13 @@
+ 	if (policy_error) panic("sheng watchdog launch policy failed: %d", policy_error);
+ 	boot_progress_stage("temporary watchdog launch policy ready");
+ #endif
++	{
++		extern int sheng_boot_watchdog_policy(void *, uint64_t);
++		int policy_error = sheng_boot_watchdog_policy(p, (uint64_t)scratch_addr);
++		if (policy_error) {
++			panic("sheng watchdog launch policy failed: %d", policy_error);
++		}
++	}
+ #endif
+ #if CONFIG_MEMORYSTATUS
+ 	(void) memorystatus_init_at_boot_snapshot();

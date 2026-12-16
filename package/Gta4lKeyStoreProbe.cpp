@@ -21,6 +21,7 @@
 // The service is not published at all when any gate fails.  Counters are
 // read-only observations for the panic suffix; nothing here changes policy.
 #include <IOKit/IOService.h>
+#include <IOKit/IOLib.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <libkern/c++/OSKext.h>
 #include <libkern/c++/OSMetaClass.h>
@@ -32,8 +33,6 @@
 #include <sys/proc.h>
 #include <stdarg.h>
 #include <stdint.h>
-
-extern "C" char *proc_best_name(struct proc *);
 
 extern kmod_info_t g_kernel_kmod_info;
 extern "C" void native_keyevents_static_init(void)
@@ -217,6 +216,11 @@ native_aks_opened(void)
 		proc->opens = proc->opens + 1;
 	} else {
 		aks_untracked_opens = aks_untracked_opens + 1;
+	}
+	if (native_aks_opens <= 8) {
+		IOLog("gta4l key store: open pid=%d name=%s opens=%u\n",
+		    identity.pid, identity.name[0] ? identity.name : "?",
+		    native_aks_opens);
 	}
 }
 
@@ -443,5 +447,9 @@ native_keyevents_probe_once(void)
 extern "C" void
 native_keyevents_probe(void)
 {
+	char summary[160];
+
 	native_keyevents_probe_once();
+	native_aks_summary(summary, sizeof(summary));
+	IOLog("gta4l key store: probe %s\n", summary);
 }

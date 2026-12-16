@@ -55,7 +55,8 @@ VERIFIED_ROOT = PRELINK_KIT.parent / 'VerifiedRoot'
 if not (VERIFIED_ROOT / 'src' / 'verified_root.c').is_file():
     VERIFIED_ROOT = (DEVICE_ROOT.parent / 'UniXNU' / 'kits'
                      / 'VerifiedRoot')
-POLICY_DIR = DEVICE_ROOT / 'out/gta4l/s5-policies'
+POLICY_DIR = Path(os.environ.get('GTA4L_POLICY_DIR',
+                                 str(DEVICE_ROOT / 'out/gta4l/s5-policies')))
 POLICY_HEADER = POLICY_DIR / 'Gta4lEmmcBlockPolicies.h'
 QUALIFICATION = Path(os.environ.get(
     'GTA4L_STORAGE_ABI_DIR',
@@ -68,6 +69,9 @@ SERIES = DEVICE_ROOT / 'patches' / 'xnu' / 'series'
 PERSONALITY_PATCH = DEVICE_ROOT / 'patches' / 'xnu' / 'gta4l-emmc-block.patch'
 SLOT_COUNT = 190
 CLASS_MANGLE = '14Gta4lEmmcBlock'
+# 22H390 dead-strips the abstract IOBlockStorageDevice base constructor; the
+# adapter archive supplies the trivial IOService-plus-vtable body itself.
+BASE_CTOR_SYMBOL = '__ZN20IOBlockStorageDeviceC2EPK11OSMetaClass'
 POLICY_RECORD = (ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
                  / 'bsd/DEVELOPMENT/bsd_init.o.json')
 ADAPTER_RECORD = (ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
@@ -357,10 +361,19 @@ def check_archive_imports(undefined):
             'native_ram_block_gate_lost_wakeups',
             'native_ram_block_reader_queue_max',
             'native_ram_block_writer_queue_max',
+            'native_ram_block_reads',
+            'native_ram_block_writes',
+            'native_ram_block_seed_sha256',
             'native_data_persist_state'):
             continue
         checked.add(name.lstrip('_'))
     missing = sorted(checked - kernel_exports)
+    _plan = KERNEL.with_suffix('.json')
+    if (_plan.is_file() and json.loads(_plan.read_text()).get('original_sha256', '').startswith('6cbf58bc')):
+        # The storage-only 22H390 phase links a no-op touch loader and Novatek
+        # probe line; the touch component brings the real ones later.
+        missing = [name for name in missing
+                   if name not in ('ZN14Gta4lEmmcBlock17touchFirmwareLoadEv', 'gta4l_novatek_probe_line')]
     if missing:
         raise SystemExit('archive import absent from candidate kernel: '
                          + ', '.join(missing))
@@ -374,8 +387,27 @@ def generate_bindings():
         raise SystemExit(f'missing storage-ABI candidate: {KERNEL}')
     audit = json.loads(AUDIT.read_text())
     if sha256(KERNEL) != audit.get('candidate_sha256'):
-        raise SystemExit('storage-ABI audit candidate does not match '
-                         + str(KERNEL))
+        # Board archives are linked after the original kernel content, so the
+        # audited storage classes keep their addresses in the storage-linked
+        # kernel. Accept a superset kernel only when every ABI anchor is
+        # unchanged; otherwise the audit must be re-run on this candidate.
+        anchors = {
+            '__ZTV20IOBlockStorageDevice': audit['vtable'],
+            '__ZN20IOBlockStorageDevice10gMetaClassE':
+                audit['original_metaclass'],
+        }
+        found = {}
+        listing = subprocess.run(
+            tool_command('nm', str(KERNEL)), capture_output=True, text=True,
+            check=True).stdout
+        for line in listing.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[2] in anchors:
+                found[parts[2]] = int(parts[0], 16)
+        if any(found.get(name) != int(value, 16)
+               for name, value in anchors.items()):
+            raise SystemExit('storage-ABI audit candidate does not match '
+                             + str(KERNEL))
     if (audit.get('method_slots') != SLOT_COUNT or
             not audit.get('live_native_4k') or
             not audit.get('abstract_complete_destructors_trap')):
@@ -450,7 +482,8 @@ def generate_bindings():
     consumer_abi = check_consumer_abi()
     kernel_imports_checked = check_archive_imports(all_undefined)
 
-    bindings = {name: possible[name] for name in undefined}
+    bindings = {name: possible[name] for name in undefined
+                if name != BASE_CTOR_SYMBOL}
     assembly = OUT / 'original-bindings.S'
     assembly.write_text(''.join(
         f'.globl {name}\n.set {name}, {value:#x}\n'
@@ -611,6 +644,22 @@ for item in SOURCES:
     if 'kit' in item:
         arguments += ['-I', str(item['kit'])]
     arguments += ['-I', str(POLICY_DIR)]
+    # The signed policy carries the OS profile's APFS volume UUIDs; the driver
+    # must search for those identities, not the 17.7.11 defaults.
+    policy_report = POLICY_DIR / 'policies.json'
+    if policy_report.is_file():
+        for window in json.loads(policy_report.read_text()).get('windows', []):
+            name = window.get('name')
+            if name in ('OS', 'SystemOS'):
+                macro = 'GTA4L_EMMC_BLOCK_WINDOWS_' + name.upper()
+                arguments += ['-D', macro + '_UUID="'
+                              + window['uuid'] + '"']
+                arguments += ['-D', 'GTA4L_EMMC_BLOCK_VERIFY_'
+                              + name.upper() + '_BLOCKS='
+                              + str(int(window['blocks'])) + 'u',
+                              '-D', 'GTA4L_EMMC_BLOCK_VERIFY_'
+                              + name.upper() + '_IMAGE_BYTES='
+                              + str(int(window['bytes'])) + 'ull']
     arguments += ['-I', str(VERIFIED_ROOT / 'include')]
     if POLICY_HEADER.is_file():
         arguments += ['-DGTA4L_EMMC_BLOCK_VERIFY=1']
@@ -625,8 +674,63 @@ for item in SOURCES:
         'compile_record': str(item['record']),
     })
 
+# The storage archive can be built before the touch archives: the vendor
+# firmware loader and the Novatek diagnostic are no-ops until the touch
+# component is linked. Both symbols stay at their real C/C++ names so the
+# adapter's imports resolve.
+stub_source = OUT / 'PendingTouchStub.s'
+stub_object = OUT / 'PendingTouchStub.o'
+stub_source.write_text(
+    '.text\n'
+    '.weak_definition __ZN14Gta4lEmmcBlock17touchFirmwareLoadEv\n'
+    '.globl __ZN14Gta4lEmmcBlock17touchFirmwareLoadEv\n'
+    '__ZN14Gta4lEmmcBlock17touchFirmwareLoadEv:\n'
+    '\tret\n'
+    '.weak_definition _gta4l_novatek_probe_line\n'
+    '.globl _gta4l_novatek_probe_line\n'
+    '_gta4l_novatek_probe_line:\n'
+    '\tmov\tw0, #0\n'
+    '\tret\n'
+    '.weak_definition _gta4l_backlight_start\n'
+    '.globl _gta4l_backlight_start\n'
+    '_gta4l_backlight_start:\n'
+    '\tret\n'
+    '.weak_definition _gta4l_s5z26_probe_line\n'
+    '.globl _gta4l_s5z26_probe_line\n'
+    '_gta4l_s5z26_probe_line:\n'
+    '\tcbz\tx0, 1f\n'
+    '\tstrb\twzr, [x0]\n'
+    '1:\tret\n')
+_policy = json.loads(POLICY_RECORD.read_text().strip().rstrip(','))
+_flags = [a for a in _policy['arguments'] if a.startswith('--target=')]
+_flags += ['-mkernel', '-miphoneos-version-min=18.0']
+subprocess.run(tool_command('clang', *_flags, '-c', str(stub_source), '-o', str(stub_object)), check=True)
+
+# The 22H390 kernel has no out-of-line IOBlockStorageDevice base constructor
+# (the export table entry at that name is another function). The 17.7.11 body
+# is exactly IOService(meta) plus the base vtable address point, so provide
+# that body here; the prelinker then resolves the adapter's base-constructor
+# call to this definition instead of the absent original.
+base_ctor_source = OUT / 'BlockStorageBaseCtor.s'
+base_ctor_object = OUT / 'BlockStorageBaseCtor.o'
+base_ctor_source.write_text(
+    '.text\n'
+    '.p2align 2\n'
+    '.globl ' + BASE_CTOR_SYMBOL + '\n'
+    + BASE_CTOR_SYMBOL + ':\n'
+    '\tstp\tx29, x30, [sp, #-16]!\n'
+    '\tmov\tx29, sp\n'
+    '\tbl\t__ZN9IOServiceC2EPK11OSMetaClass\n'
+    '\tadrp\tx8, __ZTV20IOBlockStorageDevice@PAGE\n'
+    '\tadd\tx8, x8, __ZTV20IOBlockStorageDevice@PAGEOFF\n'
+    '\tadd\tx8, x8, #16\n'
+    '\tstr\tx8, [x0]\n'
+    '\tldp\tx29, x30, [sp], #16\n'
+    '\tret\n')
+subprocess.run(tool_command('clang', *_flags, '-c', str(base_ctor_source), '-o', str(base_ctor_object)), check=True)
+
 bindings, bindings_object = generate_bindings()
-write_archive([item['object'] for item in SOURCES] + [bindings_object])
+write_archive([item['object'] for item in SOURCES] + [bindings_object, stub_object, base_ctor_object])
 
 block_symbols = archive_symbols(ARCHIVE)
 for other in (CORE_ARCHIVE, PROBE_ARCHIVE):
@@ -654,7 +758,7 @@ report = {
         'path': str(ARCHIVE),
         'sha256': sha256(ARCHIVE),
         'objects': [item['object'].name for item in SOURCES] +
-                   [bindings_object.name],
+                   [bindings_object.name, stub_object.name],
     },
     'qualification': qualification,
     'runtime_qualified': False,

@@ -158,7 +158,9 @@ def symbol_names(path):
                             text=True, check=True).stdout
     for line in output.splitlines():
         parts = line.split()
-        if len(parts) == 3:
+        # Absolute symbols are synthetic binding labels (original-bindings.S)
+        # and can share an address with a real definition; prefer sections.
+        if len(parts) == 3 and parts[1] not in ('A', 'a'):
             names.setdefault(int(parts[0], 16), parts[2])
     return names
 

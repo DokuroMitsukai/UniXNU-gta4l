@@ -1015,6 +1015,20 @@ gta4l_himax_poll_thread(void *parameter, wait_result_t result)
 			gta4l_himax_notify();
 		}
 		gta4l_himax.poll_count++;
+		if ((gta4l_himax.poll_count % 625u) == 0u) {
+			IOLog("GTA4L-HIMAX: poll=%u ev=%u dn=%u up=%u "
+			    "ln=%u/%u/%u hid=%u/%u/%d/%d\n",
+			    (unsigned int)gta4l_himax.poll_count,
+			    (unsigned int)gta4l_himax.event_count,
+			    (unsigned int)gta4l_himax.down_count,
+			    (unsigned int)gta4l_himax.up_count,
+			    (unsigned int)gta4l_himax.last_count,
+			    (unsigned int)gta4l_himax.last_x,
+			    (unsigned int)gta4l_himax.last_y,
+			    (unsigned int)gta4l_himax.hid_requested,
+			    (unsigned int)gta4l_himax.hid_reports,
+			    gta4l_hid_state[0], gta4l_hid_state[7]);
+		}
 		IOSleep(GTA4L_TOUCH_POLL_MS);
 	}
 	thread_terminate(current_thread());
@@ -1149,6 +1163,13 @@ gta4l_himax_thread(void *parameter, wait_result_t result)
 	 * returns. Wait long enough that a hung probe can never block it. */
 	IOSleep(60000u);
 	gta4l_himax_run();
+	IOLog("GTA4L-HIMAX: exit st=%u err=%d id=%02x%02x%02x%02x "
+	    "hid=%d/%d/%u\n",
+	    (unsigned int)gta4l_himax.stage, (int)gta4l_himax.error,
+	    (unsigned int)gta4l_himax.id[0], (unsigned int)gta4l_himax.id[1],
+	    (unsigned int)gta4l_himax.id[2], (unsigned int)gta4l_himax.id[3],
+	    gta4l_hid_state[0], gta4l_hid_state[7],
+	    (unsigned int)gta4l_hid_driver);
 	thread_terminate(current_thread());
 }
 

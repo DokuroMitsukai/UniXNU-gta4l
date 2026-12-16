@@ -78,11 +78,11 @@ commit that file.
 
 ## 2. Sources and the IPSW
 
-Check out `gta4lunix/UniXNU` at `5bf5fe8d955a75e0d7720bfcff1c10270671d1c6` and
-`gta4lunix/Mu-Silicium` at `4a6084d995c1f60f371ba621d592d864eb737b8a`. These
-are the revisions `.github/workflows/package.yml` pins, and they were the tips
-of both `main` branches when this was written. A build from other revisions
-is not the documented one; record them with its results.
+Check out `gta4lunix/UniXNU` at branch `ipados-18.7.12`
+(`a1ccf85bc1560d3da395c144e4109ca0bffdba4c`) and `gta4lunix/Mu-Silicium` at
+`4a6084d995c1f60f371ba621d592d864eb737b8a` (or the current `gta4lunix`
+firmware build). The UniXNU branch builds both the 17.7.11 and 18.7.12
+profiles; record the revisions with every result.
 
 ```sh
 cd UniXNU
@@ -126,6 +126,54 @@ On Linux the disk images are read with UniXNU `scripts/unixnu/udif.py` and
 raw images, not AEA, so no macOS `aea` step is involved. The final output is
 `$OUT/userdata/userdata-root.img` (the SHNGROOT layout described in
 [flashing.md](flashing.md)).
+
+## 2a. Building both OS profiles
+
+`gta4lunix/UniXNU` branch `ipados-18.7.12` builds both profiles. Always pass
+`--os` to `defconfig`, `tree`, `build` and `bootimg`: without it `unixnu`
+writes the default 17.7.11 configuration. Each profile has its own output
+directory and its own storage-ABI audit and policy inputs.
+
+The device repository link
+`.cache/firmware/kernelcache.macho/kernelcache.release.ipad7.decompressed`
+must point at the profile kernelcache: `UniXNU/out/ipsw/21H461/kernelcache.decompressed`
+for 17.7.11 and `UniXNU/out/ipsw/22H390/kernelcache.decompressed` for 18.7.12.
+The PMGR bridge and the AMFI/PMGR contract audit select their 21H461/22H390
+constants from the selected profile.
+
+17.7.11 (`ipados-17.7.11-21H461`, `gta4l_defconfig`):
+
+```sh
+./unixnu defconfig gta4l_defconfig --os ipados-17.7.11-21H461 -D ../UniXNU-gta4l
+./unixnu tree --os ipados-17.7.11-21H461 -D ../UniXNU-gta4l
+GTA4L_STORAGE_ABI_DIR=../UniXNU-gta4l/out/gta4l/storage-abi \
+GTA4L_POLICY_DIR=../UniXNU-gta4l/out/gta4l/s5-policies \
+  ./unixnu build kernel --os ipados-17.7.11-21H461 -D ../UniXNU-gta4l
+```
+
+18.7.12 (`ipados-18.7.12-22H390`, `gta4l_18_defconfig`; after the kernel
+build, patch a copy with `scripts/patch-amfi-ce-stack.py` and pass that copy
+to `build payload`):
+
+```sh
+./unixnu defconfig gta4l_18_defconfig --os ipados-18.7.12-22H390 -D ../UniXNU-gta4l
+./unixnu tree --os ipados-18.7.12-22H390 -D ../UniXNU-gta4l
+GTA4L_STORAGE_ABI_DIR=../UniXNU-gta4l/out/gta4l/storage-abi-18 \
+GTA4L_POLICY_DIR=../UniXNU-gta4l/out/gta4l/s5-policies-18 \
+  ./unixnu build kernel --os ipados-18.7.12-22H390 -D ../UniXNU-gta4l
+```
+
+The 18.7.12 payload args enable the Apple boot splash (`gta4l-boot-logo=1`
+with `serial=0`, no `-v` and `entry_probe_no_bars = true`); 17.7.11 remains
+opt-in. Generate the ignored logo header with
+`scripts/generate-gta4l-boot-logo.py apple.svg
+../UniXNU/package/UniXNUPkg/Include/Gta4lBootLogoData.h`
+(see [boot-splash.md](boot-splash.md)) and export
+`GTA4L_BOOT_SPLASH_DIR="$PWD/package/UniXNUPkg/Include"` for the kernel
+build. Both the firmware package build and the kernel archive read that
+header; without it the splash compiles to a stub and normal boot is
+unchanged. The 17.7.11 and 18.7.12 kernel archives and defconfigs remain
+distinct.
 
 ## 3. Board inputs
 

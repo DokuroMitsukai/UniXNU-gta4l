@@ -14,6 +14,9 @@
 #include <IOKit/IOTimerEventSource.h>
 #include <libkern/c++/OSString.h>
 #include <libkern/c++/OSIterator.h>
+#include <libkern/c++/OSArray.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSNumber.h>
 #include <pexpert/pexpert.h>
 #if __has_feature(ptrauth_calls)
 #include <ptrauth.h>

@@ -3495,6 +3495,9 @@ def check_log_window_source():
     assert 'PE_parse_boot_argn("gta4l-deadline"' in adapter and \
         'GTA4L_LOG_INTERVAL_MS 1000u' in adapter, \
         'the writer must tick once a second and report the deadline'
+    assert 'PE_parse_boot_argn("gta4l-emmc-trace", &value' in adapter and \
+        'GTA4L-EMMC TRACE:' in adapter, \
+        'the opt-in boot trace must stay behind gta4l-emmc-trace'
     assert 'of=/tmp/gta4l-log.bin' in pull and \
         'of=/dev/block' not in pull, \
         'the pull script must never write a block device'

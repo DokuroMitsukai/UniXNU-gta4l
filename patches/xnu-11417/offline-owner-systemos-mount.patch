@@ -52,7 +52,7 @@ index 240bbf6..8b5fb42 100644
 +native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
 +{
 +#ifndef XNU_OWNER_CACHE_VOLUME_UUID
-+#define XNU_OWNER_CACHE_VOLUME_UUID "8846FE78-2910-4297-AF97-D59BB6F8FC16"
++#define XNU_OWNER_CACHE_VOLUME_UUID "55F02AD5-9B13-4A7D-A9F0-0E2A4F898E2E"
 +#endif
 +	const char *volume = XNU_OWNER_CACHE_VOLUME_UUID;
 +#if defined(XNU_OWNER_UNION_SYSTEMOS) && XNU_OWNER_UNION_SYSTEMOS
@@ -159,7 +159,7 @@ index 240bbf6..8b5fb42 100644
 +	if (!root_recheck) error = EAUTH;
 +#if defined(XNU_OWNER_BOOT_MANIFEST) && XNU_OWNER_BOOT_MANIFEST
 +	if (!error && cache_authorized && root_recheck &&
-+	    !native_owner_publish_boot_manifest(root_device, "04769D26-2CA0-4825-B443-E2E5F88300F2",
++	    !native_owner_publish_boot_manifest(root_device, "C14D385C-1CEA-4BB7-A6CB-67A37F310C92",
 +	        selected, volume)) error = EAUTH;
 +#endif
 +#if defined(XNU_OWNER_CACHE_STARTUP) && XNU_OWNER_CACHE_STARTUP

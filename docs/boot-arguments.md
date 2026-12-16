@@ -32,7 +32,7 @@ with another `--diagnostic` never inherits the store.
 | `gta4l-emmc-dma=1` | eMMC block | Use 32-bit ADMA2 for bulk reads and 4 KiB page-slot writes |
 | `gta4l-emmc-root=1` | eMMC block | Mount the verified OS window as root |
 | `gta4l-emmc-ddr52=2` | eMMC block | Switch to DDR52 at 100 MHz and keep it; `1` is the bounded test with revert |
-| `gta4l-data-persist=3` | RamBlock | Resume the existing fixed 6 GiB Data store; omit it and Data stays volatile (default `0`) |
+| `gta4l-data-persist=3` | RamBlock | Resume the existing persistent Data store (the board profiles pass `3` for both 17 and 18); the driver default when omitted is `0` (volatile) |
 | `gta4l-data-canary=2` | board | Read and check the 4 KiB APFS canary after the Data mount |
 | `gta4l-store-verify=0` | board | Skip the per-slot readback; `1` compares every page slot before its record commit |
 | `gta4l-touch=1` | Himax touch | Start the touch probe in a kernel thread |
@@ -46,11 +46,27 @@ with another `--diagnostic` never inherits the store.
 The volatile T3a image in `docs/building.md` section 6 adds `gta4l-sample=450`
 and omits the eMMC/store block above.
 
+## iPadOS 18.7.12 (`22H390`) command line
+
+The 18 payload takes its list from
+`[os_overrides."ipados-18.7.12-22H390".payload]` in `board.toml`. It keeps
+`gta4l-cpufreq=1` and prints `gta4l cpufreq: d0/mhz d1/mhz now=mhz` after
+`bsd_autoconf`; carries `gta4l-backlight=1` and `gta4l-panel-power=1` now
+that the backlight service (`libGta4lBacklight.a`) and the
+`setPowerStateRequest()` panel sleep/wake hook are wired (Step B4); restores
+`-no_corpses`; and keeps `staged-apps=1`. The explicit
+`gta4l-emmc-runcache=0` argument was dropped from the 18 list because the
+driver default is off (the 17 list keeps it). The 18 profile defaults to
+`gta4l-data-persist=3` (the exact-max 5.34 GiB store on SM-T505N); the
+opt-in `gta4l-emmc-trace=SECONDS` diagnostic is not in the list and is passed
+only for a trace boot. The list is 970 bytes (982 bytes with
+`--kernel-arg gta4l-log=1`), under the 1,000-byte command-line cap.
+
 ## Persistence modes
 
 | Argument | Effect |
 | --- | --- |
-| `gta4l-data-persist=0` (default) | Volatile Data from the packed seed; no store access |
+| `gta4l-data-persist=0` | Volatile Data from the packed seed; no store access (driver default when omitted; the board profiles pass `3`) |
 | `gta4l-data-persist=1` | Open the fixed Data store read-only for a survey |
 | `gta4l-data-persist=2` | Explicitly initialize a fully zero 4 KiB store header, then open for writes; hardware-qualified for the 1 GiB extent |
 | `gta4l-data-persist=3` | Resume an existing store with a matching header; hardware-qualified for the 1 GiB extent |
@@ -72,6 +88,7 @@ and omits the eMMC/store block above.
 | `gta4l-store-verify=1` | Read every 4 KiB CMD23+CMD25 page slot back and compare it before its record commit; a mismatch latches all writes closed |
 | `gta4l-emmc-scratch=1` | Retired. The legacy scratch LBA lies inside the 6 GiB store; the argument is logged and ignored |
 | `gta4l-log=1` | Keep the full `msgbuf` (`dmesg`) in a raw 16 MiB window at the end of `userdata` and flush it every second. Off by default; see [storage.md](storage.md) |
+| `gta4l-emmc-trace=SECONDS` | With `gta4l-log=1`, log one cumulative `GTA4L-EMMC TRACE:` line (root-window reads, Data store reads/writes, CMD24, gate and lock waits) every `SECONDS` (1–60) for the first 300 s. Temporary boot-time diagnostic |
 | `gta4l-emmc-gpt=1` | With `gta4l-emmc-windows=1`: stop after reading the verified GPT and panic with `GTA4L-EMMC GPT: userdata=<first>+<blocks> valid=<0|1> st=<step>`. Needs the disk, not an installed `userdata` image |[storage.md](storage.md#log-window) |
 | `gta4l-emmc-gpt-line=1` | With `gta4l-emmc-block=3 gta4l-emmc-windows=1`: discover `userdata` from the verified GPT, then leave the windows path without a panic. The Novatek panic line carries `gpt=<first>+<blocks> v=<0|1>`, so one boot reports both diagnostics |
 | `gta4l-touch-nt=1` | Bring up the Novatek NT36523, identify it and panic with `gta4l nt: st=... id=... match=... parts=... fw=... frame=...`; then downloads, boots the selected panel image and reads one frame. Diagnostic only; see [touch.md](touch.md#novatek-nt36523-first-stage) |

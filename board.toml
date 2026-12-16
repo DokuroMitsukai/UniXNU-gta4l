@@ -28,6 +28,7 @@ archives = [
   "component:ArmCpu",
   "component:SoftwareAES",
   "build-software-aes-bindings.py",
+  "component:RamBlock",
   "build-mockfs-fixture.py",
   "build-libpthread-kernel.py",
   "build-platform-power.py",
@@ -300,10 +301,85 @@ boot_partition_bytes = 100663296
 "ipados-17.7.11-21H461" = "gta4l_defconfig"
 "ipados-18.7.12-22H390" = "gta4l_18_defconfig"
 
-# Phase 1 (18.7.12): the XNU core and the shared archives only. The board
-# archives stay out until the 22H390 ABI re-qualification in Phase 2.
+# 22H390 parity pass: the 17 owner userspace path and CPU services are in;
+# the ABI-bound archives stay out until their 22H390 bindings are measured.
+[os_overrides."ipados-18.7.12-22H390".payload]
+kernel_args = [
+  "disable-watchdogd=1",
+  "disable-jobs=com.apple.locationd,com.apple.identityservicesd",
+  "sheng-pmgr=2",
+  "serial=0",
+  "offline-key-events=1",
+  "aks=1",
+  "armcpu-timer-intid=19",
+  "sheng-smp=1",
+  "cpus=8",
+  "armcpu-self-ipi=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-spi-ipi-base=536",
+  "gta4l-cpufreq=1",
+  "gta4l-emmc-ddr52=2",
+  "gta4l-emmc-block=3",
+  "gta4l-emmc-windows=1",
+  "gta4l-emmc-verify=1",
+  "gta4l-emmc-dma=1",
+  "gta4l-emmc-root=1",
+  "gta4l-data-persist=3",
+  "gta4l-backlight=1",
+  "gta4l-panel-power=1",
+  "staged-apps=1",
+  "gta4l-touch=1",
+  "gta4l-touch-spimode=3",
+  "gta4l-touch-hid=1",
+  "gta4l-touch-poll=1",
+  "gta4l-touch-reset=1",
+  "sheng-touch-hid=1",
+  "dk=0",
+  "debug=0x14e",
+  "keepsym=1",
+  "fb-base=0x5c000000",
+  "fb-width=1200",
+  "fb-height=2000",
+  "fb-stride=4800",
+  "panel-rot=270",
+  "gta4l-legacy-display=1",
+  "offline-mobile-graphics-load=1",
+  "offline-legacy-register=1",
+  "offline-legacy-phase=4",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=1",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-cpu-present=1",
+  "sheng-vsync=60",
+  "sheng-vsync-fixed=1",
+  "gta4l-buttons-hid=1",
+  "gta4l-boot-logo=1",
+  "-no_corpses",
+]
+# The 17 dyld fixups are 21H461 bytes; the 18 cache is not patched.
+text_fixups = []
+# The probe rebases by entry PC and finds the 22H390 SCTLR sequence; the
+# panic screen draws through the kernel vinfo and uses the larger zero cave
+# after the entry padding.
+panic_screen = true
+entry_probe_panic_cave = "0xfffffff0074ba04c"
+entry_probe_no_bars = true
+
+[os_overrides."ipados-18.7.12-22H390".userdata]
+# Signed 22H390 window policies (owner key; anchor 24375cde...).
+objects = [
+  { name = "OS.vroot", path = "out/gta4l/s5-policies-18/objects/OS.vroot" },
+  { name = "SystemOS.vroot", path = "out/gta4l/s5-policies-18/objects/SystemOS.vroot" },
+]
+
+[os_overrides."ipados-18.7.12-22H390".payload.adt]
+# 22H390 OS volume on the rebuilt userdata; the board-wide value is the 17.7.11 volume.
+root_match_volume_uuid = "C14D385C-1CEA-4BB7-A6CB-67A37F310C92"
+
 [os_overrides."ipados-18.7.12-22H390".components]
-include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "QcomGeniSpi"]
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "AppleKeyStoreState", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "QcomGeniSpi"]
 
 [os_overrides."ipados-18.7.12-22H390".kernel]
 patch_series = ["device:patches/xnu/series-18-core"]
@@ -314,8 +390,22 @@ archives = [
   "component:ArmCpu",
   "component:SoftwareAES",
   "build-software-aes-bindings.py",
+  "component:RamBlock",
+  "build-platform-power.py",
+  "build-gta4l-sdhci-snapshot.py",
+  "build-gta4l-handoff-audit.py",
+  "build-gta4l-backlight.py",
+  "build-gta4l-emmc-probe.py",
+  "build-gta4l-emmc-block.py",
   "build-mockfs-fixture.py",
   "build-libpthread-kernel.py",
+  "build-gta4l-himax-touch.py",
+  "build-gta4l-novatek.py",
+  "build-gta4l-boot-splash.py",
+  "build-gta4l-hid-input.py",
+  "build-gta4l-legacy-display-22H390.py",
+  "build-gta4l-key-store.py",
+  "component:AppleKeyStoreState",
 ]
 
 # S5z34: the Tab A7 has no mechanical Home button, so the ADT declares the

@@ -10,7 +10,7 @@ CONFIG_XNU_ARMCPU=y
 CONFIG_XNU_NATIVE_ARCH_TIMER=y
 # SM6115 uses Cortex-A73/A53 (ARMv8.0), which do not implement PAN.
 CONFIG_XNU_NATIVE_PAN=n
-CONFIG_XNU_DT_PANIC_REGION=y
+CONFIG_XNU_DT_PANIC_REGION=n
 CONFIG_XNU_SOURCE_CORECRYPTO14=y
 CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
 CONFIG_XNU_SOURCE_PTHREAD=y
@@ -18,4 +18,23 @@ CONFIG_XNU_TRUST_CACHE_RUNTIME=y
 CONFIG_XNU_SOURCE_MOCKFS=y
 CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
 CONFIG_XNU_NATIVE_AES=y
-CONFIG_XNU_NATIVE_RAM_BLOCK=n
+CONFIG_XNU_NATIVE_GTA4L_EMMC_BLOCK=y
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/gta4l-boot-splash/libGta4lBootSplash.a -Wl,-force_load,{tree}/build/gta4l-sdhci-snapshot/libGta4lSdhciSnapshot.a -Wl,-force_load,{tree}/build/gta4l-handoff-audit/libGta4lHandoffAudit.a -Wl,-force_load,{tree}/build/gta4l-backlight/libGta4lBacklight.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcCore.a -Wl,-force_load,{tree}/build/gta4l-emmc-probe/libGta4lEmmcProbe.a -Wl,-force_load,{tree}/build/gta4l-emmc-block/libGta4lEmmcBlock.a -Wl,-force_load,{tree}/build/gta4l-legacy-display-22/libGta4lLegacyDisplay22.a -Wl,-force_load,{tree}/build/gta4l-key-store/libGta4lKeyStore.a -Wl,-force_load,{tree}/build/gta4l-himax-touch/libGta4lHimaxTouch.a -Wl,-force_load,{tree}/build/gta4l-hid-input/libGta4lHidInput.a -Wl,-force_load,{tree}/build/gta4l-novatek/libGta4lNovatekTouch.a"
+# RamBlock carries the only kernel-visible log path (gta4l-log) and the Data
+# provider; the store itself stays opt-in through the gta4l-data-persist arg.
+CONFIG_XNU_NATIVE_RAM_BLOCK=y
+CONFIG_XNU_SHENG_PMGR=y
+# Phase 3: the owner-root decision for the 22H390 OS/SystemOS windows.
+CONFIG_XNU_OWNER_ROOT_AUDIT=y
+CONFIG_XNU_OWNER_ROOT_TRUST=y
+CONFIG_XNU_VERIFIED_BLOCK_PROVIDER="gta4l-emmc"
+CONFIG_XNU_VERIFIED_ROOT_PROBE=y
+# Same owner userspace path as the 17 profile: SystemOS union, boot manifest
+# and a writable Data volume from the 22H390 seed.
+CONFIG_XNU_OWNER_CACHE_MOUNT=y
+CONFIG_XNU_OWNER_CACHE_STARTUP=y
+CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
+CONFIG_XNU_OWNER_CACHE_CARRIER=n
+CONFIG_XNU_OWNER_BOOT_MANIFEST=y
+CONFIG_XNU_OWNER_DATA_MOUNT=y
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="11564716-D2C0-4EE6-AF18-B4D5F2B68DA5"

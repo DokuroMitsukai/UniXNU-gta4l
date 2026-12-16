@@ -347,6 +347,13 @@ nt_irq_take(void)
 	return 1;
 }
 
+static void
+nt_delay_us(void *ctx, unsigned int microseconds)
+{
+	(void)ctx;
+	IODelay(microseconds);
+}
+
 static int
 nt_spi_init(void)
 {
@@ -355,7 +362,7 @@ nt_spi_init(void)
 	nt_spi.se.ctx = NULL;
 	nt_spi.se.rd = nt_geni_read;
 	nt_spi.se.wr = nt_geni_write;
-	nt_spi.se.delay_us = IODelay;
+	nt_spi.se.delay_us = nt_delay_us;
 	nt_spi.wrapper.ctx = NULL;
 	nt_spi.wrapper.rd = nt_wrap_read;
 	nt_spi.wrapper.wr = NULL;

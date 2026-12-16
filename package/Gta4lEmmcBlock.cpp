@@ -70,8 +70,15 @@ extern "C" const struct vr_crypto vr_xnu_crypto;
 #define GTA4L_VERIFY_TABLE_BYTES(index) \
 	(gta4l_test.verify_table_bytes[(index)])
 #else
+#ifndef GTA4L_EMMC_BLOCK_VERIFY_OS_IMAGE_BYTES
+#define GTA4L_EMMC_BLOCK_VERIFY_OS_IMAGE_BYTES 6077580800ull
+#endif
+#ifndef GTA4L_EMMC_BLOCK_VERIFY_SYSTEMOS_IMAGE_BYTES
+#define GTA4L_EMMC_BLOCK_VERIFY_SYSTEMOS_IMAGE_BYTES 3303014400ull
+#endif
 #define GTA4L_VERIFY_IMAGE_BYTES(index) \
-	(((index) == 0u) ? 6077580800ull : 3303014400ull)
+	(((index) == 0u) ? GTA4L_EMMC_BLOCK_VERIFY_OS_IMAGE_BYTES : \
+	GTA4L_EMMC_BLOCK_VERIFY_SYSTEMOS_IMAGE_BYTES)
 #define GTA4L_VERIFY_TABLE_BYTES(index) \
 	(((index) == 0u) ? GTA4L_EMMC_BLOCK_VERIFY_OS_TABLE_BYTES : \
 	GTA4L_EMMC_BLOCK_VERIFY_SYSTEMOS_TABLE_BYTES)
@@ -164,8 +171,16 @@ static uint32_t g_stats_deadline_s, g_stats_interval_s;
 static uint32_t g_stats_q1 __attribute__((unused));
 static uint32_t g_stats_started __attribute__((unused));
 static uint32_t g_stats_armed __attribute__((unused));
+/* Temporary boot trace (gta4l-emmc-trace=SECONDS, first 300 s) so the quiet
+ * launchd window can be attributed to root reads or Data store writes. */
+static uint32_t g_emmc_trace_interval_s __attribute__((unused));
 
 extern "C" {
+#if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
+/* RamBlock's persist overlay reads this diagnostic cut mode. Weak so the 17
+ * series' canary global stays the strong definition; the 18 series has none. */
+__attribute__((weak)) volatile uint32_t gta4l_store_cut_mode;
+#endif
 extern volatile uint64_t native_ram_block_reads;
 extern volatile uint64_t native_ram_block_writes;
 extern volatile uint64_t native_ram_block_read_bytes;
@@ -350,6 +365,56 @@ gta4l_stats_sample(uint32_t seconds)
 	line->writer_queue_max = __atomic_load_n(
 	    &native_ram_block_writer_queue_max, __ATOMIC_RELAXED);
 	line->open_us = __atomic_load_n(&g_stats_open_us, __ATOMIC_RELAXED);
+}
+
+static void __attribute__((unused))
+gta4l_emmc_trace_print(void)
+{
+	const struct gta4l_window_activity *os = &gta4l_window_activity[0];
+	const struct gta4l_window_activity *sys = &gta4l_window_activity[1];
+
+	IOLog("GTA4L-EMMC TRACE: rr=%llu rw=%llu rb=%llu wb=%llu "
+	    "sr=%llu sb=%llu sw=%llu swb=%llu c24=%llu cmx=%llu "
+	    "gw=%llu gh=%llu gmx=%llu lw=%llu lh=%llu lmx=%llu "
+	    "o_r=%llu o_b=%llu o_v=%llu s_r=%llu s_b=%llu s_v=%llu\n",
+	    (unsigned long long)__atomic_load_n(&native_ram_block_reads,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&native_ram_block_writes,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&native_ram_block_read_bytes,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&native_ram_block_write_bytes,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&g_stats_sr_calls,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&g_stats_sr_blocks,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&g_stats_sw_calls,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&g_stats_sw_blocks,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&g_stats_c24_count,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&g_stats_c24_max_us,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&g_stats_gate_wait_us,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&g_stats_gate_hold_us,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&g_stats_gate_hold_max_us,
+	    __ATOMIC_RELAXED),
+	    (unsigned long long)(__atomic_load_n(&native_ram_block_lock_wait_ns,
+	    __ATOMIC_RELAXED) / 1000u),
+	    (unsigned long long)(__atomic_load_n(&native_ram_block_lock_hold_ns,
+	    __ATOMIC_RELAXED) / 1000u),
+	    (unsigned long long)(__atomic_load_n(&native_ram_block_lock_hold_max_ns,
+	    __ATOMIC_RELAXED) / 1000u),
+	    (unsigned long long)__atomic_load_n(&os->reads, __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&os->blocks, __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&os->verify, __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&sys->reads, __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&sys->blocks, __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&sys->verify, __ATOMIC_RELAXED));
 }
 
 static void gta4l_stats_freeze(void);
@@ -13158,6 +13223,11 @@ Gta4lEmmcBlock::logStopNow(void)
 	(void)gta4l_log_owner;
 }
 
+extern "C" void
+gta4l_log_flush_now(void)
+{
+}
+
 #else
 /* The board's persistent Data store: one bounded window inside userdata,
  * owned by the RamBlock overlay and opened only by gta4l-data-persist.
@@ -14269,6 +14339,11 @@ Gta4lEmmcBlock::logStart(void)
 	if (PE_parse_boot_argn("gta4l-deadline", &value, sizeof(value))) {
 		logDeadline = value;
 	}
+	value = 0u;
+	if (PE_parse_boot_argn("gta4l-emmc-trace", &value, sizeof(value)) &&
+	    (value >= 1u) && (value <= 60u)) {
+		g_emmc_trace_interval_s = value;
+	}
 	if ((gate == nullptr) || !online || (capacityBlocks == 0u)) {
 		IOLog("GTA4L-LOG: no driver\n");
 		return 0;
@@ -14417,16 +14492,30 @@ Gta4lEmmcBlock::logStopNow(void)
 	}
 }
 
+extern "C" void
+gta4l_log_flush_now(void)
+{
+	if (gta4l_log_owner != nullptr) {
+		gta4l_log_owner->logFlushNow(true);
+	}
+}
+
 void
 Gta4lEmmcBlock::logEntry(void *context, wait_result_t waitResult)
 {
 	Gta4lEmmcBlock *self = static_cast<Gta4lEmmcBlock *>(context);
+	uint32_t ticks = 0u;
 
 	(void)waitResult;
 	while ((self != nullptr) && self->logArmed) {
 		IOSleep(GTA4L_LOG_INTERVAL_MS);
 		if (!self->logArmed) {
 			break;
+		}
+		ticks++;
+		if ((g_emmc_trace_interval_s != 0u) && (ticks <= 300u) &&
+		    ((ticks % g_emmc_trace_interval_s) == 0u)) {
+			gta4l_emmc_trace_print();
 		}
 		self->logFlushNow(true);
 	}

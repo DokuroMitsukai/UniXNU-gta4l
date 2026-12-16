@@ -18,7 +18,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 index 4dcc0bf..5f55a50 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8977,6 +8977,138 @@ gta4l_deadline_fire(thread_call_param_t p0 __unused,
+@@ -8977,6 +8977,142 @@ gta4l_deadline_fire(thread_call_param_t p0 __unused,
  }
  #endif
  
@@ -152,6 +152,10 @@ index 4dcc0bf..5f55a50 100644
 +		gta4l_cpufreq_index[d] = index;
 +	}
 +	gta4l_cpufreq_now_mhz = gta4l_clock_mhz();
++	printf("gta4l cpufreq: %d/%u %d/%u now=%u\n",
++	    gta4l_cpufreq_index[0], gta4l_cpufreq_vote_mhz[0],
++	    gta4l_cpufreq_index[1], gta4l_cpufreq_vote_mhz[1],
++	    gta4l_cpufreq_now_mhz);
 +}
 +
  static int
