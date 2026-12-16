@@ -2,7 +2,7 @@
 
 Dated snapshot: 2026-12-16 (updated from 2026-12-11 against `UniXNU-gta4l` `ipados-18.7.12` `4e13019`, `UniXNU` `gta4l-sync-20261121` `01df4d6`, and Mu-Silicium `gta4l` branch `6ae0956d`).  
 Companion audit: [docs/ipados-18.7.12-ipad7-11-audit.md](ipados-18.7.12-ipad7-11-audit.md).  
-Status: **Device bring-up active on SM-T505N (gen 54 complete; `boot-18-appsbind.img` flashed and pending owner boot).** SM-T505N boots `22H390` to Lock/Home Screen with `iPad7,11` (`J171AP`) identity, 1200x2000 Legacy display, Himax touch (vendor firmware), and PM6125 buttons. **Top blocker:** the gen 54 staged-apps copy filled the 1 GiB volatile Data seed (ENOSPC from 432.54 s); the new candidate bind-mounts the OS staged apps read-only, adds `-no_corpses` and `gta4l cpufreq:` logging, and drops the inert backlight/panel-power args. Boot time remains ~6 min volatile; see [Section 4](#4-boot-time-regression-audit--recovery-plan-320--540).
+Status: **Device bring-up active on SM-T505N (gen 56 complete; `boot-18-appsbind.img` booted; owner paused staged-apps work).** SM-T505N boots `22H390` to Lock/Home Screen with `iPad7,11` (`J171AP`) identity, 1200x2000 Legacy display, Himax touch (vendor firmware), and PM6125 buttons. Gen 56 confirms `gta4l cpufreq` and `-no_corpses` with no ENOSPC, but the read-only staged-apps bindfs mount did not make the apps visible and the `SpringBoard[27]` `SIGABRT` at 337.3 s still delays the first frame to 357.5 s (`5:40`). App visibility work is paused; see [Section 4](#4-boot-time-regression-audit--recovery-plan-320--540).
 
 Evidence tags follow [docs/ipados-18.7.12-ipad7-11-audit.md](ipados-18.7.12-ipad7-11-audit.md): `[S]` repository/firmware fact, `[C]` conditional inference, `[H]` hardware-observed measurement, `[U]` unresolved without an additional build/hardware test.
 
@@ -13,9 +13,9 @@ Evidence tags follow [docs/ipados-18.7.12-ipad7-11-audit.md](ipados-18.7.12-ipad
 | State | Subsystems & Evidence |
 | --- | --- |
 | **Done & SM-T505N-verified (`[H]`)** | `xnu-11417.140.69.706.66` core + AMFI 4 KiB stack-guard (`ce-stack-remaining.patch` + `patch-amfi-ce-stack.py`); `ApplePMGR` bridge (`build-platform-power.py`); eMMC VerifiedRoot (`OS.vroot` 51 MiB + `SystemOS.vroot` 30 MiB) + `gta4l-log=1`; `SoftwareAES` (`NATIVE_AES_DARWIN26=1` + `native-aes-original-bindings-22H390.S`) + `AppleKeyStoreState` (`probe 3/0/0/0/0/0`); `CONFIG_VNODES=10240`; `sheng-watchdog-policy.patch`; 8-core SMP (`cpu_start() cpu: 0..7`); repaired 1 GiB volatile Data seed with Skip-Setup + SpringBoard sleep-off keys; full `iPad7,11` (`J171AP`) ADT; **Legacy Display** (`libGta4lLegacyDisplay22.a`: 368-slot `IOMobileFramebufferLegacy`, WC scanout, Copyback cache, 60 Hz vsync, slot 332 `isDisplayPowered` override); **Touch** (`libGta4lHimaxTouch.a` + `libGta4lHidInput.a` + `scripts/gta4l_hid_abi_22H390.py`, vendor firmware); **Buttons** (`libGta4lHandoffAudit.a` started via `Gta4lHidProbe.cpp:57`). |
-| **Flashed, pending owner boot (`[S]`)** | `boot-18-appsbind.img` (`11e46b88…`, 85,696,512 B): read-only bindfs mount of OS `/private/var/staged_system_apps` with `501:501` ownership replaces the 637.2 MiB Data copy; adds `-no_corpses`, `gta4l cpufreq:` print, removes `diagnoseHid`/first-touch logs; drops inert `gta4l-backlight=1`/`gta4l-panel-power=1`. BOOT-only write readback verified, userdata untouched. |
+| **Booted gen 56, apps paused (`[S]`/`[U]`)** | `boot-18-appsbind.img` (`11e46b88…`, 85,696,512 B) booted: `gta4l cpufreq: 7/2995 8/2995 now=1759`, `-no_corpses` active, zero ENOSPC. The read-only bindfs mount did not surface `/private/var/staged_system_apps` (`SpringBoard[27]` still aborts at 337.3 s with the same 27-frame exception stack); BOOT remains on this image in TWRP. |
 | **Unwired, args removed (`[S]`)** | **Backlight** (`gta4l-backlight=1` is inert: `_gta4l_backlight_start` is a `ret` stub; `build-gta4l-backlight.py` and `libGta4lBacklight.a` are not linked in `configs/gta4l_18_defconfig`). **Panel Power** (`gta4l-panel-power=1` has no DSI sleep/wake hook on `setPowerStateRequest()`). Both args were dropped from the 18 command line until Step B4. |
-| **Not started / open (`[S]`/`[U]`)** | Verify gen 55 (bind-mounted apps, no ENOSPC, `SpringBoard[27]` no abort, `gta4l cpufreq:` result); cleanup of remaining bring-up diagnostics (`Gta4lLegacyDisplay22.cpp` user-client interposer + `IOLog`s, report-2 button `IOHIDEventDriver` warnings, `Gta4lHimaxTouch.c` 5 s `poll=` logs); `bcm2837-machine-config.patch` debug options and Tier A/B perf patches; persistent Data store (`<= 5.38 GiB` max, `4 GiB` `--auto` / `5 GiB` custom); SM-T500 (`gta4lwifi`, Novatek) hardware validation; optional `feature/apple-boot-splash`. |
+| **Not started / open (`[S]`/`[U]`)** | Staged-apps visibility (paused by owner after gen 56; next diagnosis would log the mount stage/error or check `lsd` handling of the bindfs mount); cleanup of remaining bring-up diagnostics (`Gta4lLegacyDisplay22.cpp` user-client interposer + `IOLog`s, report-2 button `IOHIDEventDriver` warnings, `Gta4lHimaxTouch.c` 5 s `poll=` logs); `bcm2837-machine-config.patch` debug options and Tier A/B perf patches; persistent Data store (`<= 5.38 GiB` max, `4 GiB` `--auto` / `5 GiB` custom); SM-T500 (`gta4lwifi`, Novatek) hardware validation; optional `feature/apple-boot-splash`. |
 
 ---
 
@@ -834,6 +834,21 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
      `575bebc5…`, RECOVERY `4a43a8d4…`, EFS `51fa824c…`, sec_efs
      `3a265d58…`, userdata manifest `ed7c121f…` and both `.vroot`s matched;
      staging removed. Not booted; owner boot pending.
+   - **2026-12-16, generation 56 (apps-bind boot):** the owner booted
+     `boot-18-appsbind.img`; generation 56 (slot 0, 398 blocks, 553,342
+     bytes, 0 missing/torn, ending at 393.091 s, no panic). `gta4l cpufreq:
+     7/2995 8/2995 now=1759` printed at 26.947 s; `BSD root` 29.498 s,
+     `load_init_program` 29.564 s (the 637.2 MiB copy is gone),
+     `power request 1` 199.158 s, first swap 357.540 s, first frame
+     357.565 s (`5:57`, owner saw ~`5:40`). No ENOSPC and no memorystatus
+     kills. `-no_corpses` is active (`Process[27] was destined to be corpse.
+     But corpse is disabled by config`) while user frames still print.
+     However `/private/var/staged_system_apps` did not surface: no staged or
+     bindfs line appears, the home screen still shows only Settings, and
+     `SpringBoard[27]` hit the same `EXC_CRASH` `SIGABRT` at 337.258 s with
+     the 27 frames identical to gen 53 modulo the `0x0c180000` slide
+     (`diffs = {-0xc180000}`). Staged-apps work is paused per owner; next
+     step there needs mount-result logging or a lsd/read-only-mount check.
 
 ---
 
@@ -897,7 +912,7 @@ Update the 6 ABI-pinned board builders so target deployment checks (`kernel_targ
 ### 4.4 2026-12-16 Audit Follow-up Status
 
 - **B0/B1 done:** gen 54 recorded above; the `SpringBoard[27]` stack was symbolized to the missing staged-apps exception; `board.toml` dropped the inert backlight/panel-power args, restored `-no_corpses`, and is 954 bytes (966 with `gta4l-log=1`); `gta4l_cpufreq_init()` now prints `gta4l cpufreq: ...`; `NativeHidInput.cpp` lost `diagnoseHid` and the temporary touch logs.
-- **B2 candidate built and flashed (pending owner boot):** `boot-18-appsbind.img` (`11e46b88…`, see bring-up record) bind-mounts `/private/var/staged_system_apps` from the OS volume read-only through bindfs (resolved vnode, original `501:501` ownership) instead of copying 637.2 MiB into Data. Expected: all 36 apps visible, no ENOSPC, no `SpringBoard[27]` abort, volatile Data remains ~1 GiB free, and the log shows the `gta4l cpufreq:` line.
+- **B2 candidate booted (gen 56):** `boot-18-appsbind.img` (`11e46b88…`, see bring-up record) confirmed the `gta4l cpufreq:` line, `-no_corpses`, and no ENOSPC, but the read-only bindfs mount did not surface the staged apps and the identical `SpringBoard[27]` `SIGABRT` remains at 337.3 s. Staged-apps work is paused by owner.
 - **Deferred:** backlight/panel-power wiring (B4); extra DEVELOPMENT options and Tier A ports (B3); persistent Data store (B5, userdata write approval required); remaining display/Himax diagnostics and report-2 warning spam.
 
 ---

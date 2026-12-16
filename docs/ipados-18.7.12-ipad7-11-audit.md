@@ -2,7 +2,7 @@
 
 Dated snapshot: 2026-12-11 (refreshed from 2026-12-09 against `UniXNU-gta4l` `t500/gpt-userdata` `cce8716`, local `UniXNU` `226f822`, upstream `UniXNU/UniXNU` `7b12379`, and Mu-Silicium `gta4l` branch `6ae0956d`).  
 Status (historical audit): **Read-only reference audit** (`ipados-17.7.11-21H461` baseline prior to `18.7.12` implementation).  
-**Status update (2026-12-16):** Historical 2026-12-11 audit findings below are preserved for reference. Live implementation progress through gen 53 on `ipados-18.7.12` (`4e13019`), unwired gaps (`backlight`/`panel-power`), and the `3:20 -> 5:40+` boot-time recovery plan are tracked in [docs/ipados-18.7.12-migration-plan.md](ipados-18.7.12-migration-plan.md).
+**Status update (2026-12-16):** Historical 2026-12-11 audit findings below are preserved for reference. Live implementation progress through gen 56 on `ipados-18.7.12`, unwired gaps (`backlight`/`panel-power`), and the `5:40` boot-time recovery plan (including the `SpringBoard[27]` `SIGABRT`) are tracked in [docs/ipados-18.7.12-migration-plan.md](ipados-18.7.12-migration-plan.md).
 
 Evidence tags used throughout this document:
 
