@@ -67,8 +67,8 @@ the defaults. The kernel logs the effective defaults once as
 The defaults cover display/backlight/panel/logo, touch/HID, the eMMC block
 settings, CPU/power/OS and the button HID service, including
 `gta4l-cpufreq=1`, `gta4l-backlight=1`, `gta4l-panel-power=1`,
-`staged-apps=1`, `gta4l-touch-hid=1`, `sheng-touch-hid=1`, `dk=0`,
-`gta4l-boot-logo=1` and `-no_corpses`; the effective set is the previous 18
+`staged-apps=1`, `gta4l-touch-hid=1`, `sheng-touch-hid=1`, `dk=0` and
+`gta4l-boot-logo=1`; the effective set is the previous 18
 list minus the five dead framebuffer arguments (`fb-base`, `fb-width`,
 `fb-height`, `fb-stride`, `panel-rot`, read by nothing in the kernel or UEFI
 drivers) and is 908 bytes (919 with `gta4l-log=1`), leaving the 1,000-byte
@@ -93,6 +93,7 @@ list and is passed only for a trace boot.
 | Argument | Effect |
 | --- | --- |
 | `gta4l-deadline=SECONDS` | Panic with the compact diagnostic screen after SECONDS. Omit it for normal use |
+| `gta4l-batt-probe=1` | 18.7.12 only: read-only PMI632 charger/QGauge/ADC and USB-handoff probe thread logging `GTA4L-BATT` lines to `gta4l-log` every 30 s for 10 min then every 5 min. Inert unless set |
 | `gta4l-touch-panel=N` | Override the touch panel default |
 | `gta4l-emmc-probe=N`, `gta4l-emmc-partobs`, `-partcmp`, `-partread`, `-deblock`, `-breakup`, `-sweep`, `-consume`, `-width`, `-widthhold`, `-widthpub`, `-speed`, `-bulk`, `-live`, `-vread`, `-slow`, `-mb` | Historical eMMC measurement rungs, kept for regression diagnosis; see [storage.md](storage.md) |
 | `gta4l-sdhci-snapshot`, `gta4l-sdhci-audit`, `gta4l-sdhci-host-init` | SDHCI register snapshot, handoff audit and host-init diagnostics |

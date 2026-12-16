@@ -169,6 +169,8 @@ gates.append(run('pcore-preference', [
     '--tree', str(TREE / '.cache/xnu-work'), '--require']))
 gates.append(run('boot-args-defaults', [
     sys.executable, '-B', 'scripts/test-gta4l-boot-args.py', '--require']))
+gates.append(run('battery-probe', [
+    sys.executable, '-B', 'scripts/test-gta4l-battery-probe.py', '--require']))
 gates.append(run('log-window-self-test', [
     sys.executable, '-B', 'scripts/test-gta4l-log-ring.py']))
 gates.append(run('log-window-kernel', [

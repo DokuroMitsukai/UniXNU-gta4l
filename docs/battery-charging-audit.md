@@ -164,9 +164,10 @@ All caveats from `docs/pmic-audit.md` remain binding: **zero SPMI/PMIC or charge
 ## 7. Staged Remediation & Implementation Roadmap
 
 1. **Rung B0 — Read-Only PMI632 USID `2` SPMI Observer Probe (`gta4l-batt-probe=1`, 18.7.12 first):**
-   - Extend `Gta4lHandoffAudit.c`'s proven observer reader (`gta4l_spmi_read8`) to take an explicit `(usid, offset)` pair that indexes full 12-bit PPIDs already stored in `gta4l_apid_map[4096]`, with a run-once guard on the shared SPMI init.
-   - Add a separate, non-panicking background probe thread (started before the `gta4l-backlight` early-return) logging to `gta4l-log`: every 30 s for 10 minutes then every 5 minutes, PMI632 `revid` (`0x20100`), SMB5 status (`0x21006`/`0x21007`, `0x21210`, `0x21310`, `0x21506`), QGauge status/ADC bytes (`0x24800..`), and SDAM (`0x2b100`), with done/denied/fail per read. Once at start, also log the GCC USB GDSC/branch clock state, QUSB2/DWC3 registers read only when its clock/power-domain gate is on, and SMMU stream `0x120` state (see `usb-and-recovery-reboot-plan.md` U0).
-   - Keep the exact single-store observer invariant verified by `test-gta4l-handoff-audit.py`.
+   - Implemented 2026-12-17 in `package/Gta4lBatteryProbe.c` (`libGta4lBatteryProbe.a`, 18 archives and `gta4l_18_defconfig` only) with its own single-store SPMI observer reader; `Gta4lHandoffAudit.c` is untouched so the 17 kernel stays byte-identical. `patches/xnu/gta4l-battery-probe.patch` (series-18 and series-18-core) starts the thread from `bsd_init`.
+   - The non-panicking background thread logs to `gta4l-log` every 30 s for 20 passes (10 minutes) then every 5 minutes: PMI632 `revid` (`0x20100`), SMB5 status (`0x21006`/`0x21007`, `0x21210`, `0x21310`, `0x21506`), QGauge `0x24800..0x2480f`, SDAM `0x2b100..0x2b107` and ADC `0x31000..0x31007` as `GTA4L-BATT p= t= rev= st1= st2= bif= usb= typec= qg= sdam= adc=` lines. Read errors are logged negative: `-1` no APID mapped, `-2` poll timeout, `-3` failed, `-4` denied, `-5` dropped.
+   - Once at start it logs the GCC USB GDSC/branch clocks, QUSB2 registers only when `ahb2phy_usb` CLK_OFF is clear, DWC3 `GSNPSID`/QSCRATCH only when the GDSC PWR_ON bit and master branch are on, and the `apps_smmu` SMR/S2CR entries matching stream `0x120` (see `usb-and-recovery-reboot-plan.md` U0).
+   - Gate: `scripts/test-gta4l-battery-probe.py` (boot-arg gate, one observer command store, allowlisted addresses, 18-only wiring).
    - Test both on USB-connected boot and unplugged battery vs DCP adapter transitions, with the owner noting rough transition times; pull the `gta4l-log` window in TWRP afterwards.
 
 2. **Rung B1 — Read-Only `qupv3_se2_i2c` CW2017 Probe (`0x4a88000`, I2C `0x63`):**
