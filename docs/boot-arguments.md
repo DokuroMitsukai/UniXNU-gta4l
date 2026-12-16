@@ -48,19 +48,36 @@ and omits the eMMC/store block above.
 
 ## iPadOS 18.7.12 (`22H390`) command line
 
-The 18 payload takes its list from
-`[os_overrides."ipados-18.7.12-22H390".payload]` in `board.toml`. It keeps
-`gta4l-cpufreq=1` and prints `gta4l cpufreq: d0/mhz d1/mhz now=mhz` after
-`bsd_autoconf`; carries `gta4l-backlight=1` and `gta4l-panel-power=1` now
-that the backlight service (`libGta4lBacklight.a`) and the
-`setPowerStateRequest()` panel sleep/wake hook are wired (Step B4); restores
-`-no_corpses`; and keeps `staged-apps=1`. The explicit
-`gta4l-emmc-runcache=0` argument was dropped from the 18 list because the
-driver default is off (the 17 list keeps it). The 18 profile defaults to
-`gta4l-data-persist=3` (the exact-max 5.34 GiB store on SM-T505N); the
-opt-in `gta4l-emmc-trace=SECONDS` diagnostic is not in the list and is passed
-only for a trace boot. The list is 970 bytes (982 bytes with
-`--kernel-arg gta4l-log=1`), under the 1,000-byte command-line cap.
+The 18 payload takes its short command line from
+`[os_overrides."ipados-18.7.12-22H390".payload]` in `board.toml`:
+
+`serial=0 cpus=8 gta4l-data-persist=3 debug=0x14e keepsym=1 -no_corpses`
+(70 bytes; 82 bytes with `--kernel-arg gta4l-log=1`).
+
+Board-stable arguments live in `configs/gta4l_18_bootargs` (41 arguments,
+837 bytes) and are compiled into `libGta4lBootArgs.a` by
+`scripts/build-gta4l-boot-args.py`; `patches/xnu/gta4l-builtin-bootargs.patch`
+makes `PE_parse_boot_argn`/`PE_parse_boot_arg_str` fall back to that string
+only when the key is absent from the command line. The command line always
+wins, and `key=0` on the command line turns a default off. Dash flags such as
+`-no_corpses` stay on the command line because they cannot be disabled from
+the defaults. The kernel logs the effective defaults once as
+`GTA4L-BOOTARGS <args>` after the handoff audit runs.
+
+The defaults cover display/backlight/panel/logo, touch/HID, the eMMC block
+settings, CPU/power/OS and the button HID service, including
+`gta4l-cpufreq=1`, `gta4l-backlight=1`, `gta4l-panel-power=1`,
+`staged-apps=1`, `gta4l-touch-hid=1`, `sheng-touch-hid=1`, `dk=0`,
+`gta4l-boot-logo=1` and `-no_corpses`; the effective set is the previous 18
+list minus the five dead framebuffer arguments (`fb-base`, `fb-width`,
+`fb-height`, `fb-stride`, `panel-rot`, read by nothing in the kernel or UEFI
+drivers) and is 908 bytes (919 with `gta4l-log=1`), leaving the 1,000-byte
+command-line cap free for diagnostic and probe arguments. The 17 list is
+unchanged. The explicit `gta4l-emmc-runcache=0` argument was dropped from the
+18 list because the driver default is off (the 17 list keeps it). The 18
+profile defaults to `gta4l-data-persist=3` (the exact-max 5.34 GiB store on
+SM-T505N); the opt-in `gta4l-emmc-trace=SECONDS` diagnostic is not in the
+list and is passed only for a trace boot.
 
 ## Persistence modes
 

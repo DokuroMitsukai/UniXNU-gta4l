@@ -167,6 +167,8 @@ gates.append(run('s5z37-readahead', [
 gates.append(run('pcore-preference', [
     sys.executable, '-B', 'scripts/test-gta4l-pcore-preference.py',
     '--tree', str(TREE / '.cache/xnu-work'), '--require']))
+gates.append(run('boot-args-defaults', [
+    sys.executable, '-B', 'scripts/test-gta4l-boot-args.py', '--require']))
 gates.append(run('log-window-self-test', [
     sys.executable, '-B', 'scripts/test-gta4l-log-ring.py']))
 gates.append(run('log-window-kernel', [
