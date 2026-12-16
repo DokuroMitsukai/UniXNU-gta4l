@@ -12,10 +12,13 @@ out.mkdir(parents=True, exist_ok=True)
 obj = out / "Gta4lBootSplash.o"
 archive = out / "libGta4lBootSplash.a"
 art = os.environ.get("GTA4L_BOOT_SPLASH_DIR")
+profile = os.environ.get("UNIXNU_OS_PROFILE", "")
+minimum = "18.0" if (os.environ.get("UNIXNU_IPSW_BUILD") == "22H390" or
+                       "ipados-18.7.12-22H390" in profile) else "17.0"
 includes = ["-I", art] if art else []
 subprocess.run([
     "xcrun", "--sdk", "iphoneos", "clang", "-arch", "arm64",
-    "-mkernel", "-miphoneos-version-min=17.0", "-ffreestanding", "-Os",
+    "-mkernel", f"-miphoneos-version-min={minimum}", "-ffreestanding", "-Os",
     "-Wall", "-Wextra", "-Werror", *includes,
     "-c", str(device / "package/Gta4lBootSplash.c"), "-o", str(obj),
 ], check=True)

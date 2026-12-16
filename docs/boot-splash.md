@@ -2,18 +2,25 @@
 
 The `gta4l-boot-logo=1` argument lets the iPadOS entry draw a local
 alpha-mask logo after confirmation. DarwinBoot keeps it through the
-firmware handoff. The 21H461 kernel restores it during initial graphics
-console setup and acquisition. GopFramebuffer keeps it through empty
-startup swaps and releases it when a surface reaches scanout. Panic
-reporting continues to work.
+firmware handoff. The kernel restores it during initial graphics console
+setup and acquisition. Panic reporting continues to work.
 
-This requires the companion UniXNU picker and payload changes,
-DarwinBoot splash handoff, and GopFramebuffer startup-swap handling.
+The 22H390 (`18.7.12`) profile enables it in `board.toml`: the 18 payload
+args carry `gta4l-boot-logo=1`, use `serial=0`, drop `-v`, and set
+`entry_probe_no_bars = true`; `patches/xnu/series-18` and `series-18-core`
+apply `gta4l-boot-splash.patch`, the 18 kernel archives build
+`build-gta4l-boot-splash.py`, and `configs/gta4l_18_defconfig` force-loads
+`libGta4lBootSplash.a`. The 21H461 (`17.7.11`) profile remains opt-in:
+its default payload args are unchanged and it still needs the companion
+GopFramebuffer startup-swap pin for a full splash handoff.
 
-To prepare an Apple logo for local builds, obtain the white SVG and
-install CairoSVG and Pillow in a local Python environment. Generate the
-header into UniXNU's public package include directory, then point the
-board archive build at the same directory.
+To prepare the logo for local builds, obtain the white SVG and install
+CairoSVG and Pillow in a local Python environment. The generator renders
+a 150 px wide logo by default (pass an optional `WIDTH` third argument to
+change it), uses a pure black background (RGB 0,0,0), and adds transparent
+padding so the apple body's ink centroid, not its outer box, is centred.
+Generate the header into UniXNU's package include directory, then point
+the board archive build at the same directory.
 
 ```sh
 export GTA4L_BOOT_SPLASH_DIR="$UNIXNU_SOURCE/package/UniXNUPkg/Include"
@@ -21,12 +28,15 @@ python scripts/generate-gta4l-boot-logo.py apple.svg \
   "$GTA4L_BOOT_SPLASH_DIR/Gta4lBootLogoData.h"
 ```
 
-Build firmware and XNU with the local header present. For the diagnostic
-payload builder, add `--quiet-boot --no-entry-bars` together with
-`--kernel-arg=serial=0 --kernel-arg=gta4l-boot-logo=1` to your normal
-boot configuration. For a release payload, remove `-v`, set
+The generated header is local input: it is ignored by git and must be
+present in both the UniXNU package build (firmware) and the kernel archive
+build (`GTA4L_BOOT_SPLASH_DIR`). Without it, the splash archive and the
+UEFI drivers compile to stubs and keep the normal boot behavior.
+
+For the diagnostic payload builder, add `--quiet-boot --no-entry-bars`
+together with `--kernel-arg=serial=0 --kernel-arg=gta4l-boot-logo=1` to
+your normal boot configuration. For a release payload, remove `-v`, set
 `entry_probe_no_bars = true` in `[payload]`, replace `serial=3` with
-`serial=0`, and add `gta4l-boot-logo=1` there. Default payloads keep
-their current boot behavior.
+`serial=0`, and add `gta4l-boot-logo=1` there.
 
 [White Apple logo artwork](https://commons.wikimedia.org/wiki/File:Apple_logo_white.svg)

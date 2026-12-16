@@ -163,9 +163,17 @@ GTA4L_POLICY_DIR=../UniXNU-gta4l/out/gta4l/s5-policies-18 \
   ./unixnu build kernel --os ipados-18.7.12-22H390 -D ../UniXNU-gta4l
 ```
 
-The boot splash from PR #15 is opt-in (`gta4l-boot-logo=1`). Without a
-generated `Gta4lBootLogoData.h` header the splash archive compiles to a
-stub, and the 17.7.11 and 18.7.12 kernel archives/defconfigs remain distinct.
+The 18.7.12 payload args enable the Apple boot splash (`gta4l-boot-logo=1`
+with `serial=0`, no `-v` and `entry_probe_no_bars = true`); 17.7.11 remains
+opt-in. Generate the ignored logo header with
+`scripts/generate-gta4l-boot-logo.py apple.svg
+../UniXNU/package/UniXNUPkg/Include/Gta4lBootLogoData.h`
+(see [boot-splash.md](boot-splash.md)) and export
+`GTA4L_BOOT_SPLASH_DIR="$PWD/package/UniXNUPkg/Include"` for the kernel
+build. Both the firmware package build and the kernel archive read that
+header; without it the splash compiles to a stub and normal boot is
+unchanged. The 17.7.11 and 18.7.12 kernel archives and defconfigs remain
+distinct.
 
 ## 3. Board inputs
 
