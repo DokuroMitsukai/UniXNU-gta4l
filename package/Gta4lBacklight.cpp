@@ -13,6 +13,7 @@
 #include <IOKit/IOPlatformExpert.h>
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSData.h>
 #include <pexpert/pexpert.h>
 #include <libkern/libkern.h>
 
@@ -69,6 +70,52 @@ private:
 		*reinterpret_cast<uintptr_t **>(this) = copy;
 		return true;
 	}
+	void publishCalibration()
+	{
+		/* 22H390 CoreBrightness display init requires these properties; the
+		 * values are the panel calibration from DeviceTree.j171ap.adt, in
+		 * 16.16 fixed point (nits or mA). */
+		static const uint32_t marketing[17] = {
+			0x00020000, 0x000663be, 0x000e2287, 0x001a85fe, 0x002c64f8,
+			0x004375f1, 0x005dbee3, 0x0077835a, 0x008c0000, 0x00a3f7bb,
+			0x00bfec4f, 0x00e0a43c, 0x010705e8, 0x01343788, 0x0169947b,
+			0x01a8d448, 0x01f40000,
+		};
+		OSDictionary *calibration = OSDictionary::withCapacity(10);
+		if (!calibration) {
+			return;
+		}
+		static const struct {
+			const char *key;
+			uint32_t value;
+		} numbers[] = {
+			{ "current-for-max-backlight", 1291059u },
+			{ "current-for-mid-backlight", 361759u },
+			{ "hardware-max-current-limit", 1638400u },
+			{ "lMaxProduct", 32768000u },
+			{ "lMidProduct", 9175040u },
+			{ "lMinProduct", 131072u },
+			{ "lMaxPanel", 32768000u },
+			{ "lMidPanel", 9175040u },
+			{ "lMinPanel", 131072u },
+		};
+		for (unsigned i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
+			OSNumber *number = OSNumber::withNumber(
+			    (unsigned long long)numbers[i].value, 32);
+			if (number) {
+				calibration->setObject(numbers[i].key, number);
+				OSSafeReleaseNULL(number);
+			}
+		}
+		setProperty("backlight-calibration-parameters", calibration);
+		OSSafeReleaseNULL(calibration);
+		OSData *table = OSData::withBytes(marketing, sizeof(marketing));
+		if (table) {
+			setProperty("backlight-marketing-table", table);
+			OSSafeReleaseNULL(table);
+		}
+	}
+
 	void publish(uint32_t value)
 	{
 		OSDictionary *brightness = OSDictionary::withCapacity(3);
@@ -121,6 +168,7 @@ bool
 Gta4lBacklight::startBacklight()
 {
 	publish(kBootLevel);
+	publishCalibration();
 	gta4l_backlight_state[0] = 1;
 	const bool impersonated = impersonate();
 	gta4l_backlight_state[0] = impersonated ? 2 : 1;
