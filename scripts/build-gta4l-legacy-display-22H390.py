@@ -741,11 +741,17 @@ int
 int
 @CONCRETE@::setPowerStateRequest(uint64_t powerState, uint64_t flags)
 {
-	IOLog("gta4l legacy display: power request %llu flags %llu ready %u\n",
-	    (unsigned long long)powerState, (unsigned long long)flags,
-	    (unsigned)(reinterpret_cast<const unsigned char *>(this)[kDisplayReady]));
+	static bool seen;
+	static uint64_t lastPower;
+	unsigned ready = (unsigned)(reinterpret_cast<const unsigned char *>(this)[kDisplayReady]);
 	int result = gta4l_original_power_request(this, powerState, flags);
-	IOLog("gta4l legacy display: power request -> 0x%x\n", (unsigned)result);
+	if (result != 0 || !seen || powerState != lastPower) {
+		IOLog("gta4l legacy display: power request %llu flags %llu ready %u -> 0x%x\n",
+		    (unsigned long long)powerState, (unsigned long long)flags,
+		    ready, (unsigned)result);
+		seen = true;
+		lastPower = powerState;
+	}
 	return result;
 }
 
@@ -761,16 +767,22 @@ int
 		memcpy(&powered, reinterpret_cast<const char *>(request) + 12, 4);
 		memcpy(&changed, reinterpret_cast<const char *>(request) + 16, 1);
 	}
-	IOLog("gta4l legacy display: applyState skipReq=%u req=%u skipPow=%u pow=%u chg=%u wait=%u\n",
-	    skipRequested, requested, skipPowered, powered, changed,
-	    wait ? 1 : 0);
 	int result = gta4l_apply_state_request(this, request, wait);
 	auto self = reinterpret_cast<const unsigned char *>(this);
 	uint32_t nowRequested = 0, nowPowered = 0;
 	memcpy(&nowRequested, self + kDisplayRequested, sizeof(nowRequested));
 	memcpy(&nowPowered, self + kDisplayPowered, sizeof(nowPowered));
-	IOLog("gta4l legacy display: applyState -> 0x%x state req=%u pow=%u\n",
-	    (unsigned)result, nowRequested, nowPowered);
+	static bool seen;
+	static uint32_t lastRequested, lastPowered;
+	if (result != 0 || !seen || changed || nowRequested != lastRequested ||
+	    nowPowered != lastPowered) {
+		IOLog("gta4l legacy display: applyState skipReq=%u req=%u skipPow=%u pow=%u chg=%u wait=%u -> 0x%x state req=%u pow=%u\n",
+		    skipRequested, requested, skipPowered, powered, changed,
+		    wait ? 1 : 0, (unsigned)result, nowRequested, nowPowered);
+		seen = true;
+		lastRequested = nowRequested;
+		lastPowered = nowPowered;
+	}
 	return result;
 }
 
