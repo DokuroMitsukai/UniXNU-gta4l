@@ -32,7 +32,7 @@ with another `--diagnostic` never inherits the store.
 | `gta4l-emmc-dma=1` | eMMC block | Use 32-bit ADMA2 for bulk reads and 4 KiB page-slot writes |
 | `gta4l-emmc-root=1` | eMMC block | Mount the verified OS window as root |
 | `gta4l-emmc-ddr52=2` | eMMC block | Switch to DDR52 at 100 MHz and keep it; `1` is the bounded test with revert |
-| `gta4l-data-persist=3` | RamBlock | Resume the existing fixed 6 GiB Data store; omit it and Data stays volatile (default `0`) |
+| `gta4l-data-persist=3` | RamBlock | Resume the existing persistent Data store (the board profiles pass `3` for both 17 and 18); the driver default when omitted is `0` (volatile) |
 | `gta4l-data-canary=2` | board | Read and check the 4 KiB APFS canary after the Data mount |
 | `gta4l-store-verify=0` | board | Skip the per-slot readback; `1` compares every page slot before its record commit |
 | `gta4l-touch=1` | Himax touch | Start the touch probe in a kernel thread |
@@ -54,17 +54,17 @@ The 18 payload takes its list from
 `bsd_autoconf`; drops the inert `gta4l-backlight=1` and
 `gta4l-panel-power=1` arguments until the backlight and panel sleep/wake
 services are wired (Step B4 in the migration plan); restores `-no_corpses`;
-and keeps `staged-apps=1`, which now bind-mounts the OS volume's
-`/private/var/staged_system_apps` read-only over the Data mount point with
-its original `501:501` ownership through `bindfs` instead of copying
-637.2 MiB into the volatile Data seed. The list is 954 bytes (966 bytes with
+and keeps `staged-apps=1`. The 18 profile now defaults to
+`gta4l-data-persist=3` (the exact-max 5.34 GiB store on SM-T505N); the
+opt-in `gta4l-emmc-trace=SECONDS` diagnostic is not in the list and is passed
+only for a trace boot. The list is 954 bytes (966 bytes with
 `--kernel-arg gta4l-log=1`), under the 1,000-byte command-line cap.
 
 ## Persistence modes
 
 | Argument | Effect |
 | --- | --- |
-| `gta4l-data-persist=0` (default) | Volatile Data from the packed seed; no store access |
+| `gta4l-data-persist=0` | Volatile Data from the packed seed; no store access (driver default when omitted; the board profiles pass `3`) |
 | `gta4l-data-persist=1` | Open the fixed Data store read-only for a survey |
 | `gta4l-data-persist=2` | Explicitly initialize a fully zero 4 KiB store header, then open for writes; hardware-qualified for the 1 GiB extent |
 | `gta4l-data-persist=3` | Resume an existing store with a matching header; hardware-qualified for the 1 GiB extent |
