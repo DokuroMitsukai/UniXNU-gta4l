@@ -133,6 +133,8 @@ Gta4lBacklight::startBacklight()
 	}
 	registerService();
 	gta4l_backlight_state[0] = 3;
+	IOLog("gta4l backlight: started stage=%u\n",
+	    (unsigned)(impersonated ? 2u : 1u));
 	return true;
 }
 
@@ -158,6 +160,8 @@ Gta4lBacklight::setProperties(OSObject *properties)
 		    (uint32_t)gta4l_dsi_panel_sleep();
 		gta4l_backlight_state[2] = 0;
 		gta4l_backlight_state[3] = gta4l_backlight_sleep[2];
+		IOLog("gta4l backlight: off req=%u sleep=%u\n",
+		    requests, gta4l_backlight_sleep[2]);
 		publish(0);
 		return kIOReturnSuccess;
 	}
@@ -188,6 +192,14 @@ Gta4lBacklight::setProperties(OSObject *properties)
 	gta4l_backlight_state[5] = gta4l_dsi_bright_state[0];
 	gta4l_backlight_state[6] = gta4l_dsi_bright_state[1];
 	gta4l_backlight_state[7] = gta4l_dsi_bright_state[2];
+	{
+		static unsigned logs;
+		if (logs < 4u || lastDone == 0u) {
+			logs++;
+			IOLog("gta4l backlight: req=%u raw=%u value=%u done=%u\n",
+			    requests, raw, target, lastDone);
+		}
+	}
 	publish(target);
 	return kIOReturnSuccess;
 }

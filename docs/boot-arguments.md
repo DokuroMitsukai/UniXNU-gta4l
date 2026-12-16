@@ -51,13 +51,15 @@ and omits the eMMC/store block above.
 The 18 payload takes its list from
 `[os_overrides."ipados-18.7.12-22H390".payload]` in `board.toml`. It keeps
 `gta4l-cpufreq=1` and prints `gta4l cpufreq: d0/mhz d1/mhz now=mhz` after
-`bsd_autoconf`; drops the inert `gta4l-backlight=1` and
-`gta4l-panel-power=1` arguments until the backlight and panel sleep/wake
-services are wired (Step B4 in the migration plan); restores `-no_corpses`;
-and keeps `staged-apps=1`. The 18 profile now defaults to
+`bsd_autoconf`; carries `gta4l-backlight=1` and `gta4l-panel-power=1` now
+that the backlight service (`libGta4lBacklight.a`) and the
+`setPowerStateRequest()` panel sleep/wake hook are wired (Step B4); restores
+`-no_corpses`; and keeps `staged-apps=1`. The explicit
+`gta4l-emmc-runcache=0` argument was dropped from the 18 list because the
+driver default is off (the 17 list keeps it). The 18 profile defaults to
 `gta4l-data-persist=3` (the exact-max 5.34 GiB store on SM-T505N); the
 opt-in `gta4l-emmc-trace=SECONDS` diagnostic is not in the list and is passed
-only for a trace boot. The list is 954 bytes (966 bytes with
+only for a trace boot. The list is 970 bytes (982 bytes with
 `--kernel-arg gta4l-log=1`), under the 1,000-byte command-line cap.
 
 ## Persistence modes

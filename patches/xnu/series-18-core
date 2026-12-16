@@ -61,6 +61,7 @@ device:patches/xnu/gta4l-sdhci-handoff-audit.patch
 device:patches/xnu/gta4l-emmc-probe.patch
 device:patches/xnu/gta4l-emmc-block.patch
 device:patches/xnu-11417/gta4l-himax-touch.patch
+device:patches/xnu/gta4l-handoff-audit.patch
 device:patches/xnu/gta4l-s5z25-console-base.patch
 device:patches/xnu-11417/gta4l-s5z35-cpufreq.patch
 device:patches/xnu-11417/gta4l-pcore-preference.patch

@@ -244,6 +244,8 @@ extern "C" void native_legacy_vsync_notify(void *, uint64_t, uint64_t, uint64_t)
 extern "C" uint64_t mach_continuous_time(void);
 extern "C" void native_legacy_client_enter(task_t, uint32_t);
 extern "C" void native_legacy_client_observed(IOReturn, IOUserClient *);
+extern "C" int gta4l_dsi_panel_sleep(void);
+extern "C" int gta4l_dsi_panel_wake(void);
 
 // Request-format helpers, matching the 21H461 backend and the shared
 // GopFramebuffer request contract; the field offsets are the 22H390 ones
@@ -742,13 +744,26 @@ int
 @CONCRETE@::setPowerStateRequest(uint64_t powerState, uint64_t flags)
 {
 	static bool seen;
+	static bool panelParsed;
 	static uint64_t lastPower;
+	static uint32_t panelPower;
 	unsigned ready = (unsigned)(reinterpret_cast<const unsigned char *>(this)[kDisplayReady]);
 	int result = gta4l_original_power_request(this, powerState, flags);
-	if (result != 0 || !seen || powerState != lastPower) {
-		IOLog("gta4l legacy display: power request %llu flags %llu ready %u -> 0x%x\n",
+	int panel = -1;
+	if (!panelParsed) {
+		panelParsed = true;
+		(void)PE_parse_boot_argn("gta4l-panel-power", &panelPower,
+		    sizeof(panelPower));
+	}
+	if (panelPower == 1u) {
+		panel = (powerState == 0u) ? gta4l_dsi_panel_sleep() :
+		    gta4l_dsi_panel_wake();
+	}
+	if (result != 0 || !seen || powerState != lastPower ||
+	    (panel >= 0 && panel == 0)) {
+		IOLog("gta4l legacy display: power request %llu flags %llu ready %u -> 0x%x panel=%d\n",
 		    (unsigned long long)powerState, (unsigned long long)flags,
-		    ready, (unsigned)result);
+		    ready, (unsigned)result, panel);
 		seen = true;
 		lastPower = powerState;
 	}
