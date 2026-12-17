@@ -178,6 +178,7 @@ extern void *IOMallocContiguous(vm_size_t size, vm_size_t alignment,
 #define USB_SMMU_S2CR(n) (0x0c00u + 4u * (n))
 #define USB_SMMU_MAX_STREAMS 128u
 #define USB_SMMU_STREAM_SID 0x120u
+#define USB_SMMU_S2CR_TYPE_BYPASS (1u << 16)
 #define USB_SMMU_CB_SCTLR 0x0000u
 #define USB_SMMU_CB_TTBR0 0x0020u
 #define USB_SMMU_CB_TCR 0x0030u
@@ -799,6 +800,35 @@ usb_stage_dwc3(void)
 	USB_LOG("dwc3 evbuf=%p phys=%08x/%08x", usb.evbuf,
 	    (unsigned)(usb.evphys >> 32),
 	    (unsigned)(usb.evphys & 0xffffffffu));
+	/* Track 1 uses explicit cache maintenance: bypass SMMU stream 0x120. */
+	{
+		uint32_t nsmrg = usb_read32(usb.smmu, USB_SMMU_ID0) & 0xffu;
+		uint32_t found = 0;
+
+		if (nsmrg > USB_SMMU_MAX_STREAMS) {
+			nsmrg = USB_SMMU_MAX_STREAMS;
+		}
+		for (i = 0; i < nsmrg; i++) {
+			uint32_t smr = usb_read32(usb.smmu,
+			    USB_SMMU_SMR(i));
+			uint32_t s2cr;
+
+			if ((smr & 0x80000000u) == 0u ||
+			    (smr & 0xffffu) != USB_SMMU_STREAM_SID) {
+				continue;
+			}
+			s2cr = usb_read32(usb.smmu, USB_SMMU_S2CR(i));
+			usb_write32(usb.smmu, USB_SMMU_S2CR(i),
+			    USB_SMMU_S2CR_TYPE_BYPASS);
+			USB_LOG("dwc3 smmu smr[%u]=%08x s2cr=%08x->%08x "
+			    "bypass", i, smr, s2cr,
+			    usb_read32(usb.smmu, USB_SMMU_S2CR(i)));
+			found++;
+		}
+		if (found == 0u) {
+			USB_LOG("dwc3 smmu sid120 nomatch");
+		}
+	}
 	/* Core soft reset (device side). */
 	(void)usb_rmw(usb.dwc3, USB_DWC3_DCTL, 0u, USB_DWC3_DCTL_CSFTRST);
 	loop = 0;

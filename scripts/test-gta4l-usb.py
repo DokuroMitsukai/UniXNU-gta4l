@@ -109,6 +109,8 @@ def main():
                    'USB_EFUSE_BASE 0x01b40000u', 'USB_EFUSE_TUNE2_OFF 0x258u',
                    'USB_DWC3_BASE 0x04e00000u', 'USB_DWC3_GSNPSID 0xc120u',
                    'USB_QSCRATCH_BASE 0x04ef8800u',
+                   'USB_SMMU_STREAM_SID 0x120u',
+                   'USB_SMMU_S2CR_TYPE_BYPASS (1u << 16)',
                    'USB_QSCRATCH_GENERAL_CFG 0x08u',
                    'USB_SCRATCH_HS_PHY_CTRL 0x10u',
                    'USB_SCRATCH_SS_PHY_CTRL 0x30u',
@@ -133,6 +135,7 @@ def main():
                    'USB_DWC3_GUSB2PHYCFG', 'USB_DWC3_GCTL_PRTCAP_DEVICE',
                    'USB_DWC3_GEVNTADRLO', 'USB_DWC3_DCFG',
                    'USB_DWC3_DCTL_RUN_STOP', 'gta4l_usb_dsts_is_hs',
+                   'USB_SMMU_S2CR_TYPE_BYPASS', 'USB_SMMU_STREAM_SID',
                    'dwc3 done hs='):
         assert needle in dwc3, needle
     # Only usb_write32 stores; allowlist every call site.
@@ -146,7 +149,7 @@ def main():
         'USB_QUSB2_PORT_POWERDOWN', 'usb_qusb2_init_seq[i]',
         'USB_QUSB2_PORT_TUNE2', 'USB_QUSB2_PLL_TEST',
         'USB_DWC3_GEVNTADRLO', 'USB_DWC3_GEVNTADRHI', 'USB_DWC3_GEVNTSIZ',
-        'USB_DWC3_GEVNTCOUNT', 'USB_DWC3_DCTL',
+        'USB_DWC3_GEVNTCOUNT', 'USB_DWC3_DCTL', 'USB_SMMU_S2CR_TYPE_BYPASS',
     )
     assert len(writes) >= 14, writes
     for call in writes:
