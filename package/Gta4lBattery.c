@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+/*
+ * gta4l read-only battery service.
+ *
+ * A background kernel thread samples PMI632 (SPMI USID 2) through the SPMI v5
+ * observer: QGauge voltage/current/presence, SMB5 charger status, USBIN
+ * presence and Type-C sink status. It never writes a PMIC or charger
+ * register; the single MMIO store is the SPMI observer read command word.
+ * The read-only QGauge model produces a Gta4lBattery IOPMPowerSource update.
+ */
+#include <sys/types.h>
+#include <pexpert/pexpert.h>
+#include <machine/machine_routines.h>
+#include <kern/thread.h>
+#include <kern/debug.h>
+#include <kern/clock.h>
+
+#include "Gta4lBattery.h"
+
+extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
+extern void IODelay(unsigned int microseconds);
+extern void IOSleep(unsigned int milliseconds);
+extern void thread_terminate(thread_t thread);
+
+#define BATT_SPMI_CORE_BASE 0x01c40000u
+#define BATT_SPMI_CORE_SIZE 0x3000u
+#define BATT_SPMI_OBS_BASE 0x03e00000u
+#define BATT_SPMI_OBS_SIZE 0x100000u
+#define BATT_SPMI_VERSION 0x0000u
+#define BATT_SPMI_FEATURES 0x0004u
+#define BATT_SPMI_MAP_V5 0x0900u
+#define BATT_SPMI_MAP_V7 0x2000u
+#define BATT_SPMI_MAP_STRIDE 0x0004u
+#define BATT_SPMI_APID_MAX 512u
+#define BATT_SPMI_APID_INVALID 0xffffu
+#define BATT_SPMI_OBS_CMD 0x00u
+#define BATT_SPMI_OBS_STATUS 0x08u
+#define BATT_SPMI_OBS_RDATA0 0x18u
+#define BATT_SPMI_STATUS_DONE (1u << 0)
+#define BATT_SPMI_STATUS_FAIL (1u << 1)
+#define BATT_SPMI_STATUS_DENIED (1u << 2)
+#define BATT_SPMI_STATUS_DROPPED (1u << 3)
+#define BATT_SPMI_CMD_READ 15u
+#define BATT_SPMI_POLL_LIMIT 10000u
+
+#define BATT_PMI632_USID 2u
+#define BATT_QG_PERIPH 0x48u
+#define BATT_QG_SUBTYPE 0x05u
+#define BATT_QG_STATUS1 0x08u
+#define BATT_QG_V_DATA0 0xc0u
+#define BATT_QG_I_DATA0 0xc2u
+#define BATT_SMB5_PERIPH 0x10u
+#define BATT_SMB5_STATUS1 0x06u
+#define BATT_USB_PERIPH 0x13u
+#define BATT_USBIN_STATUS 0x10u
+#define BATT_DCDC_PERIPH 0x11u
+#define BATT_DCDC_CMD_OTG 0x40u
+#define BATT_TYPEC_PERIPH 0x15u
+#define BATT_TYPEC_STATUS 0x06u
+#define BATT_USBIN_PLUGIN (1u << 4)
+#define BATT_OTG_EN (1u << 0)
+#define BATT_CHG_STATUS_MASK 0x7u
+
+struct batt_spmi {
+	uintptr_t core;
+	uintptr_t obs;
+	uint32_t version;
+	uint32_t count;
+	uint32_t map_offset;
+	uint32_t apid_stride;
+};
+
+static struct batt_spmi batt_spmi_ctx;
+static uint16_t batt_apid_map[4096];
+static int batt_spmi_ready;
+static int batt_started;
+
+void gta4l_battery_start(void);
+static void batt_thread(void *, wait_result_t) __attribute__((noreturn));
+
+static inline uint32_t
+batt_read32(uintptr_t base, uint32_t offset)
+{
+	return *(volatile uint32_t *)(base + offset);
+}
+
+static inline void
+batt_write32(uintptr_t base, uint32_t offset, uint32_t value)
+{
+	*(volatile uint32_t *)(base + offset) = value;
+}
+
+static int
+batt_spmi_open(void)
+{
+	uintptr_t core;
+	uintptr_t obs;
+	uint32_t apid;
+	uint32_t i;
+
+	if (batt_spmi_ready) {
+		return 1;
+	}
+	core = ml_io_map(BATT_SPMI_CORE_BASE, BATT_SPMI_CORE_SIZE);
+	obs = ml_io_map(BATT_SPMI_OBS_BASE, BATT_SPMI_OBS_SIZE);
+	if (core == 0 || obs == 0) {
+		return 0;
+	}
+	batt_spmi_ctx.core = (uintptr_t)core;
+	batt_spmi_ctx.obs = (uintptr_t)obs;
+	batt_spmi_ctx.version = batt_read32(batt_spmi_ctx.core,
+	    BATT_SPMI_VERSION);
+	if (batt_spmi_ctx.version >= 0x50000000u &&
+	    batt_spmi_ctx.version < 0x70000000u) {
+		batt_spmi_ctx.map_offset = BATT_SPMI_MAP_V5;
+		batt_spmi_ctx.apid_stride = 0x80u;
+	} else if (batt_spmi_ctx.version >= 0x70000000u &&
+	    batt_spmi_ctx.version < 0x80000000u) {
+		batt_spmi_ctx.map_offset = BATT_SPMI_MAP_V7;
+		batt_spmi_ctx.apid_stride = 0x20u;
+	} else {
+		return 0;
+	}
+	batt_spmi_ctx.count = batt_read32(batt_spmi_ctx.core,
+	    BATT_SPMI_FEATURES) & 0x7ffu;
+	if (batt_spmi_ctx.count > BATT_SPMI_APID_MAX) {
+		batt_spmi_ctx.count = BATT_SPMI_APID_MAX;
+	}
+	for (i = 0; i < 4096u; i++) {
+		batt_apid_map[i] = BATT_SPMI_APID_INVALID;
+	}
+	for (apid = 0; apid < batt_spmi_ctx.count; apid++) {
+		uint32_t value = batt_read32(batt_spmi_ctx.core,
+		    batt_spmi_ctx.map_offset + BATT_SPMI_MAP_STRIDE * apid);
+		uint32_t ppid;
+
+		if (value == 0u) {
+			continue;
+		}
+		ppid = (value >> 8) & 0xfffu;
+		if (batt_apid_map[ppid] == BATT_SPMI_APID_INVALID) {
+			batt_apid_map[ppid] = (uint16_t)apid;
+		}
+	}
+	batt_spmi_ready = 1;
+	return 1;
+}
+
+static int
+batt_spmi_read8(uint32_t periph, uint32_t offset)
+{
+	uint32_t ppid = (BATT_PMI632_USID << 8) | (periph & 0xffu);
+	uint16_t apid = batt_apid_map[ppid & 0xfffu];
+	uintptr_t channel;
+	uint32_t command;
+	uint32_t status = 0;
+	uint32_t i;
+
+	if (!batt_spmi_ready || apid == BATT_SPMI_APID_INVALID) {
+		return -1;
+	}
+	channel = batt_spmi_ctx.obs + batt_spmi_ctx.apid_stride * apid;
+	command = (BATT_SPMI_CMD_READ << 27) |
+	    ((offset & 0xffu) << 4);
+	/* The only store in this file: the observer read command word. */
+	batt_write32(channel, BATT_SPMI_OBS_CMD, command);
+	__asm__ volatile("dsb sy" ::: "memory");
+	for (i = 0; i < BATT_SPMI_POLL_LIMIT; i++) {
+		status = batt_read32(channel, BATT_SPMI_OBS_STATUS);
+		if (status & BATT_SPMI_STATUS_DONE) {
+			break;
+		}
+		IODelay(1);
+	}
+	if ((status & BATT_SPMI_STATUS_DONE) == 0u) {
+		return -2;
+	}
+	if (status & (BATT_SPMI_STATUS_FAIL | BATT_SPMI_STATUS_DENIED |
+	    BATT_SPMI_STATUS_DROPPED)) {
+		return -3;
+	}
+	__asm__ volatile("dmb sy" ::: "memory");
+	return (int)(batt_read32(channel, BATT_SPMI_OBS_RDATA0) & 0xffu);
+}
+
+static uint64_t
+batt_now_ms(void)
+{
+	uint64_t abstime = 0;
+	uint64_t nanoseconds = 0;
+
+	clock_get_uptime(&abstime);
+	absolutetime_to_nanoseconds(abstime, &nanoseconds);
+	return nanoseconds / 1000000u;
+}
+
+static int
+batt_read_u16(uint32_t periph, uint32_t offset, int *raw)
+{
+	int lo = batt_spmi_read8(periph, offset);
+	int hi = batt_spmi_read8(periph, offset + 1u);
+
+	if (lo < 0 || hi < 0) {
+		return -1;
+	}
+	*raw = lo | (hi << 8);
+	return 0;
+}
+
+static int
+batt_sample(struct gta4l_battery_inputs *in)
+{
+	int present;
+	int plug;
+	int st1;
+	int typec;
+
+	in->now_ms = batt_now_ms();
+	in->voltage_raw = -1;
+	in->current_raw = -1;
+	if (batt_read_u16(BATT_QG_PERIPH, BATT_QG_V_DATA0,
+	    &in->voltage_raw) != 0) {
+		in->voltage_raw = -1;
+	}
+	if (batt_read_u16(BATT_QG_PERIPH, BATT_QG_I_DATA0,
+	    &in->current_raw) != 0) {
+		in->current_raw = -1;
+	}
+	{
+		int sub = batt_spmi_read8(BATT_QG_PERIPH, BATT_QG_SUBTYPE);
+
+		in->subtype = sub >= 0 ? sub : -1;
+	}
+	{
+		int st = batt_spmi_read8(BATT_QG_PERIPH, BATT_QG_STATUS1);
+
+		if (st >= 0) {
+			present = (st & 1) != 0;
+			in->present_raw = present;
+		} else {
+			in->present_raw = -1;
+		}
+	}
+	plug = batt_spmi_read8(BATT_USB_PERIPH, BATT_USBIN_STATUS);
+	in->usb_plug = plug >= 0 ? ((plug & BATT_USBIN_PLUGIN) != 0) : -1;
+	{
+		int dc = batt_spmi_read8(BATT_DCDC_PERIPH, BATT_DCDC_CMD_OTG);
+
+		in->otg = dc >= 0 ? ((dc & BATT_OTG_EN) != 0) : -1;
+	}
+	st1 = batt_spmi_read8(BATT_SMB5_PERIPH, BATT_SMB5_STATUS1);
+	in->charger_status = st1 >= 0 ? (st1 & BATT_CHG_STATUS_MASK) : -1;
+	typec = batt_spmi_read8(BATT_TYPEC_PERIPH, BATT_TYPEC_STATUS);
+	in->typec_status = typec >= 0 ? typec : -1;
+	return 0;
+}
+
+static void __attribute__((noreturn))
+batt_thread(void *arg, wait_result_t wait_result)
+{
+	struct gta4l_battery_state state;
+	struct gta4l_battery_sample sample;
+	struct gta4l_battery_inputs in;
+	int enabled = 1;
+	uint32_t last_logged = 0xffffffffu;
+
+	(void)arg;
+	(void)wait_result;
+	IOSleep(1000);
+	kprintf("GTA4L-BATT start enabled=%d\n",
+	    PE_parse_boot_argn(GTA4L_BATTERY_ARG, &enabled,
+	    sizeof(enabled)) ? enabled : 1);
+	gta4l_battery_state_init(&state);
+	if (batt_spmi_open()) {
+		kprintf("GTA4L-BATT SPMI v=%08x n=%u\n", batt_spmi_ctx.version,
+		    batt_spmi_ctx.count);
+	} else {
+		kprintf("GTA4L-BATT SPMI unavailable\n");
+	}
+	for (;;) {
+		if (batt_spmi_ready) {
+			in.now_ms = 0;
+			if (batt_sample(&in) != 0) {
+				kprintf("GTA4L-BATT sample failed\n");
+			} else {
+				gta4l_battery_step(&state, &in, &sample);
+				if (sample.valid) {
+					kprintf("GTA4L-BATT p=%u ext=%d chg=%d "
+					    "full=%d stg=%d soc=%d v=%d i=%d "
+					    "ocv=%d raw=%04x/%04x\n",
+					    sample.samples, sample.external,
+					    sample.charging, sample.full,
+					    sample.stage, sample.percent,
+					    sample.voltage_mv, sample.current_ma,
+					    sample.ocv_mv,
+					    (unsigned)sample.voltage_raw & 0xffffu,
+					    (unsigned)sample.current_raw & 0xffffu);
+					gta4l_battery_report(&sample);
+				} else if (last_logged != in.now_ms) {
+					last_logged = (uint32_t)in.now_ms;
+					kprintf("GTA4L-BATT invalid raw=%d sub=%d "
+					    "present=%d plug=%d otg=%d st=%d\n",
+					    in.voltage_raw, in.subtype,
+					    in.present_raw, in.usb_plug, in.otg,
+					    in.charger_status);
+				}
+			}
+		}
+		IOSleep(GTA4L_BATTERY_POLL_MS);
+	}
+}
+
+void
+gta4l_battery_start(void)
+{
+	int enabled = 1;
+	thread_t thread;
+
+	if (PE_parse_boot_argn(GTA4L_BATTERY_ARG, &enabled,
+	    sizeof(enabled)) && enabled == 0) {
+		return;
+	}
+	if (batt_started) {
+		return;
+	}
+	batt_started = 1;
+	if (kernel_thread_start(batt_thread, 0, &thread) != KERN_SUCCESS) {
+		kprintf("GTA4L-BATT thread=0\n");
+		return;
+	}
+	thread_deallocate(thread);
+}

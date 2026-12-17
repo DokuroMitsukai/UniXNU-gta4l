@@ -362,7 +362,7 @@ archives = [
   "build-gta4l-novatek.py",
   "build-gta4l-boot-splash.py",
   "build-gta4l-boot-args.py",
-  "build-gta4l-battery-probe.py",
+  "build-gta4l-battery.py",
   "build-gta4l-hid-input.py",
   "build-gta4l-legacy-display-22H390.py",
   "build-gta4l-key-store.py",

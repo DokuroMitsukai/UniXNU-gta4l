@@ -1,0 +1,120 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* Host unit test for the pure-C gta4l QGauge battery model. */
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "Gta4lBattery.h"
+
+static struct gta4l_battery_inputs
+input(int vruv, int iua, int subtype, int plug, int stage, int typec)
+{
+	struct gta4l_battery_inputs in = {0};
+	long long vraw = ((long long)vruv * 1000 + 194637 / 2) / 194637;
+	long long lsb = subtype == 3 ? 152588 : 305176;
+	long long iraw = (-(long long)iua * 1000 +
+	    (iua >= 0 ? lsb / 2 : -lsb / 2)) / lsb;
+
+	in.voltage_raw = vraw & 0xffff;
+	in.current_raw = iraw & 0xffff;
+	in.subtype = subtype;
+	in.present_raw = 1;
+	in.usb_plug = plug;
+	in.otg = 0;
+	in.charger_status = stage;
+	in.typec_status = typec;
+	return in;
+}
+
+int
+main(void)
+{
+	struct gta4l_battery_state st;
+	struct gta4l_battery_inputs in;
+	struct gta4l_battery_sample out;
+
+	assert(gta4l_battery_decode_voltage_uv(0x8000) < 0);
+	assert(gta4l_battery_decode_voltage_uv(0) < 0);
+	assert(gta4l_battery_decode_voltage_uv(19780) == 3849919);
+	assert(gta4l_battery_decode_current_ua(0xf333, 3) > 499000 &&
+	    gta4l_battery_decode_current_ua(0xf333, 3) < 501000);
+	assert(gta4l_battery_decode_current_ua(0x07ae, 3) < -298000 &&
+	    gta4l_battery_decode_current_ua(0x07ae, 3) > -301000);
+	assert(gta4l_battery_decode_current_ua(0x8000, 3) < -1000000000);
+	assert(gta4l_battery_ocv_soc(4377700) == 100);
+	assert(gta4l_battery_ocv_soc(3866700) == 50);
+	assert(gta4l_battery_ocv_soc(3000000) == 0);
+	assert(gta4l_battery_ocv_soc(2500000) == 0);
+	assert(gta4l_battery_ocv_soc(4070000) > 71 &&
+	    gta4l_battery_ocv_soc(4070000) < 75);
+
+	gta4l_battery_state_init(&st);
+	assert(st.design_uah == 7040000 && st.full_uah == 7040000);
+
+	/* PC attached: 3.85 V, +500 mA, full-on charging, USB standard Rp. */
+	in = input(3850000, 500000, 3, 1, 3, 0x08);
+	in.now_ms = 10000;
+	gta4l_battery_step(&st, &in, &out);
+	assert(out.valid && out.present && out.external && out.charging);
+	assert(!out.full && out.stage == 3 && out.adapter_kind == 1);
+	assert(out.voltage_mv > 3840 && out.voltage_mv < 3860);
+	assert(out.current_ma > 490 && out.current_ma < 510);
+	assert(out.percent >= 30 && out.percent <= 35);
+	assert(out.design_mah == 7040 && out.full_mah == 7040);
+	assert(out.adapter_current_ma == 500 && out.adapter_voltage_mv == 5000);
+
+	/* Ten seconds later at +1 A: the count rises, not the voltage. */
+	{
+		int raw_before = out.raw_mah;
+		in = input(3850000, 1000000, 3, 1, 3, 0x08);
+		in.now_ms = 20000;
+		gta4l_battery_step(&st, &in, &out);
+		assert(out.valid && out.external && out.charging);
+		assert(out.raw_mah >= raw_before);
+	}
+
+	/* Wall charger, Type-C 3 A Rp. */
+	in = input(3850000, 0, 3, 1, 4, 0x02);
+	in.now_ms = 30000;
+	gta4l_battery_step(&st, &in, &out);
+	assert(out.external && out.charging && out.stage == 4);
+	assert(out.adapter_kind == 3 && out.adapter_current_ma == 3000);
+
+	/* Watchdog disabled charging: cable in, stage 7, no charging. */
+	in = input(3850000, 0, 3, 1, 7, 0x08);
+	in.now_ms = 40000;
+	gta4l_battery_step(&st, &in, &out);
+	assert(out.valid && out.external && !out.charging && !out.full);
+	assert(out.stage == 7);
+
+	/* Charge termination: full at 100%, not charging. */
+	in = input(4380000, 0, 3, 1, 5, 0x08);
+	in.now_ms = 50000;
+	gta4l_battery_step(&st, &in, &out);
+	assert(out.valid && out.external && out.full && !out.charging);
+	assert(out.percent == 100 && out.stage == 5);
+
+	/* Unplugged: full latch clears, adapter kind disappears. */
+	in = input(4200000, -300000, 3, 0, 0, 0x00);
+	in.now_ms = 60000;
+	gta4l_battery_step(&st, &in, &out);
+	assert(out.valid && !out.external && !out.charging && !out.full);
+	assert(out.adapter_kind == 0 && out.current_ma < -290 &&
+	    out.current_ma > -310);
+
+	/* Invalid voltage sample is not published. */
+	in = input(3850000, 0, 3, 1, 3, 0x08);
+	in.voltage_raw = 0x8000;
+	in.now_ms = 70000;
+	gta4l_battery_step(&st, &in, &out);
+	assert(!out.valid);
+
+	/* Charger off while a cable is in: discharging. */
+	in = input(3850000, -300000, 3, 0, 0, 0x00);
+	in.now_ms = 80000;
+	gta4l_battery_step(&st, &in, &out);
+	assert(out.valid && !out.external && !out.charging);
+
+	printf("PASS gta4l battery core: decode, OCV table, coulomb count, "
+	    "charger stages, full latch and unplug\n");
+	return 0;
+}
