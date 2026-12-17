@@ -194,6 +194,11 @@ Derived directly from `live.dts:800-862, 4305-4340` and `LineageOS/android_kerne
 
 ### 6.3 Trigger Paths & Automated Development Loop `[C]`
 
+> **Current manual reality (2026-12-18):** the owner still reboots the tablet
+> manually. Once in TWRP, the command that actually reboots back into UniXNU is
+> `adb shell /system/bin/twrp reboot`; plain `adb reboot` does not work from
+> this TWRP. Automatic iPadOS -> TWRP reboot is what Rung R1 below is for.
+
 1. **Host USB command (`reboot.recovery` over Track 1 CDC-ACM):**
    Host runs `debug_terminal.py --command reboot.recovery` -> device flushes `BootLog`, sets recovery target, calls `reboot_kernel(RB_AUTOBOOT)` -> tablet boots straight into TWRP -> host runs `adb wait-for-recovery`, pulls `gta4l-log` via `scripts/pull-gta4l-log.sh`, runs `check-gta4l-preflash.py`, and flashes the next `BOOT` image.
 2. **In-OS / Local trigger:**

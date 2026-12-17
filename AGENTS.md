@@ -48,6 +48,12 @@ write and verify an image, then hand the device back. Do not issue
 `adb reboot`, `reboot`, `fastboot reboot` or an equivalent unless the owner
 explicitly asks for it in that turn.
 
+When the owner does reboot from TWRP back into UniXNU (split-boot layout), the
+working command is `adb shell /system/bin/twrp reboot`; plain `adb reboot` does
+not work from this TWRP. This is still a manual, owner-issued reboot for now;
+automatic reboot-to-TWRP from iPadOS (Rung R1) is future work and does not
+change the owner-starts-every-boot rule.
+
 Run from UniXNU:
 
 ```sh
