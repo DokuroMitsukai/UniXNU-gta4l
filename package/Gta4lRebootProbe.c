@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 /*
- * gta4l Rung R1.0 read-only reboot/PON/IMEM/SMMU probe.
+ * gta4l Rung R1.0 read-only reboot/PON/IMEM probe.
  *
- * Runs once from bsd_init and logs the handoff state needed to plan
- * reboot-to-recovery (Rung R1): PSCI version and SYSTEM_RESET feature
- * bits, PM6125 PON PPID 0x008 ownership and PON registers, IMEM/dload
- * cookies and tcsr boot-mode state, and the apps_smmu stream table plus
- * CB1 context registers. It performs no PMIC write and no reboot; the
- * only MMIO store is the SPMI observer read command word.
+ * Runs once from bsd_init when gta4l-reboot-probe is nonzero and logs the
+ * handoff state needed to plan reboot-to-recovery (Rung R1): PSCI version
+ * and SYSTEM_RESET feature bits (bit 1), PM6125 PON PPID 0x008 ownership,
+ * spare/reset registers and the S1/S2 button reset timers (bit 2), and the
+ * IMEM restart/dload cookies (bit 4). It performs no PMIC write and no
+ * reboot; the only MMIO store is the SPMI observer read command word.
+ *
+ * TCSR boot-misc (0x003d3000) is deliberately not read: LineageOS reaches
+ * it only through scm_io_write, i.e. it is TZ-protected, and a direct
+ * read reset the tablet in Gen 82. apps_smmu is left to the USB rungs.
  */
 #include <sys/types.h>
 #include <pexpert/pexpert.h>
@@ -49,40 +53,32 @@
 #define GTA4L_RP_PON_SPARE 0x8fu
 #define GTA4L_RP_PON_PS_HOLD_CTL 0x5au
 #define GTA4L_RP_PON_PS_HOLD_CTL2 0x5bu
+/* qpnp-power-on.h / qpnp-power-on.c offsets from the PON base (0x0800). */
+#define GTA4L_RP_PON_KPDPWR_S1_TIMER 0x40u
+#define GTA4L_RP_PON_KPDPWR_S2_TIMER 0x41u
+#define GTA4L_RP_PON_KPDPWR_S2_CNTL 0x42u
+#define GTA4L_RP_PON_KPDPWR_S2_CNTL2 0x43u
+#define GTA4L_RP_PON_RESIN_S1_TIMER 0x44u
+#define GTA4L_RP_PON_RESIN_S2_TIMER 0x45u
+#define GTA4L_RP_PON_RESIN_S2_CNTL 0x46u
+#define GTA4L_RP_PON_RESIN_S2_CNTL2 0x47u
+#define GTA4L_RP_PON_CHORD_S1_TIMER 0x48u
+#define GTA4L_RP_PON_CHORD_S2_TIMER 0x49u
+#define GTA4L_RP_PON_CHORD_S2_CNTL 0x4au
+#define GTA4L_RP_PON_CHORD_S2_CNTL2 0x4bu
 
 #define GTA4L_RP_IMEM_BASE 0x0c125000u
 #define GTA4L_RP_IMEM_SIZE 0x1000u
 #define GTA4L_RP_IMEM_RESTART_OFF 0x65cu
 #define GTA4L_RP_IMEM_DLOAD_OFF 0x01cu
 #define GTA4L_RP_IMEM_UPLOAD_OFF 0x66cu
-#define GTA4L_RP_TCSR_BOOT_MISC 0x003d3000u
-#define GTA4L_RP_TCSR_SIZE 0x1000u
-
-#define GTA4L_RP_SMMU_BASE 0x0c600000u
-#define GTA4L_RP_SMMU_SIZE 0x80000u
-#define GTA4L_RP_SMMU_SCR0 0x0000u
-#define GTA4L_RP_SMMU_ID0 0x0020u
-#define GTA4L_RP_SMMU_ID1 0x0024u
-#define GTA4L_RP_SMMU_ID2 0x0028u
-#define GTA4L_RP_SMMU_GFSR 0x0048u
-#define GTA4L_RP_SMMU_GFSYNR0 0x0050u
-#define GTA4L_RP_SMMU_SMR(n) (0x0800u + 4u * (n))
-#define GTA4L_RP_SMMU_S2CR(n) (0x0c00u + 4u * (n))
-#define GTA4L_RP_SMMU_MAX_STREAMS 128u
-#define GTA4L_RP_SMMU_CB_SCTLR 0x0000u
-#define GTA4L_RP_SMMU_CB_TCR2 0x0010u
-#define GTA4L_RP_SMMU_CB_TTBR0 0x0020u
-#define GTA4L_RP_SMMU_CB_TCR 0x0030u
-#define GTA4L_RP_SMMU_CB_MAIR0 0x0038u
-#define GTA4L_RP_SMMU_CB_FSR 0x0058u
-#define GTA4L_RP_SMMU_CB_FAR 0x0060u
-#define GTA4L_RP_SMMU_CB_FSYNR0 0x0068u
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 extern vm_offset_t ml_io_map_unmappable(vm_offset_t, vm_size_t, unsigned int);
 extern void IODelay(unsigned int microseconds);
 extern void IOSleep(unsigned int milliseconds);
 extern void thread_terminate(thread_t thread);
+extern void gta4l_log_flush_now(void);
 
 void gta4l_reboot_probe_start(void);
 static int gta4l_reboot_probe_ran;
@@ -220,6 +216,8 @@ rp_spmi_read8(const struct rp_spmi *s, uint32_t ppid, uint32_t off)
 	return (int)(rp_read32(channel, GTA4L_RP_SPMI_OBS_RDATA0) & 0xffu);
 }
 
+static void rp_pon_timers(const struct rp_spmi *s);
+
 static void
 rp_pon(void)
 {
@@ -257,13 +255,62 @@ rp_pon(void)
 	    subtype, spare,
 	    rp_spmi_read8(&s, GTA4L_RP_PON_PPID, GTA4L_RP_PON_PS_HOLD_CTL),
 	    rp_spmi_read8(&s, GTA4L_RP_PON_PPID, GTA4L_RP_PON_PS_HOLD_CTL2));
+	gta4l_log_flush_now();
+	rp_pon_timers(&s);
+}
+
+/* S2 timer field i means (2^i - 1) * 10 s; S1 is an index into s1_delay. */
+static unsigned
+rp_s2_sec(unsigned v)
+{
+	v &= 0x7u;
+	return v == 0u ? 0u : ((1u << v) - 1u) * 10u;
+}
+
+static void
+rp_pon_timers(const struct rp_spmi *s)
+{
+	static const unsigned short s1_ms[16] = {
+		0, 32, 56, 80, 138, 184, 272, 408,
+		608, 904, 1352, 2048, 3072, 4480, 6720, 10256
+	};
+
+	kprintf("GTA4L-REBOOT pon kpdpwr s1=%u s2=%u ctl=%u en=%u\n",
+	    s1_ms[rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_KPDPWR_S1_TIMER) & 0xfu],
+	    rp_s2_sec(rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_KPDPWR_S2_TIMER)),
+	    rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_KPDPWR_S2_CNTL) & 0xfu,
+	    (rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_KPDPWR_S2_CNTL2) >> 7) & 1u);
+	gta4l_log_flush_now();
+	kprintf("GTA4L-REBOOT pon resin s1=%u s2=%u ctl=%u en=%u\n",
+	    s1_ms[rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_RESIN_S1_TIMER) & 0xfu],
+	    rp_s2_sec(rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_RESIN_S2_TIMER)),
+	    rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_RESIN_S2_CNTL) & 0xfu,
+	    (rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_RESIN_S2_CNTL2) >> 7) & 1u);
+	gta4l_log_flush_now();
+	kprintf("GTA4L-REBOOT pon chord s1=%u s2=%u ctl=%u en=%u\n",
+	    s1_ms[rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_CHORD_S1_TIMER) & 0xfu],
+	    rp_s2_sec(rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_CHORD_S2_TIMER)),
+	    rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_CHORD_S2_CNTL) & 0xfu,
+	    (rp_spmi_read8(s, GTA4L_RP_PON_PPID,
+	    GTA4L_RP_PON_CHORD_S2_CNTL2) >> 7) & 1u);
+	gta4l_log_flush_now();
 }
 
 static void
 rp_imem(void)
 {
 	uintptr_t imem;
-	uintptr_t tcsr;
 
 	imem = ml_io_map_unmappable(GTA4L_RP_IMEM_BASE,
 	    GTA4L_RP_IMEM_SIZE, 7);
@@ -276,126 +323,60 @@ rp_imem(void)
 		    rp_read32(imem, GTA4L_RP_IMEM_DLOAD_OFF),
 		    rp_read32(imem, GTA4L_RP_IMEM_UPLOAD_OFF));
 	}
-	tcsr = ml_io_map_unmappable(GTA4L_RP_TCSR_BOOT_MISC,
-	    GTA4L_RP_TCSR_SIZE, 7);
-	if (tcsr == 0) {
-		kprintf("GTA4L-REBOOT tcsr map-fail\n");
-	} else {
-		kprintf("GTA4L-REBOOT tcsr=0x%08x\n", rp_read32(tcsr, 0));
-	}
-}
-
-static void
-rp_smmu(void)
-{
-	uintptr_t base;
-	uint32_t scr0;
-	uint32_t id0;
-	uint32_t id1;
-	uint32_t id2;
-	uint32_t gfsr;
-	uint32_t gfsynr0;
-	uint32_t nsmrg;
-	uint32_t pgshift;
-	uint32_t numpage;
-	uint32_t numcb;
-	uint32_t gr1;
-	uint32_t index;
-
-	base = (uintptr_t)ml_io_map(GTA4L_RP_SMMU_BASE,
-	    GTA4L_RP_SMMU_SIZE);
-	if (base == 0) {
-		kprintf("GTA4L-REBOOT smmu map-fail\n");
-		return;
-	}
-	scr0 = rp_read32(base, GTA4L_RP_SMMU_SCR0);
-	id0 = rp_read32(base, GTA4L_RP_SMMU_ID0);
-	id1 = rp_read32(base, GTA4L_RP_SMMU_ID1);
-	id2 = rp_read32(base, GTA4L_RP_SMMU_ID2);
-	gfsr = rp_read32(base, GTA4L_RP_SMMU_GFSR);
-	gfsynr0 = rp_read32(base, GTA4L_RP_SMMU_GFSYNR0);
-	nsmrg = id0 & 0xffu;
-	if (nsmrg > GTA4L_RP_SMMU_MAX_STREAMS) {
-		nsmrg = GTA4L_RP_SMMU_MAX_STREAMS;
-	}
-	kprintf("GTA4L-REBOOT smmu scr0=%08x id0=%08x id1=%08x id2=%08x "
-	    "gfsr=%08x gfsynr0=%08x nsmrg=%u\n", scr0, id0, id1, id2,
-	    gfsr, gfsynr0, nsmrg);
-	for (index = 0; index < nsmrg; index++) {
-		uint32_t smr = rp_read32(base, GTA4L_RP_SMMU_SMR(index));
-		uint32_t s2cr;
-		uint32_t type;
-		uint32_t cb;
-
-		if ((smr & 0x80000000u) == 0u) {
-			continue;
-		}
-		s2cr = rp_read32(base, GTA4L_RP_SMMU_S2CR(index));
-		type = (s2cr >> 16) & 0x3u;
-		cb = s2cr & 0xffu;
-		kprintf("GTA4L-REBOOT smr[%u]=%08x s2cr=%08x type=%u cb=%u\n",
-		    index, smr, s2cr, type, cb);
-	}
-	pgshift = ((id1 & 0x80000000u) != 0u) ? 16u : 12u;
-	numpage = 1u << (((id1 >> 28) & 0x7u) + 1u);
-	numcb = id1 & 0xffu;
-	gr1 = 1u << pgshift;
-	if (numcb > 1u) {
-		uint32_t cbar = rp_read32(base, gr1 + 4u);
-		uint32_t cba2r = rp_read32(base, gr1 + 0x800u + 4u);
-		uint32_t cb_base = (numpage + 1u) << pgshift;
-		uint32_t sctlr = rp_read32(base, cb_base +
-		    GTA4L_RP_SMMU_CB_SCTLR);
-		uint64_t ttbr0 = (uint64_t)rp_read32(base, cb_base +
-		    GTA4L_RP_SMMU_CB_TTBR0) |
-		    ((uint64_t)rp_read32(base, cb_base + 4u +
-		    GTA4L_RP_SMMU_CB_TTBR0) << 32);
-
-		kprintf("GTA4L-REBOOT cb1 cbar=%08x cba2r=%08x sctlr=%08x "
-		    "ttbr0=%016llx tcr=%08x mair0=%08x fsr=%08x far=%08x "
-		    "fsynr0=%08x\n", cbar, cba2r, sctlr,
-		    (unsigned long long)ttbr0,
-		    rp_read32(base, cb_base + GTA4L_RP_SMMU_CB_TCR),
-		    rp_read32(base, cb_base + GTA4L_RP_SMMU_CB_MAIR0),
-		    rp_read32(base, cb_base + GTA4L_RP_SMMU_CB_FSR),
-		    rp_read32(base, cb_base + GTA4L_RP_SMMU_CB_FAR),
-		    rp_read32(base, cb_base + GTA4L_RP_SMMU_CB_FSYNR0));
-	}
 }
 
 static void
 rp_thread(void *arg, wait_result_t wait_result)
 {
-	(void)arg;
+	int mask = (int)(uintptr_t)arg;
+
 	(void)wait_result;
-	IOSleep(2000);
-	kprintf("GTA4L-REBOOT start\n");
-	rp_psci();
-	kprintf("GTA4L-REBOOT psci-done\n");
-	rp_pon();
-	kprintf("GTA4L-REBOOT pon-done\n");
-	rp_imem();
-	kprintf("GTA4L-REBOOT imem-done\n");
-	rp_smmu();
+	IOSleep(8000);
+	kprintf("GTA4L-REBOOT start mask=0x%x\n", mask);
+	gta4l_log_flush_now();
+	if (mask & 1) {
+		rp_psci();
+		gta4l_log_flush_now();
+		kprintf("GTA4L-REBOOT psci-done\n");
+		gta4l_log_flush_now();
+		IOSleep(200);
+	}
+	if (mask & 2) {
+		rp_pon();
+		kprintf("GTA4L-REBOOT pon-done\n");
+		gta4l_log_flush_now();
+		IOSleep(200);
+	}
+	if (mask & 4) {
+		rp_imem();
+		gta4l_log_flush_now();
+		kprintf("GTA4L-REBOOT imem-done\n");
+		gta4l_log_flush_now();
+		IOSleep(200);
+	}
 	kprintf("GTA4L-REBOOT done\n");
+	gta4l_log_flush_now();
 	thread_terminate(current_thread());
 }
 
 void
 gta4l_reboot_probe_start(void)
 {
-	int enabled = 1;
+	int mask = 0;
 	thread_t thread;
 
 	if (gta4l_reboot_probe_ran) {
 		return;
 	}
-	if (PE_parse_boot_argn(GTA4L_RP_ARG, &enabled, sizeof(enabled)) &&
-	    enabled == 0) {
+	/* Opt-in bitmask: 1 PSCI, 2 PON + timers, 4 IMEM. */
+	if (!PE_parse_boot_argn(GTA4L_RP_ARG, &mask, sizeof(mask)) ||
+	    mask <= 0) {
 		return;
 	}
+	mask &= 7;
 	gta4l_reboot_probe_ran = 1;
-	if (kernel_thread_start(rp_thread, 0, &thread) != KERN_SUCCESS) {
+	if (kernel_thread_start(rp_thread, (void *)(uintptr_t)mask,
+	    &thread) != KERN_SUCCESS) {
 		kprintf("GTA4L-REBOOT thread=0\n");
 		return;
 	}
