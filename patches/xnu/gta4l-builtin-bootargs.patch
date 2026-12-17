@@ -1,44 +1,15 @@
---- a/pexpert/gen/bootargs.c
-+++ b/pexpert/gen/bootargs.c
-@@ -187,13 +187,22 @@
- 	return arg_found;
- }
- 
-+extern const char *gta4l_boot_args_default(void);
+--- a/pexpert/arm/pe_bootargs.c
++++ b/pexpert/arm/pe_bootargs.c
+@@ -8,5 +8,8 @@
+ PE_boot_args(
+ 	void)
+ {
+-	return (char *)((boot_args *)PE_state.bootArgs)->CommandLine;
++	extern const char *gta4l_boot_args_effective(const char *command_line);
 +
- boolean_t
- PE_parse_boot_argn(
- 	const char      *arg_string,
- 	void            *arg_ptr,
- 	int                     max_len)
- {
--	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, max_len, FALSE);
-+	if (PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, max_len, FALSE)) {
-+		return TRUE;
-+	}
-+	/* Board defaults compiled into the kernel apply only when the command
-+	 * line omits the key; the command line always wins and key=0 turns a
-+	 * default off. */
-+	return PE_parse_boot_argn_internal((char *)gta4l_boot_args_default(),
-+	    arg_string, arg_ptr, max_len, FALSE);
++	return (char *)gta4l_boot_args_effective(
++	    (char *)((boot_args *)PE_state.bootArgs)->CommandLine);
  }
- 
- boolean_t
---- a/pexpert/gen/bootargs.c
-+++ b/pexpert/gen/bootargs.c
-@@ -213,7 +213,11 @@
- 	char            *arg_ptr,
- 	int                     strlen)
- {
--	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, strlen, TRUE);
-+	if (PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, strlen, TRUE)) {
-+		return TRUE;
-+	}
-+	return PE_parse_boot_argn_internal((char *)gta4l_boot_args_default(),
-+	    arg_string, arg_ptr, strlen, TRUE);
- }
- 
- #if defined(CONFIG_XNUPOST)
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
 @@ -815,6 +815,10 @@

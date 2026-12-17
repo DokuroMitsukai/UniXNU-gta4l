@@ -132,12 +132,17 @@ def main():
         if 'gta4l-builtin-bootargs.patch' not in series.read_text():
             bad.append(f'{series.name} lacks the patch')
     patch = PATCH.read_text()
-    for needle in ('gta4l_boot_args_default', 'PE_parse_boot_argn_internal((char *)gta4l_boot_args_default()',
+    for needle in ('gta4l_boot_args_effective', 'pexpert/arm/pe_bootargs.c',
                    'gta4l_boot_args_log', 'bsd/kern/bsd_init.c'):
         if needle not in patch:
             bad.append(f'patch lacks {needle}')
-    if 'gta4l_boot_args_default' not in SOURCE.read_text():
-        bad.append('source lacks gta4l_boot_args_default')
+    source = SOURCE.read_text()
+    if 'gta4l_boot_args_effective' not in source:
+        bad.append('source lacks gta4l_boot_args_effective')
+    if 'gta4l_boot_args_has_key' not in source:
+        bad.append('source lacks command-line key filter')
+    if 'PE_parse_boot_argn_internal' in patch:
+        bad.append('patch must not duplicate the parser fallback')
     if bad:
         raise SystemExit('boot-args gate failed: ' + '; '.join(bad))
     print(f'PASS gta4l 18 boot args: cmdline {len(cmdline)} args '

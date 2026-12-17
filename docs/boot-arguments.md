@@ -57,12 +57,15 @@ The 18 payload takes its short command line from
 Board-stable arguments live in `configs/gta4l_18_bootargs` (41 arguments,
 837 bytes) and are compiled into `libGta4lBootArgs.a` by
 `scripts/build-gta4l-boot-args.py`; `patches/xnu/gta4l-builtin-bootargs.patch`
-makes `PE_parse_boot_argn`/`PE_parse_boot_arg_str` fall back to that string
-only when the key is absent from the command line. The command line always
-wins, and `key=0` on the command line turns a default off. Dash flags such as
-`-no_corpses` stay on the command line because they cannot be disabled from
-the defaults. The kernel logs the effective defaults once as
-`GTA4L-BOOTARGS <args>` after the handoff audit runs.
+makes `PE_boot_args()` return the command line with every default whose key
+is not already present appended once (`gta4l_boot_args_effective`). Both
+`PE_parse_boot_argn`/`PE_parse_boot_arg_str` and raw-token consumers (the
+eMMC block argument counts and touch panel scan) therefore see the same
+effective string. The command line always wins, and `key=0` on the command
+line turns a default off. Dash flags such as `-no_corpses` stay on the
+command line because they cannot be disabled from the defaults. The kernel
+logs the effective defaults once as `GTA4L-BOOTARGS <args>` after the handoff
+audit runs.
 
 The defaults cover display/backlight/panel/logo, touch/HID, the eMMC block
 settings, CPU/power/OS and the button HID service, including
