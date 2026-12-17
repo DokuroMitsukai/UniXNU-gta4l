@@ -323,7 +323,7 @@ text_fixups = []
 # panic screen draws through the kernel vinfo and uses the larger zero cave
 # after the entry padding.
 panic_screen = true
-entry_probe_panic_cave = "0xfffffff0074ba04c"
+entry_probe_panic_cave = "0xfffffff0074be04c"
 entry_probe_no_bars = true
 
 [os_overrides."ipados-18.7.12-22H390".userdata]
@@ -365,6 +365,7 @@ archives = [
   "build-gta4l-battery.py",
   "build-gta4l-reboot-probe.py",
   "build-gta4l-reset.py",
+  "build-gta4l-usb.py",
   "build-gta4l-hid-input.py",
   "build-gta4l-legacy-display-22H390.py",
   "build-gta4l-key-store.py",

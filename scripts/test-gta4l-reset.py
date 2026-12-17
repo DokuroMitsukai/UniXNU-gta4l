@@ -154,7 +154,12 @@ def main():
         assert 'gta4l-reset.patch' in text, series.name
         idx = [i for i, l in enumerate(text.splitlines()) if 'gta4l-reset.patch' in l][0]
         lines = [l for l in text.splitlines() if l.strip() and not l.startswith('#')]
-        assert lines[-1].endswith('gta4l-reset.patch'), f'{series.name}: reset patch must be last'
+        assert 'device:patches/xnu/gta4l-reset.patch' in lines
+        if 'device:patches/xnu/gta4l-usb.patch' in lines:
+            assert lines.index('device:patches/xnu/gta4l-reset.patch') < lines.index('device:patches/xnu/gta4l-usb.patch')
+            assert lines[-1].endswith('gta4l-usb.patch')
+        else:
+            assert lines[-1].endswith('gta4l-reset.patch')
     for series in SERIES17:
         assert 'gta4l-reset.patch' not in series.read_text(), series.name
     patch = PATCH.read_text()
