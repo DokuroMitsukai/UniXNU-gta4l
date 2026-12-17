@@ -94,6 +94,22 @@ main(void)
 	assert(out.valid && out.external && out.charging && !out.full);
 	assert(out.percent < 100 && out.stage == 3);
 
+	/* Charger disabled by the watchdog: plugged, no current. The count
+	 * must hold instead of settling up toward the open-circuit table. */
+	in = input(4334000, 0, 3, 1, 7, 0x02);
+	in.now_ms = 55000;
+	gta4l_battery_step(&st, &in, &out);
+	{
+		int before = out.percent;
+
+		for (int i = 0; i < 30; i++) {
+			in.now_ms += 10000;
+			gta4l_battery_step(&st, &in, &out);
+		}
+		assert(out.valid && out.external && !out.charging && !out.full);
+		assert(out.percent == before);
+	}
+
 	/* Charge termination: full at 100%, not charging. */
 	in = input(4380000, 0, 3, 1, 5, 0x08);
 	in.now_ms = 50000;

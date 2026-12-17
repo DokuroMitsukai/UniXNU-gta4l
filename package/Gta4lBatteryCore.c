@@ -267,7 +267,10 @@ gta4l_battery_step(struct gta4l_battery_state *state,
 	}
 	state->last_ms = in->now_ms;
 
-	if (!state->anchored && batt_abs(ibat_ua) < BATT_SETTLE_UA) {
+	/* Settle toward OCV only on battery: while external is set the
+	 * charger holds the voltage up, and a disabled charger leaves the
+	 * count parked there instead of climbing toward the OCV table. */
+	if (!state->anchored && !external && batt_abs(ibat_ua) < BATT_SETTLE_UA) {
 		settle = (int64_t)gta4l_battery_ocv_soc(ocv_uv) *
 		    state->full_uah / 100;
 		state->charge_uah += (settle - state->charge_uah) /
