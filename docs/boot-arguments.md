@@ -96,7 +96,7 @@ list and is passed only for a trace boot.
 | Argument | Effect |
 | --- | --- |
 | `gta4l-deadline=SECONDS` | Panic with the compact diagnostic screen after SECONDS. Omit it for normal use |
-| `gta4l-batt-probe=1` | 18.7.12 only: read-only PMI632 charger/QGauge/ADC and USB-handoff probe thread logging `GTA4L-BATT` lines to `gta4l-log` every 30 s for 10 min then every 5 min. Inert unless set |
+| `gta4l-battery=0` | 18.7.12 only: disable the read-only PMI632 QGauge `IOPMPowerSource` service (default `gta4l-battery=1` in `configs/gta4l_18_bootargs`). No charger/PMIC writes |
 | `gta4l-touch-panel=N` | Override the touch panel default |
 | `gta4l-emmc-probe=N`, `gta4l-emmc-partobs`, `-partcmp`, `-partread`, `-deblock`, `-breakup`, `-sweep`, `-consume`, `-width`, `-widthhold`, `-widthpub`, `-speed`, `-bulk`, `-live`, `-vread`, `-slow`, `-mb` | Historical eMMC measurement rungs, kept for regression diagnosis; see [storage.md](storage.md) |
 | `gta4l-sdhci-snapshot`, `gta4l-sdhci-audit`, `gta4l-sdhci-host-init` | SDHCI register snapshot, handoff audit and host-init diagnostics |
