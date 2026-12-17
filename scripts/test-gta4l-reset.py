@@ -77,7 +77,8 @@ def main():
     assert '__atomic_compare_exchange_n(&PE_halt_restart' in code
     assert '__ATOMIC_ACQ_REL' in code and '__ATOMIC_ACQUIRE' in code
     assert 'static void r1_thread(void *, wait_result_t) __attribute__((noreturn));' in code
-    assert 'reboot_kernel(RB_AUTOBOOT, "recovery")' in code
+    assert 'reboot_kernel(RB_AUTOBOOT | RB_QUICK, "recovery")' in code
+    assert 'proc_shutdown' not in code
     assert 'GTA4L_RESET_ARG' in code and 'PE_parse_boot_argn(GTA4L_RESET_ARG' in code
     assert '__atomic_store_n(&r1_armed, 1, __ATOMIC_RELEASE)' in code
     assert '__atomic_load_n(&r1_armed, __ATOMIC_ACQUIRE)' in code

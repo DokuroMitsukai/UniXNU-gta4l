@@ -360,7 +360,10 @@ r1_thread(void *arg, wait_result_t wait_result)
 			__atomic_store_n(&r1_armed, 1, __ATOMIC_RELEASE);
 			kprintf("GTA4L-R1 armed\n");
 			gta4l_log_flush_now();
-			(void)reboot_kernel(RB_AUTOBOOT, "recovery");
+			/* RB_QUICK: sync, then host_reboot -> PE_halt_restart directly.
+			 * Regular reboot_kernel would SIGTERM launchd and panic on
+			 * this port because initproc_spawned never becomes true. */
+			(void)reboot_kernel(RB_AUTOBOOT | RB_QUICK, "recovery");
 			kprintf("GTA4L-R1 reboot-returned\n");
 			gta4l_log_flush_now();
 			__atomic_store_n(&r1_armed, 0, __ATOMIC_RELEASE);
