@@ -287,6 +287,8 @@ batt_spmi_write8(uintptr_t channel, uint32_t offset, uint32_t value)
 	return 0;
 }
 
+static int batt_pet_logged;
+
 static void
 batt_persist_apply(const struct gta4l_persist_decision *decision)
 {
@@ -295,7 +297,12 @@ batt_persist_apply(const struct gta4l_persist_decision *decision)
 	if (decision->pet && !batt_persist_disabled) {
 		rc = batt_spmi_write8(batt_spmi_ctx.ch216,
 		    BATT_MISC_WDOG_PET, 1u);
-		kprintf("GTA4L-BATT keeper pet err=%d\n", rc);
+		if (rc != 0 || !batt_pet_logged) {
+			kprintf("GTA4L-BATT keeper pet err=%d\n", rc);
+		}
+		if (rc == 0) {
+			batt_pet_logged = 1;
+		}
 		if (rc != 0) {
 			batt_persist_disabled = 1;
 		}
@@ -312,7 +319,7 @@ batt_persist_apply(const struct gta4l_persist_decision *decision)
 			kprintf("GTA4L-BATT keeper recover off err=%d\n", rc1);
 			return;
 		}
-		IODelay(100000);
+		IOSleep(100);
 		for (tries = 0; tries < 3; tries++) {
 			rc2 = batt_spmi_write8(batt_spmi_ctx.ch210,
 			    BATT_SMB5_CHG_ENABLE_CMD, 1u);
@@ -380,10 +387,13 @@ batt_log_u8(void)
 	int apsd_res = batt_spmi_read8(0x13u, 0x08u);
 	int aicl = batt_spmi_read8(0x13u, 0x80u);
 	int icl = batt_spmi_read8(0x11u, 0x07u);
+	int tc_cfg = batt_spmi_read8(0x15u, 0x44u);
+	int tc_misc = batt_spmi_read8(0x15u, 0x0bu);
 
-	kprintf("GTA4L-BATT u8 wd=%d/%d st2=%d st7=%d en=%d usbin=%d "
-	    "apsd=%d/%d aicl=%d icl=%d\n", wd_cfg, bite_cfg, st2, st7,
-	    en_cmd, usbin, apsd, apsd_res, aicl, icl);
+	kprintf("GTA4L-BATT u8 wd=%02x/%02x st2=%02x st7=%02x en=%02x "
+	    "usbin=%02x apsd=%02x/%02x aicl=%02x icl=%02x tc=%02x/%02x\n",
+	    wd_cfg, bite_cfg, st2, st7, en_cmd, usbin, apsd, apsd_res,
+	    aicl, icl, tc_cfg, tc_misc);
 }
 
 static int
@@ -467,6 +477,11 @@ batt_thread(void *arg, wait_result_t wait_result)
 	uint32_t last_logged = 0xffffffffu;
 	int last_u8_ext = -1;
 	int last_u8_stage = -1;
+	int last_ext = -1;
+	int last_chg = -1;
+	int last_full = -1;
+	int last_stage = -1;
+	int last_soc = -1;
 
 	(void)arg;
 	(void)wait_result;
@@ -503,16 +518,34 @@ batt_thread(void *arg, wait_result_t wait_result)
 			} else {
 				gta4l_battery_step(&state, &in, &sample);
 				if (sample.valid) {
-					kprintf("GTA4L-BATT p=%u ext=%d chg=%d "
-					    "full=%d stg=%d soc=%d v=%d i=%d "
-					    "ocv=%d raw=%04x/%04x\n",
-					    sample.samples, sample.external,
-					    sample.charging, sample.full,
-					    sample.stage, sample.percent,
-					    sample.voltage_mv, sample.current_ma,
-					    sample.ocv_mv,
-					    (unsigned)sample.voltage_raw & 0xffffu,
-					    (unsigned)sample.current_raw & 0xffffu);
+					if (sample.external != last_ext ||
+					    sample.charging != last_chg ||
+					    sample.full != last_full ||
+					    sample.stage != last_stage ||
+					    sample.percent != last_soc ||
+					    sample.samples == 1u ||
+					    (sample.samples % 20u) == 0u) {
+						last_ext = sample.external;
+						last_chg = sample.charging;
+						last_full = sample.full;
+						last_stage = sample.stage;
+						last_soc = sample.percent;
+						kprintf("GTA4L-BATT p=%u ext=%d "
+						    "chg=%d full=%d stg=%d soc=%d "
+						    "v=%d i=%d ocv=%d raw=%04x/%04x\n",
+						    sample.samples, sample.external,
+						    sample.charging, sample.full,
+						    sample.stage, sample.percent,
+						    sample.voltage_mv,
+						    sample.current_ma, sample.ocv_mv,
+						    (unsigned)sample.voltage_raw &
+						    0xffffu,
+						    (unsigned)sample.current_raw &
+						    0xffffu);
+					}
+					if (!sample.external) {
+						batt_pet_logged = 0;
+					}
 					if (sample.external != last_u8_ext ||
 					    sample.stage != last_u8_stage ||
 					    sample.samples == 1u ||

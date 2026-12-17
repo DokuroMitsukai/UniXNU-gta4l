@@ -90,6 +90,12 @@ def main():
                    'batt_log_ownership(0x216u)', 'batt_log_u8()'):
         assert needle in main_c, needle
     assert 'batt_write32(batt_spmi_ctx.cnfg' not in main_c
+    for needle in ('kprintf("GTA4L-BATT u8 wd=%02x/%02x',
+                   'batt_spmi_read8(0x15u, 0x44u)',
+                   'batt_spmi_read8(0x15u, 0x0bu)',
+                   'IOSleep(100);', 'batt_pet_logged'):
+        assert needle in main_c, needle
+    assert 'IODelay(100000)' not in main_c
     assert 'gta4l_battery_persist_step' in main_c and 'batt_persist_apply' in main_c
     assert 'GTA4L_BATTERY_PERSIST_ARG' in header
     assert 'gta4l_battery_start' in main_c and 'gta4l_battery_report' in main_c
