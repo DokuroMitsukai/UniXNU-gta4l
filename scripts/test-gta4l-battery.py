@@ -65,6 +65,7 @@ def main():
     assert 'panic(' not in main_c
     assert 'setNumber(fFullyCharged' not in service, 'FullyCharged must be a boolean'
     assert 'setFlag(fFullyCharged' in service
+    assert 'BATT_RESISTANCE_UOHM 350000' in core and 'GTA4L_BATTERY_POLL_MS 3000u' in header
     assert 'gta4l_battery_start' in main_c and 'gta4l_battery_report' in main_c
     assert 'gta4l_battery_step' in main_c
     assert 'CW2017' not in core + main_c + service

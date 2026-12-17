@@ -58,7 +58,8 @@ main(void)
 	assert(!out.full && out.stage == 3 && out.adapter_kind == 1);
 	assert(out.voltage_mv > 3840 && out.voltage_mv < 3860);
 	assert(out.current_ma > 490 && out.current_ma < 510);
-	assert(out.percent >= 30 && out.percent <= 35);
+	/* 350 mOhm IR correction: 3.85 V at +500 mA reads 3.675 V OCV. */
+	assert(out.percent >= 5 && out.percent <= 8);
 	assert(out.design_mah == 7040 && out.full_mah == 7040);
 	assert(out.adapter_current_ma == 500 && out.adapter_voltage_mv == 5000);
 
@@ -124,6 +125,15 @@ main(void)
 	assert(out.valid && !out.external && !out.charging && !out.full);
 	assert(out.adapter_kind == 0 && out.current_ma < -290 &&
 	    out.current_ma > -310);
+
+	/* Loaded discharge matches the stock gauge: 4.09 V at -650 mA is
+	 * about 4.32 V OCV, near 95%. */
+	gta4l_battery_state_init(&st);
+	in = input(4090000, -650000, 3, 0, 0, 0);
+	in.now_ms = 1000;
+	gta4l_battery_step(&st, &in, &out);
+	assert(out.valid && !out.external && out.percent >= 93 &&
+	    out.percent <= 97);
 
 	/* Invalid voltage sample is not published. */
 	in = input(3850000, 0, 3, 1, 3, 0x08);

@@ -6,7 +6,7 @@
 
 #define GTA4L_BATTERY_ARG "gta4l-battery"
 #define GTA4L_BATTERY_DESIGN_MAH 7040
-#define GTA4L_BATTERY_POLL_MS 10000u
+#define GTA4L_BATTERY_POLL_MS 3000u
 
 struct gta4l_battery_inputs {
 	uint64_t now_ms;
