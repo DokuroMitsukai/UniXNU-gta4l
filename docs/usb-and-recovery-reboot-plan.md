@@ -230,6 +230,7 @@ Derived directly from `live.dts:800-862, 4305-4340` and `LineageOS/android_kerne
 
 ### Deferred (after battery/USB work)
 
+- **U0 observed (2026-12-17, Gen 68):** after EBS the GCC USB GDSC is on (`f8222000`, PWR_ON), every USB branch CBCR is enabled including `ahb2phy_usb` (`9`), DWC3 `GSNPSID=5533330a` and QSCRATCH+8=`4` are readable; apps_smmu `scr0=00250406 id0=4c017e32 id1=50000030 id2=00005111 num_smr=50`, and stream `0x120` matches SMR index 2 `80000120` with `s2cr=00000001` (type translate, CB index 1). UEFI therefore leaves USB clocks/power and an active SMMU translation context on stream `0x120`.
 - Reset-path reads (`PSCI` version/`SYSTEM_RESET`, PM6125 PON APID/EE owner/subtype `0x0805`/`0x088f`, IMEM `0x0c12565c`).
 - Stage R1 reboot-to-recovery (`PE_halt_restart`, IMEM cookie + PSCI first; PON `0x088f` write or `misc` BCB only with explicit owner approval).
 - Stages U4 (native Apple USB) and U5 (host mode, SMB1355, Samsung AFC).
