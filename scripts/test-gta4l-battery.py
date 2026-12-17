@@ -63,6 +63,8 @@ def main():
     assert not re.search(r'\*\(volatile[^)]*\)\s*=', main_c), 'raw MMIO store'
     assert not re.search(r'batt_write[lq]\s*\(', main_c), 'arbitrary write'
     assert 'panic(' not in main_c
+    assert 'setNumber(fFullyCharged' not in service, 'FullyCharged must be a boolean'
+    assert 'setFlag(fFullyCharged' in service
     assert 'gta4l_battery_start' in main_c and 'gta4l_battery_report' in main_c
     assert 'gta4l_battery_step' in main_c
     assert 'CW2017' not in core + main_c + service
@@ -74,7 +76,9 @@ def main():
                    'setCurrentCapacity', 'setMaxCapacity', 'setVoltage',
                    'setAmperage', 'setTimeRemaining', 'DesignCapacity',
                    'FullyCharged', 'registerService', 'updateStatus',
-                   'gta4l_battery_report'):
+                   'gta4l_battery_report', 'AppleRawExternalConnected',
+                   'AppleRawCurrentCapacity', 'AppleRawMaxCapacity',
+                   'NominalChargeCapacity', 'setFlag(fRawExternal'):
         assert needle in service, needle
     assert not re.search(r'\*\(volatile|ml_io_map|SPMI', service)
 

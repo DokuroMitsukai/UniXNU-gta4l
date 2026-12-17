@@ -7,6 +7,7 @@
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMPrivate.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
+#include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSSymbol.h>
@@ -18,11 +19,16 @@ class Gta4lBattery : public IOPMPowerSource {
 	const OSSymbol *fDesignCapacity = nullptr;
 	const OSSymbol *fTransport = nullptr;
 	const OSSymbol *fType = nullptr;
+	const OSSymbol *fRawExternal = nullptr;
+	const OSSymbol *fRawCurrent = nullptr;
+	const OSSymbol *fRawMax = nullptr;
+	const OSSymbol *fNominal = nullptr;
 	bool fPublished = false;
 	bool fHasExternal = false;
 	bool fExternal = false;
 
 	void setNumber(const OSSymbol *key, long long value);
+	void setFlag(const OSSymbol *key, bool value);
 	void setAdapter(const struct gta4l_battery_sample &s);
 
 public:
@@ -49,6 +55,15 @@ Gta4lBattery::setNumber(const OSSymbol *key, long long value)
 	}
 	setPSProperty(key, number);
 	number->release();
+}
+
+void
+Gta4lBattery::setFlag(const OSSymbol *key, bool value)
+{
+	if (key == nullptr) {
+		return;
+	}
+	setPSProperty(key, value ? kOSBooleanTrue : kOSBooleanFalse);
 }
 
 void
@@ -124,8 +139,13 @@ Gta4lBattery::start(IOService *provider)
 	fDesignCapacity = OSSymbol::withCString("DesignCapacity");
 	fTransport = OSSymbol::withCString("Internal");
 	fType = OSSymbol::withCString("InternalBattery");
+	fRawExternal = OSSymbol::withCString("AppleRawExternalConnected");
+	fRawCurrent = OSSymbol::withCString("AppleRawCurrentCapacity");
+	fRawMax = OSSymbol::withCString("AppleRawMaxCapacity");
+	fNominal = OSSymbol::withCString("NominalChargeCapacity");
 	return fFullyCharged != nullptr && fDesignCapacity != nullptr &&
-	    fTransport != nullptr && fType != nullptr;
+	    fTransport != nullptr && fType != nullptr && fRawExternal != nullptr &&
+	    fRawCurrent != nullptr && fRawMax != nullptr && fNominal != nullptr;
 }
 
 void
@@ -135,6 +155,10 @@ Gta4lBattery::stop(IOService *provider)
 	OSSafeReleaseNULL(fDesignCapacity);
 	OSSafeReleaseNULL(fTransport);
 	OSSafeReleaseNULL(fType);
+	OSSafeReleaseNULL(fRawExternal);
+	OSSafeReleaseNULL(fRawCurrent);
+	OSSafeReleaseNULL(fRawMax);
+	OSSafeReleaseNULL(fNominal);
 	IOPMPowerSource::stop(provider);
 }
 
@@ -152,10 +176,20 @@ Gta4lBattery::update(const struct gta4l_battery_sample &s)
 	setAtWarnLevel(s.percent <= 20);
 	setAtCriticalLevel(s.percent <= 5);
 	setTimeRemaining(s.time_remaining_min);
-	setNumber(fFullyCharged, s.full != 0 ? 1 : 0);
+	setFlag(fFullyCharged, s.full != 0);
 	setNumber(fDesignCapacity, s.design_mah);
+	if (s.raw_mah > 0) {
+		setNumber(fRawCurrent, s.raw_mah);
+	}
+	if (s.full_mah > 0) {
+		setNumber(fRawMax, s.full_mah);
+		setNumber(fNominal, s.full_mah);
+	}
 	setPSProperty(fTransport, const_cast<OSSymbol *>(fTransport));
 	setPSProperty(fType, const_cast<OSSymbol *>(fType));
+	/* iOS powerd reads the raw plug flag for its battery state and gates
+	 * the percentage increase on it; without it a charging rise is ignored. */
+	setFlag(fRawExternal, s.external != 0);
 	setAdapter(s);
 	updateStatus();
 	if (!fPublished) {

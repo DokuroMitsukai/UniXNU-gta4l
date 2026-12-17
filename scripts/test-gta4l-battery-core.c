@@ -86,6 +86,14 @@ main(void)
 	assert(out.valid && out.external && !out.charging && !out.full);
 	assert(out.stage == 7);
 
+	/* Plug-in near full: high voltage, low current, full-on stage must
+	 * keep charging and must not latch full or jump to 100%. */
+	in = input(4352000, 135000, 3, 1, 3, 0x02);
+	in.now_ms = 45000;
+	gta4l_battery_step(&st, &in, &out);
+	assert(out.valid && out.external && out.charging && !out.full);
+	assert(out.percent < 100 && out.stage == 3);
+
 	/* Charge termination: full at 100%, not charging. */
 	in = input(4380000, 0, 3, 1, 5, 0x08);
 	in.now_ms = 50000;

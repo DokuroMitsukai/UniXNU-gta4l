@@ -296,9 +296,7 @@ gta4l_battery_step(struct gta4l_battery_state *state,
 	}
 
 	chg_state = external ? stage : -1;
-	terminated = external && (chg_state == 5 ||
-	    (batt_abs(ibat_ua) < BATT_FULL_UA &&
-	    vbat_uv > BATT_VMAX_UV - BATT_FULL_BELOW_MAX_UV));
+	terminated = external && chg_state == 5;
 	if (terminated) {
 		state->charge_uah = state->full_uah;
 		state->full_latched = 1;
@@ -340,10 +338,9 @@ gta4l_battery_step(struct gta4l_battery_state *state,
 		out->charging = 0;
 	} else if (state->full_latched) {
 		out->charging = 0;
-	} else if (ibat_ua > BATT_CHARGING_UA) {
+	} else if (chg_state >= 1 && chg_state <= 4) {
 		out->charging = 1;
-	} else if (external && ibat_ua > -BATT_CHARGING_UA &&
-	    chg_state >= 1 && chg_state <= 4) {
+	} else if (chg_state < 0 && ibat_ua > BATT_CHARGING_UA) {
 		out->charging = 1;
 	} else {
 		out->charging = 0;
