@@ -13,6 +13,7 @@
 #include <pexpert/pexpert.h>
 #include <machine/machine_routines.h>
 #include <kern/debug.h>
+#include <kern/thread.h>
 
 #define GTA4L_RP_ARG "gta4l-reboot-probe"
 
@@ -80,6 +81,8 @@
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 extern vm_offset_t ml_io_map_unmappable(vm_offset_t, vm_size_t, unsigned int);
 extern void IODelay(unsigned int microseconds);
+extern void IOSleep(unsigned int milliseconds);
+extern void thread_terminate(thread_t thread);
 
 void gta4l_reboot_probe_start(void);
 static int gta4l_reboot_probe_ran;
@@ -299,8 +302,8 @@ rp_smmu(void)
 	uint32_t gr1;
 	uint32_t index;
 
-	base = ml_io_map_unmappable(GTA4L_RP_SMMU_BASE,
-	    GTA4L_RP_SMMU_SIZE, 7);
+	base = (uintptr_t)ml_io_map(GTA4L_RP_SMMU_BASE,
+	    GTA4L_RP_SMMU_SIZE);
 	if (base == 0) {
 		kprintf("GTA4L-REBOOT smmu map-fail\n");
 		return;
@@ -360,10 +363,29 @@ rp_smmu(void)
 	}
 }
 
+static void
+rp_thread(void *arg, wait_result_t wait_result)
+{
+	(void)arg;
+	(void)wait_result;
+	IOSleep(2000);
+	kprintf("GTA4L-REBOOT start\n");
+	rp_psci();
+	kprintf("GTA4L-REBOOT psci-done\n");
+	rp_pon();
+	kprintf("GTA4L-REBOOT pon-done\n");
+	rp_imem();
+	kprintf("GTA4L-REBOOT imem-done\n");
+	rp_smmu();
+	kprintf("GTA4L-REBOOT done\n");
+	thread_terminate(current_thread());
+}
+
 void
 gta4l_reboot_probe_start(void)
 {
 	int enabled = 1;
+	thread_t thread;
 
 	if (gta4l_reboot_probe_ran) {
 		return;
@@ -373,10 +395,9 @@ gta4l_reboot_probe_start(void)
 		return;
 	}
 	gta4l_reboot_probe_ran = 1;
-	kprintf("GTA4L-REBOOT start\n");
-	rp_psci();
-	rp_pon();
-	rp_imem();
-	rp_smmu();
-	kprintf("GTA4L-REBOOT done\n");
+	if (kernel_thread_start(rp_thread, 0, &thread) != KERN_SUCCESS) {
+		kprintf("GTA4L-REBOOT thread=0\n");
+		return;
+	}
+	thread_deallocate(thread);
 }

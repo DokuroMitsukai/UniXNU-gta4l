@@ -39,7 +39,8 @@ def main():
                    '0x0c125000', '0x65cu', '0x01cu', '0x66cu',
                    '0x003d3000', 'ml_io_map_unmappable',
                    '0x0c600000', '0x80000', '0x0800u', '0x0c00u',
-                   'CB_TTBR0', 'cb1 cbar=', 'GTA4L-REBOOT'):
+                   'CB_TTBR0', 'cb1 cbar=', 'GTA4L-REBOOT', 'kernel_thread_start',
+                   'IOSleep(2000)', 'psci-done', 'pon-done', 'imem-done'):
         assert needle in s, needle
     assert 'rp_spmi_read8' in s and 'pon subtype=' in s
     assert 'gta4l_reboot_probe_start' in s
