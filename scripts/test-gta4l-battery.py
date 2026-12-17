@@ -66,6 +66,12 @@ def main():
     assert 'setNumber(fFullyCharged' not in service, 'FullyCharged must be a boolean'
     assert 'setFlag(fFullyCharged' in service
     assert 'BATT_RESISTANCE_UOHM 350000' in core and 'GTA4L_BATTERY_POLL_MS 3000u' in header
+    for needle in ('BATT_SPMI_CNFG_BASE 0x01c0a000u',
+                   'BATT_SPMI_CNFG_SIZE 0x1000u', 'BATT_SPMI_OWNERSHIP 0x0700u',
+                   'batt_log_ownership(0x210u)', 'batt_log_ownership(0x213u)',
+                   'batt_log_ownership(0x216u)', 'batt_log_u8()'):
+        assert needle in main_c, needle
+    assert 'batt_write32(batt_spmi_ctx.cnfg' not in main_c
     assert 'gta4l_battery_start' in main_c and 'gta4l_battery_report' in main_c
     assert 'gta4l_battery_step' in main_c
     assert 'CW2017' not in core + main_c + service

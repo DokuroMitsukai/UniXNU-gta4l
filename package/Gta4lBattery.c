@@ -24,6 +24,9 @@ extern void thread_terminate(thread_t thread);
 
 #define BATT_SPMI_CORE_BASE 0x01c40000u
 #define BATT_SPMI_CORE_SIZE 0x3000u
+#define BATT_SPMI_CNFG_BASE 0x01c0a000u
+#define BATT_SPMI_CNFG_SIZE 0x1000u
+#define BATT_SPMI_OWNERSHIP 0x0700u
 #define BATT_SPMI_OBS_BASE 0x03e00000u
 #define BATT_SPMI_OBS_SIZE 0x100000u
 #define BATT_SPMI_VERSION 0x0000u
@@ -63,6 +66,7 @@ extern void thread_terminate(thread_t thread);
 
 struct batt_spmi {
 	uintptr_t core;
+	uintptr_t cnfg;
 	uintptr_t obs;
 	uint32_t version;
 	uint32_t count;
@@ -94,6 +98,7 @@ static int
 batt_spmi_open(void)
 {
 	uintptr_t core;
+	uintptr_t cnfg;
 	uintptr_t obs;
 	uint32_t apid;
 	uint32_t i;
@@ -102,11 +107,13 @@ batt_spmi_open(void)
 		return 1;
 	}
 	core = ml_io_map(BATT_SPMI_CORE_BASE, BATT_SPMI_CORE_SIZE);
+	cnfg = ml_io_map(BATT_SPMI_CNFG_BASE, BATT_SPMI_CNFG_SIZE);
 	obs = ml_io_map(BATT_SPMI_OBS_BASE, BATT_SPMI_OBS_SIZE);
-	if (core == 0 || obs == 0) {
+	if (core == 0 || cnfg == 0 || obs == 0) {
 		return 0;
 	}
 	batt_spmi_ctx.core = (uintptr_t)core;
+	batt_spmi_ctx.cnfg = (uintptr_t)cnfg;
 	batt_spmi_ctx.obs = (uintptr_t)obs;
 	batt_spmi_ctx.version = batt_read32(batt_spmi_ctx.core,
 	    BATT_SPMI_VERSION);
@@ -194,6 +201,54 @@ batt_now_ms(void)
 	return nanoseconds / 1000000u;
 }
 
+/* Read-only SPMI v5 ownership audit for one PMI632 PPID (Rung B3.0). */
+static void
+batt_log_ownership(uint32_t ppid)
+{
+	uint32_t apid;
+	uint32_t found = 0;
+
+	for (apid = 0; apid < batt_spmi_ctx.count; apid++) {
+		uint32_t value = batt_read32(batt_spmi_ctx.core,
+		    batt_spmi_ctx.map_offset + BATT_SPMI_MAP_STRIDE * apid);
+		uint32_t owner;
+
+		if (value == 0u || ((value >> 8) & 0xfffu) != ppid) {
+			continue;
+		}
+		owner = batt_read32(batt_spmi_ctx.cnfg,
+		    BATT_SPMI_OWNERSHIP + 4u * apid) & 0x7u;
+		kprintf("GTA4L-BATT own ppid=%03x apid=%u ee=%u\n",
+		    ppid, apid, owner);
+		if (owner == 0u) {
+			found++;
+		}
+	}
+	if (found == 0u) {
+		kprintf("GTA4L-BATT own ppid=%03x no-ee0\n", ppid);
+	}
+}
+
+/* Read-only U8 charger/watchdog snapshot (Rung B3.0). */
+static void
+batt_log_u8(void)
+{
+	int wd_cfg = batt_spmi_read8(0x16u, 0x51u);
+	int bite_cfg = batt_spmi_read8(0x16u, 0x53u);
+	int st2 = batt_spmi_read8(0x10u, 0x07u);
+	int st7 = batt_spmi_read8(0x10u, 0x0du);
+	int en_cmd = batt_spmi_read8(0x10u, 0x42u);
+	int usbin = batt_spmi_read8(0x13u, 0x06u);
+	int apsd = batt_spmi_read8(0x13u, 0x07u);
+	int apsd_res = batt_spmi_read8(0x13u, 0x08u);
+	int aicl = batt_spmi_read8(0x13u, 0x80u);
+	int icl = batt_spmi_read8(0x11u, 0x07u);
+
+	kprintf("GTA4L-BATT u8 wd=%d/%d st2=%d st7=%d en=%d usbin=%d "
+	    "apsd=%d/%d aicl=%d icl=%d\n", wd_cfg, bite_cfg, st2, st7,
+	    en_cmd, usbin, apsd, apsd_res, aicl, icl);
+}
+
 static int
 batt_read_u16(uint32_t periph, uint32_t offset, int *raw)
 {
@@ -263,6 +318,8 @@ batt_thread(void *arg, wait_result_t wait_result)
 	struct gta4l_battery_inputs in;
 	int enabled = 1;
 	uint32_t last_logged = 0xffffffffu;
+	int last_u8_ext = -1;
+	int last_u8_stage = -1;
 
 	(void)arg;
 	(void)wait_result;
@@ -274,6 +331,10 @@ batt_thread(void *arg, wait_result_t wait_result)
 	if (batt_spmi_open()) {
 		kprintf("GTA4L-BATT SPMI v=%08x n=%u\n", batt_spmi_ctx.version,
 		    batt_spmi_ctx.count);
+		batt_log_ownership(0x210u);
+		batt_log_ownership(0x213u);
+		batt_log_ownership(0x216u);
+		batt_log_u8();
 	} else {
 		kprintf("GTA4L-BATT SPMI unavailable\n");
 	}
@@ -295,6 +356,14 @@ batt_thread(void *arg, wait_result_t wait_result)
 					    sample.ocv_mv,
 					    (unsigned)sample.voltage_raw & 0xffffu,
 					    (unsigned)sample.current_raw & 0xffffu);
+					if (sample.external != last_u8_ext ||
+					    sample.stage != last_u8_stage ||
+					    sample.samples == 1u ||
+					    (sample.samples % 20u) == 0u) {
+						last_u8_ext = sample.external;
+						last_u8_stage = sample.stage;
+						batt_log_u8();
+					}
 					gta4l_battery_report(&sample);
 				} else if (last_logged != in.now_ms) {
 					last_logged = (uint32_t)in.now_ms;
