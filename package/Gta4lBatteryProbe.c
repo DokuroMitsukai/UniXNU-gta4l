@@ -115,6 +115,104 @@ static const uint32_t batt_qusb2_offsets[BATT_QUSB2_REGS] = {
 #define BATT_FAST_MS 30000u
 #define BATT_SLOW_MS 300000u
 
+/* QUPv3 wrap0 SE2 clocks (gcc-sm6115): vote page 0x01479000 and halt page
+ * 0x0141f000. Only the wrap0/SE2 vote bits and GPLL0 enable are set. */
+#define BATT_GCC_QUP_VOTE_BASE 0x01479000u
+#define BATT_GCC_QUP_HALT_BASE 0x0141f000u
+#define BATT_GCC_QUP_PAGE_SIZE 0x1000u
+#define BATT_GCC_QUP_VOTE_OFF 0x00cu
+#define BATT_GCC_QUP_GPLL0_OFF 0x000u
+#define BATT_GCC_QUP_HALT_M_AHB 0x004u
+#define BATT_GCC_QUP_HALT_S_AHB 0x008u
+#define BATT_GCC_QUP_HALT_CORE 0x00cu
+#define BATT_GCC_QUP_HALT_CORE_2X 0x014u
+#define BATT_GCC_QUP_HALT_SE2 0x3a4u
+#define BATT_GCC_QUP_VOTE_M_AHB (1u << 6)
+#define BATT_GCC_QUP_VOTE_S_AHB (1u << 7)
+#define BATT_GCC_QUP_VOTE_CORE (1u << 8)
+#define BATT_GCC_QUP_VOTE_CORE_2X (1u << 9)
+#define BATT_GCC_QUP_VOTE_SE2 (1u << 12)
+#define BATT_GCC_CBCR_NOC_FSM_MASK (7u << 28)
+#define BATT_GCC_CBCR_FSM_ON (1u << 29)
+#define BATT_GCC_CBCR_HWCG (1u << 1)
+
+/* TLMM west GPIO 6 (SDA) and 7 (SCL): mux function qup2 (index 1 at bit 2,
+ * drive 2 mA, bias-disable). */
+#define BATT_TLMM_WEST_BASE 0x00500000u
+#define BATT_TLMM_WEST_SIZE 0x00060000u
+#define BATT_TLMM_CTL(pin) (0x1000u * (pin))
+#define BATT_TLMM_IO(pin) ((0x1000u * (pin)) + 0x4u)
+#define BATT_TLMM_MUX_QUP2 0x004u
+
+/* QUPv3 wrap0 and SE2 (qupv3_se2_i2c at 0x04a88000). */
+#define BATT_QUP_WRAP_BASE 0x04ac0000u
+#define BATT_QUP_WRAP_SIZE 0x2000u
+#define BATT_QUP_WRAP_HW_VER 0x4u
+#define BATT_SE2_BASE 0x04a88000u
+#define BATT_SE2_SIZE 0x4000u
+#define BATT_SE_FORCE_DEFAULT 0x20u
+#define BATT_SE_OUTPUT_CTRL 0x24u
+#define BATT_SE_CGC_CTRL 0x28u
+#define BATT_SE_STATUS 0x40u
+#define BATT_SE_M_CLK_CFG 0x48u
+#define BATT_SE_CLK_CTRL_RO 0x60u
+#define BATT_SE_IF_DISABLE_RO 0x64u
+#define BATT_SE_FW_REVISION_RO 0x68u
+#define BATT_SE_CLK_SEL 0x7cu
+#define BATT_SE_BYTE_GRAN 0x254u
+#define BATT_SE_DMA_MODE_EN 0x258u
+#define BATT_SE_TX_PACK0 0x260u
+#define BATT_SE_TX_PACK1 0x264u
+#define BATT_SE_I2C_TX_LEN 0x26cu
+#define BATT_SE_I2C_RX_LEN 0x270u
+#define BATT_SE_I2C_SCL 0x278u
+#define BATT_SE_RX_PACK0 0x284u
+#define BATT_SE_RX_PACK1 0x288u
+#define BATT_SE_M_CMD0 0x600u
+#define BATT_SE_M_CMD_CTRL 0x604u
+#define BATT_SE_M_IRQ_STATUS 0x610u
+#define BATT_SE_M_IRQ_EN 0x614u
+#define BATT_SE_M_IRQ_CLEAR 0x618u
+#define BATT_SE_S_IRQ_CLEAR 0x648u
+#define BATT_SE_TX_FIFO0 0x700u
+#define BATT_SE_RX_FIFO0 0x780u
+#define BATT_SE_RX_FIFO_STATUS 0x804u
+#define BATT_SE_TX_WATERMARK 0x80cu
+#define BATT_SE_RX_WATERMARK 0x810u
+#define BATT_SE_RX_RFR_WATERMARK 0x814u
+#define BATT_SE_M_GP_LENGTH 0x910u
+#define BATT_SE_GSI_EVENT_EN 0xe18u
+#define BATT_SE_IRQ_EN 0xe1cu
+#define BATT_SE_HW_PARAM0 0xe24u
+#define BATT_SE_DMA_GENERAL_CFG 0xe30u
+
+#define BATT_GENI_PROTO_I2C 3u
+#define BATT_GENI_OPCODE_SHIFT 27
+#define BATT_I2C_OP_WRITE 0x1u
+#define BATT_I2C_OP_READ 0x2u
+#define BATT_GENI_SLV_SHIFT 9
+#define BATT_GENI_SLV_MASK (0x7fu << BATT_GENI_SLV_SHIFT)
+#define BATT_GENI_I2C_STOP_STRETCH (1u << 2)
+#define BATT_SE_M_IRQ_DONE (1u << 0)
+#define BATT_SE_M_IRQ_ERRORS ((1u << 1) | (1u << 2) | (1u << 3) | \
+	(1u << 9) | (1u << 10) | (1u << 12) | (1u << 13))
+#define BATT_SE_M_IRQ_ADDR_NACK (1u << 10)
+#define BATT_SE_M_IRQ_RX_WM (1u << 26)
+#define BATT_SE_M_IRQ_RX_LAST (1u << 27)
+#define BATT_SE_M_IRQ_TX_WM (1u << 30)
+#define BATT_SE_M_IRQ_ENABLE ((1u << 0) | (1u << 1) | (1u << 2) | \
+	(1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) | (1u << 9) | \
+	(1u << 10) | (1u << 12) | (1u << 13) | BATT_SE_M_IRQ_RX_WM | \
+	BATT_SE_M_IRQ_RX_LAST | BATT_SE_M_IRQ_TX_WM)
+#define BATT_SE_M_CMD_CANCEL (1u << 2)
+#define BATT_SE_RX_WC_MASK 0x1ffffffu
+/* 8-bit packing, four bytes per 32-bit FIFO word, MSB first (I2C). */
+#define BATT_SE_PACK_CFG0 0x0007f8feu
+#define BATT_SE_PACK_CFG1 0x000ffefeu
+#define BATT_CW2017_ADDR 0x63u
+#define BATT_CW2017_REGS 16u
+#define BATT_I2C_POLL_US 200000u
+
 struct batt_spmi {
 	uintptr_t core;
 	uintptr_t obs;
@@ -143,6 +241,27 @@ batt_write32(uintptr_t base, uint32_t offset, uint32_t value)
 {
 	*(volatile uint32_t *)(base + offset) = value;
 }
+
+static inline void
+batt_gcc_write32(uintptr_t base, uint32_t offset, uint32_t value)
+{
+	*(volatile uint32_t *)(base + offset) = value;
+}
+
+static inline void
+batt_tlmm_write32(uintptr_t base, uint32_t offset, uint32_t value)
+{
+	*(volatile uint32_t *)(base + offset) = value;
+}
+
+static inline void
+batt_se_write32(uintptr_t base, uint32_t offset, uint32_t value)
+{
+	*(volatile uint32_t *)(base + offset) = value;
+}
+
+static uint32_t batt_i2c_last_status;
+static uint32_t batt_i2c_last_gp;
 
 static int
 batt_spmi_open(void)
@@ -341,6 +460,351 @@ batt_log_usb_handoff(void)
 	}
 }
 
+static uint32_t
+batt_qup_branch_off(uint32_t value, uint32_t hwcg_aware)
+{
+	if (hwcg_aware != 0u && (value & BATT_GCC_CBCR_HWCG) != 0u) {
+		return 0u;
+	}
+	if ((value & BATT_GCC_CBCR_CLK_OFF) == 0u) {
+		return 0u;
+	}
+	if ((value & BATT_GCC_CBCR_NOC_FSM_MASK) == BATT_GCC_CBCR_FSM_ON) {
+		return 0u;
+	}
+	return 1u;
+}
+
+static int
+batt_se_wait_idle(uintptr_t se)
+{
+	uint32_t i;
+
+	for (i = 0; i < BATT_I2C_POLL_US; i++) {
+		if ((batt_read32(se, BATT_SE_STATUS) & 1u) == 0u) {
+			return 0;
+		}
+		IODelay(1);
+	}
+	return -10;
+}
+
+static void
+batt_i2c_cancel(uintptr_t se)
+{
+	uint32_t i;
+
+	batt_se_write32(se, BATT_SE_M_CMD_CTRL, BATT_SE_M_CMD_CANCEL);
+	for (i = 0; i < 10000u; i++) {
+		uint32_t st = batt_read32(se, BATT_SE_M_IRQ_STATUS);
+		if (st != 0u) {
+			batt_se_write32(se, BATT_SE_M_IRQ_CLEAR, st);
+		}
+		if ((batt_read32(se, BATT_SE_STATUS) & 1u) == 0u) {
+			break;
+		}
+		IODelay(1);
+	}
+}
+
+static int
+batt_i2c_write(uintptr_t se, uint32_t cmd, const uint8_t *tx, uint32_t len)
+{
+	uint32_t i;
+	uint32_t j;
+	uint32_t t;
+
+	if (batt_se_wait_idle(se) != 0) {
+		return -20;
+	}
+	batt_se_write32(se, BATT_SE_M_IRQ_CLEAR, 0xffffffffu);
+	batt_se_write32(se, BATT_SE_I2C_TX_LEN, len);
+	batt_se_write32(se, BATT_SE_M_CMD0, cmd);
+	for (i = 0; i < len; i += 4u) {
+		uint32_t word = 0u;
+		for (j = 0u; j < 4u && i + j < len; j++) {
+			word |= (uint32_t)tx[i + j] << (8u * j);
+		}
+		batt_se_write32(se, BATT_SE_TX_FIFO0, word);
+	}
+	for (t = 0; t < BATT_I2C_POLL_US; t++) {
+		uint32_t st = batt_read32(se, BATT_SE_M_IRQ_STATUS);
+
+		batt_i2c_last_status = st;
+		if (st == 0u) {
+			IODelay(1);
+			continue;
+		}
+		batt_se_write32(se, BATT_SE_M_IRQ_CLEAR, st);
+		if ((st & BATT_SE_M_IRQ_ERRORS) != 0u) {
+			batt_i2c_last_gp = batt_read32(se,
+			    BATT_SE_M_GP_LENGTH);
+			return ((st & BATT_SE_M_IRQ_ADDR_NACK) != 0u) ?
+			    -21 : -22;
+		}
+		if ((st & BATT_SE_M_IRQ_DONE) != 0u) {
+			return 0;
+		}
+		IODelay(1);
+	}
+	batt_i2c_cancel(se);
+	return -23;
+}
+
+static void
+batt_i2c_drain_rx(uintptr_t se, uint8_t *rx, uint32_t len, uint32_t *got)
+{
+	uint32_t st = batt_read32(se, BATT_SE_RX_FIFO_STATUS);
+	uint32_t words = st & BATT_SE_RX_WC_MASK;
+
+	while (words > 0u) {
+		uint32_t word = batt_read32(se, BATT_SE_RX_FIFO0);
+		uint32_t j;
+
+		words--;
+		for (j = 0u; j < 4u && *got < len; j++) {
+			rx[(*got)++] = (uint8_t)(word >> (8u * j));
+		}
+	}
+}
+
+static int
+batt_i2c_read(uintptr_t se, uint32_t cmd, uint8_t *rx, uint32_t len)
+{
+	uint32_t got = 0u;
+	uint32_t t;
+
+	if (batt_se_wait_idle(se) != 0) {
+		return -30;
+	}
+	batt_se_write32(se, BATT_SE_M_IRQ_CLEAR, 0xffffffffu);
+	batt_se_write32(se, BATT_SE_I2C_RX_LEN, len);
+	batt_se_write32(se, BATT_SE_M_CMD0, cmd);
+	for (t = 0; t < BATT_I2C_POLL_US; t++) {
+		uint32_t st = batt_read32(se, BATT_SE_M_IRQ_STATUS);
+
+		batt_i2c_last_status = st;
+		if (st == 0u) {
+			IODelay(1);
+			continue;
+		}
+		if ((st & BATT_SE_M_IRQ_ERRORS) != 0u) {
+			batt_i2c_last_gp = batt_read32(se,
+			    BATT_SE_M_GP_LENGTH);
+			batt_se_write32(se, BATT_SE_M_IRQ_CLEAR, st);
+			return ((st & BATT_SE_M_IRQ_ADDR_NACK) != 0u) ?
+			    -31 : -32;
+		}
+		batt_se_write32(se, BATT_SE_M_IRQ_CLEAR, st);
+		if ((st & (BATT_SE_M_IRQ_RX_WM | BATT_SE_M_IRQ_RX_LAST |
+		    BATT_SE_M_IRQ_DONE)) != 0u) {
+			batt_i2c_drain_rx(se, rx, len, &got);
+		}
+		if (got >= len) {
+			return 0;
+		}
+		if ((st & BATT_SE_M_IRQ_DONE) != 0u) {
+			return -33;
+		}
+		IODelay(1);
+	}
+	batt_i2c_cancel(se);
+	return -34;
+}
+
+static int
+batt_cw2017_read_reg(uintptr_t se, uint8_t reg, uint8_t *value)
+{
+	uint32_t slv = (BATT_CW2017_ADDR << BATT_GENI_SLV_SHIFT) &
+	    BATT_GENI_SLV_MASK;
+	uint32_t wcmd = (BATT_I2C_OP_WRITE << BATT_GENI_OPCODE_SHIFT) |
+	    slv | BATT_GENI_I2C_STOP_STRETCH;
+	uint32_t rcmd = (BATT_I2C_OP_READ << BATT_GENI_OPCODE_SHIFT) | slv;
+	int rc;
+
+	rc = batt_i2c_write(se, wcmd, &reg, 1u);
+	if (rc != 0) {
+		return rc;
+	}
+	return batt_i2c_read(se, rcmd, value, 1u);
+}
+
+static void
+batt_probe_se2(void)
+{
+	uintptr_t vote = ml_io_map(BATT_GCC_QUP_VOTE_BASE,
+	    BATT_GCC_QUP_PAGE_SIZE);
+	uintptr_t halt = ml_io_map(BATT_GCC_QUP_HALT_BASE,
+	    BATT_GCC_QUP_PAGE_SIZE);
+	uintptr_t wrap;
+	uintptr_t se;
+	uintptr_t tlmm;
+	uint32_t vote_before;
+	uint32_t vote_after;
+	uint32_t halts = 0u;
+	uint32_t fw;
+	uint32_t proto;
+	uint32_t ifd;
+	uint32_t status;
+	uint32_t mclk;
+	uint32_t clksel;
+	uint32_t scl;
+	uint32_t clkro;
+	uint32_t hwver;
+	uint32_t hwparam;
+	uint32_t depth;
+	uint32_t major;
+	uint32_t minor;
+	uint32_t mask;
+	uint32_t pin6;
+	uint32_t io6;
+	uint32_t pin7;
+	uint32_t io7;
+	int ready;
+	int ok = 0;
+	uint32_t retry;
+	uint8_t regs[BATT_CW2017_REGS];
+	int nread;
+	uint32_t i;
+	int rc = 0;
+
+	if (vote == 0u || halt == 0u) {
+		kprintf("GTA4L-BATT SE2 map unavailable\n");
+		return;
+	}
+	vote_before = batt_read32(vote, BATT_GCC_QUP_VOTE_OFF);
+	vote_after = vote_before | BATT_GCC_QUP_VOTE_M_AHB |
+	    BATT_GCC_QUP_VOTE_S_AHB | BATT_GCC_QUP_VOTE_CORE |
+	    BATT_GCC_QUP_VOTE_CORE_2X | BATT_GCC_QUP_VOTE_SE2;
+	batt_gcc_write32(vote, BATT_GCC_QUP_VOTE_OFF, vote_after);
+	batt_gcc_write32(vote, BATT_GCC_QUP_GPLL0_OFF,
+	    batt_read32(vote, BATT_GCC_QUP_GPLL0_OFF) | 1u);
+	for (retry = 0u; retry < 100u; retry++) {
+		halts = 0u;
+		if (batt_qup_branch_off(batt_read32(halt,
+		    BATT_GCC_QUP_HALT_CORE_2X), 0u) != 0u) {
+			halts |= 1u;
+		}
+		if (batt_qup_branch_off(batt_read32(halt,
+		    BATT_GCC_QUP_HALT_CORE), 0u) != 0u) {
+			halts |= 2u;
+		}
+		if (batt_qup_branch_off(batt_read32(halt,
+		    BATT_GCC_QUP_HALT_M_AHB), 1u) != 0u) {
+			halts |= 4u;
+		}
+		if (batt_qup_branch_off(batt_read32(halt,
+		    BATT_GCC_QUP_HALT_S_AHB), 1u) != 0u) {
+			halts |= 8u;
+		}
+		if (batt_qup_branch_off(batt_read32(halt,
+		    BATT_GCC_QUP_HALT_SE2), 0u) != 0u) {
+			halts |= 16u;
+		}
+		if (halts == 0u) {
+			ok = 1;
+			break;
+		}
+		IODelay(100);
+	}
+	kprintf("GTA4L-BATT SE2 clk vote=%08x->%08x gpll0=%08x "
+	    "halt=%02x ok=%d\n", vote_before, vote_after,
+	    batt_read32(vote, BATT_GCC_QUP_GPLL0_OFF), halts, ok);
+
+	wrap = ml_io_map(BATT_QUP_WRAP_BASE, BATT_QUP_WRAP_SIZE);
+	se = ml_io_map(BATT_SE2_BASE, BATT_SE2_SIZE);
+	tlmm = ml_io_map(BATT_TLMM_WEST_BASE, BATT_TLMM_WEST_SIZE);
+	if (wrap == 0u || se == 0u || tlmm == 0u) {
+		kprintf("GTA4L-BATT SE2 map=%d/%d/%d\n", wrap != 0u,
+		    se != 0u, tlmm != 0u);
+		return;
+	}
+	fw = batt_read32(se, BATT_SE_FW_REVISION_RO);
+	proto = (fw >> 8) & 0xffu;
+	ifd = batt_read32(se, BATT_SE_IF_DISABLE_RO);
+	status = batt_read32(se, BATT_SE_STATUS);
+	mclk = batt_read32(se, BATT_SE_M_CLK_CFG);
+	clksel = batt_read32(se, BATT_SE_CLK_SEL);
+	scl = batt_read32(se, BATT_SE_I2C_SCL);
+	clkro = batt_read32(se, BATT_SE_CLK_CTRL_RO);
+	hwparam = batt_read32(se, BATT_SE_HW_PARAM0);
+	hwver = batt_read32(wrap, BATT_QUP_WRAP_HW_VER);
+	major = hwver >> 28;
+	minor = (hwver >> 16) & 0xfffu;
+	mask = ((major == 3u && minor >= 10u) || major > 3u) ?
+	    0xff0000u : 0x3f0000u;
+	depth = (hwparam & mask) >> 16;
+	pin6 = batt_read32(tlmm, BATT_TLMM_CTL(6));
+	io6 = batt_read32(tlmm, BATT_TLMM_IO(6));
+	pin7 = batt_read32(tlmm, BATT_TLMM_CTL(7));
+	io7 = batt_read32(tlmm, BATT_TLMM_IO(7));
+	kprintf("GTA4L-BATT SE2 fw=%08x proto=%u ifd=%08x status=%08x "
+	    "mclk=%08x clksel=%08x scl=%08x clkro=%08x hwparam=%08x "
+	    "wrap=%08x depth=%u pins=%08x/%08x,%08x/%08x\n",
+	    fw, proto, ifd, status, mclk, clksel, scl, clkro, hwparam,
+	    hwver, depth, pin6, io6, pin7, io7);
+	ready = (proto == BATT_GENI_PROTO_I2C) && ((ifd & 1u) == 0u) &&
+	    (depth >= 1u) && ((mclk & 1u) != 0u) && (scl != 0u);
+	kprintf("GTA4L-BATT CW2017 ready=%d proto=%u fifo_off=%u "
+	    "mclk_en=%u scl_nonzero=%u\n", ready, proto, ifd & 1u,
+	    mclk & 1u, scl != 0u);
+	if (!ready) {
+		return;
+	}
+	batt_tlmm_write32(tlmm, BATT_TLMM_CTL(6), BATT_TLMM_MUX_QUP2);
+	batt_tlmm_write32(tlmm, BATT_TLMM_CTL(7), BATT_TLMM_MUX_QUP2);
+	kprintf("GTA4L-BATT SE2 pins now=%08x,%08x\n",
+	    batt_read32(tlmm, BATT_TLMM_CTL(6)),
+	    batt_read32(tlmm, BATT_TLMM_CTL(7)));
+
+	batt_se_write32(se, BATT_SE_IRQ_EN, 0u);
+	batt_se_write32(se, BATT_SE_GSI_EVENT_EN, 0u);
+	batt_se_write32(se, BATT_SE_FORCE_DEFAULT, 1u);
+	batt_se_write32(se, BATT_SE_OUTPUT_CTRL, 0x7fu);
+	batt_se_write32(se, BATT_SE_CGC_CTRL,
+	    batt_read32(se, BATT_SE_CGC_CTRL) | 0x7fu);
+	batt_se_write32(se, BATT_SE_DMA_GENERAL_CFG,
+	    batt_read32(se, BATT_SE_DMA_GENERAL_CFG) | 0xfu);
+	batt_se_write32(se, BATT_SE_DMA_MODE_EN,
+	    batt_read32(se, BATT_SE_DMA_MODE_EN) & ~1u);
+	batt_se_write32(se, BATT_SE_M_IRQ_CLEAR, 0xffffffffu);
+	batt_se_write32(se, BATT_SE_S_IRQ_CLEAR, 0xffffffffu);
+	batt_se_write32(se, BATT_SE_TX_WATERMARK, 0u);
+	batt_se_write32(se, BATT_SE_RX_WATERMARK,
+	    depth > 1u ? depth - 1u : 0u);
+	batt_se_write32(se, BATT_SE_RX_RFR_WATERMARK, depth);
+	batt_se_write32(se, BATT_SE_TX_PACK0, BATT_SE_PACK_CFG0);
+	batt_se_write32(se, BATT_SE_TX_PACK1, BATT_SE_PACK_CFG1);
+	batt_se_write32(se, BATT_SE_RX_PACK0, BATT_SE_PACK_CFG0);
+	batt_se_write32(se, BATT_SE_RX_PACK1, BATT_SE_PACK_CFG1);
+	batt_se_write32(se, BATT_SE_BYTE_GRAN, 0u);
+	batt_se_write32(se, BATT_SE_M_IRQ_EN, BATT_SE_M_IRQ_ENABLE);
+
+	nread = 0;
+	for (i = 0; i < BATT_CW2017_REGS; i++) {
+		uint8_t value = 0;
+
+		rc = batt_cw2017_read_reg(se, (uint8_t)i, &value);
+		if (rc != 0) {
+			break;
+		}
+		regs[i] = value;
+		nread++;
+	}
+	kprintf("GTA4L-BATT CW2017 n=%d rc=%d st=%08x gp=%08x\n",
+	    nread, rc, batt_i2c_last_status, batt_i2c_last_gp);
+	if (nread > 0) {
+		kprintf("GTA4L-BATT CW2017 r00..07=%d %d %d %d %d %d %d %d\n",
+		    regs[0], regs[1], regs[2], regs[3], regs[4], regs[5],
+		    regs[6], regs[7]);
+	}
+	if (nread > 8) {
+		kprintf("GTA4L-BATT CW2017 r08..0f=%d %d %d %d %d %d %d %d\n",
+		    regs[8], regs[9], regs[10], regs[11], regs[12],
+		    regs[13], regs[14], regs[15]);
+	}
+}
+
 static void
 batt_log_pass(uint32_t pass, uint32_t elapsed)
 {
@@ -403,6 +867,7 @@ batt_probe_thread(void *arg, wait_result_t wait_result)
 		kprintf("GTA4L-BATT SPMI unavailable\n");
 	}
 	batt_log_usb_handoff();
+	batt_probe_se2();
 	for (;;) {
 		if (batt_spmi_ready) {
 			batt_log_pass(pass, elapsed);
