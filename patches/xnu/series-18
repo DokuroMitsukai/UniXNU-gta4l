@@ -80,3 +80,4 @@ device:patches/xnu/gta4l-reboot-probe.patch
 device:patches/xnu-11417/qemu-bootstrap-aperture.patch
 component:XnuPrelink/patches/xnu-10063.141.1-security-init.patch
 component:XnuPrelink/patches/xnu-10063.141.1-sparse-index.patch
+device:patches/xnu/gta4l-reset.patch

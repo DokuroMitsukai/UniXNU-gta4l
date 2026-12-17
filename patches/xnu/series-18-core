@@ -80,3 +80,4 @@ device:patches/xnu-11417/sheng-watchdog-policy.patch
 device:patches/xnu-11417/gta4l-crash-forensics.patch
 device:patches/xnu-11417/gta4l-legacy-display-probe.patch
 device:patches/xnu-11417/gta4l-abort-payload-log.patch
+device:patches/xnu/gta4l-reset.patch

@@ -364,6 +364,7 @@ archives = [
   "build-gta4l-boot-args.py",
   "build-gta4l-battery.py",
   "build-gta4l-reboot-probe.py",
+  "build-gta4l-reset.py",
   "build-gta4l-hid-input.py",
   "build-gta4l-legacy-display-22H390.py",
   "build-gta4l-key-store.py",

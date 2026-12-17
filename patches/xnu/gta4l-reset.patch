@@ -1,0 +1,13 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -827,6 +827,10 @@
+ 	extern void gta4l_reboot_probe_start(void);
+ 	gta4l_reboot_probe_start();
+ 
++	/* Rung R1 recovery reboot: button trigger and PE_halt_restart reset path. */
++	extern void gta4l_reset_start(void);
++	gta4l_reset_start();
++
+ 	/*
+ 	 * Initialize the calendar.
+ 	 */
