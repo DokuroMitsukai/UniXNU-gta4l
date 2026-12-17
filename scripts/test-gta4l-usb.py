@@ -110,7 +110,6 @@ def main():
                    'USB_DWC3_BASE 0x04e00000u', 'USB_DWC3_GSNPSID 0xc120u',
                    'USB_QSCRATCH_BASE 0x04ef8800u',
                    'USB_SMMU_STREAM_SID 0x120u',
-                   'USB_SMMU_S2CR_TYPE_BYPASS (1u << 16)',
                    'USB_QSCRATCH_GENERAL_CFG 0x08u',
                    'USB_SCRATCH_HS_PHY_CTRL 0x10u',
                    'USB_SCRATCH_SS_PHY_CTRL 0x30u',
@@ -135,8 +134,9 @@ def main():
                    'USB_DWC3_GUSB2PHYCFG', 'USB_DWC3_GCTL_PRTCAP_DEVICE',
                    'USB_DWC3_GEVNTADRLO', 'USB_DWC3_DCFG',
                    'USB_DWC3_DCTL_RUN_STOP', 'gta4l_usb_dsts_is_hs',
-                   'USB_SMMU_S2CR_TYPE_BYPASS', 'USB_SMMU_STREAM_SID',
-                   'dwc3 done hs='):
+                   'dwc3 done hs=', 'usb_dump_smmu_banks',
+                   'usb_dump_smmu_fault(1u)', 'dwc3 evcnt=%08x',
+                   'dwc3 ev0=%08x %08x %08x %08x'):
         assert needle in dwc3, needle
     # Only usb_write32 stores; allowlist every call site.
     raw = re.findall(r'\*\(volatile uint32_t \*\)\([^;]+\)\s*=\s*([^;]+);', code)
@@ -149,12 +149,17 @@ def main():
         'USB_QUSB2_PORT_POWERDOWN', 'usb_qusb2_init_seq[i]',
         'USB_QUSB2_PORT_TUNE2', 'USB_QUSB2_PLL_TEST',
         'USB_DWC3_GEVNTADRLO', 'USB_DWC3_GEVNTADRHI', 'USB_DWC3_GEVNTSIZ',
-        'USB_DWC3_GEVNTCOUNT', 'USB_DWC3_DCTL', 'USB_SMMU_S2CR_TYPE_BYPASS',
+        'USB_DWC3_GEVNTCOUNT', 'USB_DWC3_DCTL',
     )
     assert len(writes) >= 14, writes
     for call in writes:
         assert any(a in call for a in allowed), f'unlisted store: {call}'
     assert not re.search(r'usb_write32\([^)]*USB_DWC3_DCFG', code), 'DCFG via rmw'
+    assert not re.search(r'usb_write32\([^;]*USB_SMMU', code), 'SMMU must stay read-only'
+    for needle in ('dwc3 smmu bank%u cbar=%08x sctlr=%08x tcr=%08x',
+                   'dwc3 smmu gfsr=%08x gfsynr=%08x/%08x/%08x',
+                   'dwc3 smmu cb%u fsr=%08x fsynr0=%08x far=%08x%08x'):
+        assert needle in code, needle
     assert not re.search(r'usb_write32\([^)]*USB_GCC_GDSC', code), 'no GDSC write'
 
     build = BUILD.read_text()

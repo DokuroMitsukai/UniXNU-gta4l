@@ -178,11 +178,16 @@ extern void *IOMallocContiguous(vm_size_t size, vm_size_t alignment,
 #define USB_SMMU_S2CR(n) (0x0c00u + 4u * (n))
 #define USB_SMMU_MAX_STREAMS 128u
 #define USB_SMMU_STREAM_SID 0x120u
-#define USB_SMMU_S2CR_TYPE_BYPASS (1u << 16)
+#define USB_SMMU_ID1_PAGESIZE (1u << 31)
+#define USB_SMMU_ID1_NUMPAGENDXB_MASK 0x7u
+#define USB_SMMU_ID1_NUMCB_MASK 0xffu
 #define USB_SMMU_CB_SCTLR 0x0000u
 #define USB_SMMU_CB_TTBR0 0x0020u
 #define USB_SMMU_CB_TCR 0x0030u
 #define USB_SMMU_CB_MAIR0 0x0038u
+#define USB_SMMU_CB_FSR 0x0058u
+#define USB_SMMU_CB_FAR 0x0060u
+#define USB_SMMU_CB_FSYNR0 0x0068u
 
 struct usb_qusb2_pair {
 	uint32_t offset;
@@ -543,6 +548,54 @@ usb_audit_smmu(void)
 	USB_LOG("audit smmu sid120 matches=%u", found);
 }
 
+/* Read-only SMMU dump: every context bank's config, one line each. */
+static void
+usb_dump_smmu_banks(void)
+{
+	uint32_t id1 = usb_read32(usb.smmu, USB_SMMU_ID1);
+	uint32_t pgshift = (id1 & USB_SMMU_ID1_PAGESIZE) != 0u ? 16u : 12u;
+	uint32_t npage = 1u << (((id1 >> 28) &
+	    USB_SMMU_ID1_NUMPAGENDXB_MASK) + 1u);
+	uint32_t numcb = id1 & USB_SMMU_ID1_NUMCB_MASK;
+	uintptr_t gr1 = usb.smmu + (1u << pgshift);
+	uintptr_t cb_base = usb.smmu + (npage << pgshift);
+	uint32_t bank;
+
+	for (bank = 0; bank < numcb; bank++) {
+		uintptr_t cb = cb_base + ((uintptr_t)bank << pgshift);
+
+		USB_LOG("dwc3 smmu bank%u cbar=%08x sctlr=%08x tcr=%08x "
+		    "ttbr0=%08x fsr=%08x", bank,
+		    usb_read32(gr1, 4u * bank),
+		    usb_read32(cb, USB_SMMU_CB_SCTLR),
+		    usb_read32(cb, USB_SMMU_CB_TCR),
+		    usb_read32(cb, USB_SMMU_CB_TTBR0),
+		    usb_read32(cb, USB_SMMU_CB_FSR));
+	}
+}
+
+static void
+usb_dump_smmu_fault(uint32_t bank)
+{
+	uint32_t id1 = usb_read32(usb.smmu, USB_SMMU_ID1);
+	uint32_t pgshift = (id1 & USB_SMMU_ID1_PAGESIZE) != 0u ? 16u : 12u;
+	uint32_t npage = 1u << (((id1 >> 28) &
+	    USB_SMMU_ID1_NUMPAGENDXB_MASK) + 1u);
+	uintptr_t cb = usb.smmu + (npage << pgshift) +
+	    ((uintptr_t)bank << pgshift);
+	uint32_t far_lo = usb_read32(cb, USB_SMMU_CB_FAR);
+	uint32_t far_hi = usb_read32(cb, USB_SMMU_CB_FAR + 4u);
+
+	USB_LOG("dwc3 smmu gfsr=%08x gfsynr=%08x/%08x/%08x",
+	    usb_read32(usb.smmu, USB_SMMU_GFSR),
+	    usb_read32(usb.smmu, USB_SMMU_GFSYNR0),
+	    usb_read32(usb.smmu, USB_SMMU_GFSYNR0 + 4u),
+	    usb_read32(usb.smmu, USB_SMMU_GFSYNR0 + 8u));
+	USB_LOG("dwc3 smmu cb%u fsr=%08x fsynr0=%08x far=%08x%08x",
+	    bank, usb_read32(cb, USB_SMMU_CB_FSR),
+	    usb_read32(cb, USB_SMMU_CB_FSYNR0), far_hi, far_lo);
+}
+
 static void
 usb_audit(void)
 {
@@ -800,34 +853,11 @@ usb_stage_dwc3(void)
 	USB_LOG("dwc3 evbuf=%p phys=%08x/%08x", usb.evbuf,
 	    (unsigned)(usb.evphys >> 32),
 	    (unsigned)(usb.evphys & 0xffffffffu));
-	/* Track 1 uses explicit cache maintenance: bypass SMMU stream 0x120. */
-	{
-		uint32_t nsmrg = usb_read32(usb.smmu, USB_SMMU_ID0) & 0xffu;
-		uint32_t found = 0;
-
-		if (nsmrg > USB_SMMU_MAX_STREAMS) {
-			nsmrg = USB_SMMU_MAX_STREAMS;
-		}
-		for (i = 0; i < nsmrg; i++) {
-			uint32_t smr = usb_read32(usb.smmu,
-			    USB_SMMU_SMR(i));
-			uint32_t s2cr;
-
-			if ((smr & 0x80000000u) == 0u ||
-			    (smr & 0xffffu) != USB_SMMU_STREAM_SID) {
-				continue;
-			}
-			s2cr = usb_read32(usb.smmu, USB_SMMU_S2CR(i));
-			usb_write32(usb.smmu, USB_SMMU_S2CR(i),
-			    USB_SMMU_S2CR_TYPE_BYPASS);
-			USB_LOG("dwc3 smmu smr[%u]=%08x s2cr=%08x->%08x "
-			    "bypass", i, smr, s2cr,
-			    usb_read32(usb.smmu, USB_SMMU_S2CR(i)));
-			found++;
-		}
-		if (found == 0u) {
-			USB_LOG("dwc3 smmu sid120 nomatch");
-		}
+	/* SMMU is read-only here: the Gen 87 S2CR bypass write was trapped to
+	 * FAULT by TZ. Dump every context bank before start and check the
+	 * fault registers and event count after the link comes up. */
+	if (usb.smmu != 0u) {
+		usb_dump_smmu_banks();
 	}
 	/* Core soft reset (device side). */
 	(void)usb_rmw(usb.dwc3, USB_DWC3_DCTL, 0u, USB_DWC3_DCTL_CSFTRST);
@@ -903,6 +933,15 @@ usb_stage_dwc3(void)
 	}
 	USB_LOG("dwc3 done hs=%u dsts=%08x", seen_hs,
 	    usb_read32(usb.dwc3, USB_DWC3_DSTS));
+	if (usb.smmu != 0u) {
+		uint32_t evcnt = usb_read32(usb.dwc3, USB_DWC3_GEVNTCOUNT);
+		volatile uint32_t *ev = usb.evbuf;
+
+		USB_LOG("dwc3 evcnt=%08x", evcnt);
+		USB_LOG("dwc3 ev0=%08x %08x %08x %08x", ev[0], ev[1],
+		    ev[2], ev[3]);
+		usb_dump_smmu_fault(1u);
+	}
 	return seen_hs;
 }
 
