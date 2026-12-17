@@ -25,9 +25,208 @@ MAIN = ROOT / 'package' / 'Gta4lBattery.c'
 SERVICE = ROOT / 'package' / 'Gta4lBatteryService.cpp'
 BUILD = ROOT / 'scripts' / 'build-gta4l-battery.py'
 TEST_C = ROOT / 'scripts' / 'test-gta4l-battery-core.c'
+TEST_SERVICE = ROOT / 'scripts' / 'test-gta4l-battery-service.cpp'
 PATCH = ROOT / 'patches' / 'xnu' / 'gta4l-battery.patch'
 SERIES = [ROOT / 'patches' / 'xnu' / 'series-18',
           ROOT / 'patches' / 'xnu' / 'series-18-core']
+
+
+SERVICE_STUB = r"""
+#pragma once
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace stub {
+enum class Kind { Boolean, Number, Symbol, Dictionary };
+struct Prop {
+	Kind kind = Kind::Symbol;
+	bool boolean = false;
+	uint64_t number = 0;
+	std::string symbol;
+	std::map<std::string, uint64_t> dictionary;
+};
+inline std::vector<std::string> &logs(void)
+{
+	static std::vector<std::string> v;
+	return v;
+}
+}
+
+inline std::vector<std::string> &stubLogs(void) { return stub::logs(); }
+
+inline void IOLog(const char *fmt, ...)
+{
+	char buf[256];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	stubLogs().push_back(std::string(buf));
+}
+
+class OSObject {
+public:
+	virtual ~OSObject() = default;
+	void retain() const {}
+	void release() const {}
+};
+
+class OSBoolean : public OSObject {
+public:
+	explicit OSBoolean(bool value) : value_(value) {}
+	bool value() const { return value_; }
+private:
+	bool value_;
+};
+inline OSBoolean gOSBooleanTrue(true);
+inline OSBoolean gOSBooleanFalse(false);
+#define kOSBooleanTrue (&gOSBooleanTrue)
+#define kOSBooleanFalse (&gOSBooleanFalse)
+
+class OSNumber : public OSObject {
+public:
+	uint64_t value = 0;
+	unsigned int bits = 0;
+	OSNumber(uint64_t v, unsigned int b) : value(v), bits(b) {}
+	static OSNumber *withNumber(unsigned long long v, unsigned int b)
+	{
+		return new OSNumber((uint64_t)v, b);
+	}
+};
+
+class OSSymbol : public OSObject {
+public:
+	std::string text;
+	explicit OSSymbol(const char *s) : text(s ? s : "") {}
+	static OSSymbol *withCString(const char *s) { return new OSSymbol(s); }
+};
+
+class OSDictionary : public OSObject {
+public:
+	std::map<std::string, OSObject *> entries;
+	static OSDictionary *withCapacity(unsigned int) { return new OSDictionary(); }
+	void setObject(const char *key, OSObject *obj)
+	{
+		entries[std::string(key)] = obj;
+	}
+	void setObject(const OSSymbol *key, OSObject *obj)
+	{
+		if (key) entries[key->text] = obj;
+	}
+};
+
+#define kIOPMPSAdapterDetailsKey "AdapterDetails"
+#define kIOPMPSAdapterDetailsFamilyKey "FamilyCode"
+#define kIOPMPSAdapterDetailsWattsKey "Watts"
+#define kIOPMPSAdapterDetailsVoltage "Voltage"
+#define kIOPMPSAdapterDetailsAmperageKey "Amperage"
+enum {
+	kIOPSFamilyCodeUSBUnknown = 0,
+	kIOPSFamilyCodeUSBAdapter = 1,
+	kIOPSFamilyCodeUSBCTypeC = 2
+};
+enum {
+	kIOPMSetACAdaptorConnected = 1 << 0,
+	kIOPMSetValue = 1 << 1
+};
+enum { kIOServiceSynchronous = 1 };
+
+class IOPMrootDomain;
+class IOService : public OSObject {
+public:
+	inline static IOPMrootDomain *sDomain = nullptr;
+	bool registered = false;
+	IOService *attached_to = nullptr;
+	std::string serviceName;
+	static IOPMrootDomain *getPMRootDomain(void);
+	virtual bool init(void) { return true; }
+	virtual bool start(IOService *) { return true; }
+	virtual void stop(IOService *) {}
+	bool attach(IOService *parent) { attached_to = parent; return true; }
+	void setName(const char *name) { serviceName = name ? name : ""; }
+	bool registerService(int = 0) { registered = true; return true; }
+};
+
+class IOPMrootDomain : public IOService {
+public:
+	int notificationCount = 0;
+	int lastNotification = 0;
+	void receivePowerNotification(int mask)
+	{
+		notificationCount++;
+		lastNotification = mask;
+	}
+};
+inline IOPMrootDomain *IOService::getPMRootDomain(void) { return sDomain; }
+
+class IOPMPowerSource : public IOService {
+public:
+	inline static IOPMPowerSource *sLast = nullptr;
+	std::map<std::string, stub::Prop> props;
+	bool installed = false;
+	bool external = false;
+	bool externalCapable = false;
+	bool charging = false;
+	unsigned int currentCapacity = 0;
+	unsigned int maxCapacity = 0;
+	unsigned int voltage = 0;
+	int amperage = 0;
+	int timeRemaining = 0;
+	bool atWarn = false;
+	bool atCritical = false;
+	unsigned int updateStatusCount = 0;
+	IOPMPowerSource() { sLast = this; }
+	virtual ~IOPMPowerSource() = default;
+	void setPSProperty(const OSSymbol *key, OSObject *obj)
+	{
+		if (!key) return;
+		stub::Prop p;
+		if (auto *n = dynamic_cast<OSNumber *>(obj)) {
+			p.kind = stub::Kind::Number;
+			p.number = n->value;
+		} else if (auto *b = dynamic_cast<OSBoolean *>(obj)) {
+			p.kind = stub::Kind::Boolean;
+			p.boolean = b->value();
+		} else if (auto *sym = dynamic_cast<OSSymbol *>(obj)) {
+			p.kind = stub::Kind::Symbol;
+			p.symbol = sym->text;
+		} else if (auto *d = dynamic_cast<OSDictionary *>(obj)) {
+			p.kind = stub::Kind::Dictionary;
+			for (auto &e : d->entries) {
+				if (auto *num = dynamic_cast<OSNumber *>(e.second)) {
+					p.dictionary[e.first] = num->value;
+				}
+			}
+		}
+		props[key->text] = p;
+	}
+	void setBatteryInstalled(bool v) { installed = v; }
+	void setExternalConnected(bool v) { external = v; }
+	void setExternalChargeCapable(bool v) { externalCapable = v; }
+	void setIsCharging(bool v) { charging = v; }
+	void setCurrentCapacity(unsigned int v) { currentCapacity = v; }
+	void setMaxCapacity(int v) { maxCapacity = (unsigned int)v; }
+	void setVoltage(unsigned int v) { voltage = v; }
+	void setAmperage(int v) { amperage = v; }
+	void setAtWarnLevel(bool v) { atWarn = v; }
+	void setAtCriticalLevel(bool v) { atCritical = v; }
+	void setTimeRemaining(int v) { timeRemaining = v; }
+	void updateStatus(void) { updateStatusCount++; }
+};
+
+#define OSDeclareDefaultStructors(cls) public: cls(); virtual ~cls(); private:
+#define OSDefineMetaClassAndStructors(cls, super) cls::cls() : super() {} cls::~cls() {}
+#define OSSafeReleaseNULL(ptr) do { \
+	if ((ptr) != nullptr) { \
+		(ptr)->release(); \
+		(ptr) = nullptr; \
+	} \
+} while (0)
+"""
 
 
 def main():
@@ -35,7 +234,7 @@ def main():
     parser.add_argument('--require', action='store_true')
     args = parser.parse_args()
     paths = [BOARD, DEFAULTS, DEFCONFIG, HEADER, CORE, MAIN, SERVICE,
-             BUILD, TEST_C, PATCH, *SERIES]
+             BUILD, TEST_C, TEST_SERVICE, PATCH, *SERIES]
     for path in paths:
         if not path.is_file():
             if args.require:
@@ -143,6 +342,34 @@ def main():
         result = subprocess.run([str(exe)], check=True, text=True,
                                 stdout=subprocess.PIPE)
         assert result.stdout.startswith('PASS gta4l battery core')
+
+        # Host-run the IOPMPowerSource service against minimal IOKit stubs.
+        stubs = Path(tmp) / 'stubs'
+        stub_hpp = stubs / 'stub.hpp'
+        stub_hpp.parent.mkdir(parents=True, exist_ok=True)
+        stub_hpp.write_text(SERVICE_STUB)
+        for header in ('IOKit/IOService.h', 'IOKit/IOLib.h',
+                       'IOKit/pwr_mgt/IOPMPowerSource.h',
+                       'IOKit/pwr_mgt/IOPM.h', 'IOKit/pwr_mgt/IOPMPrivate.h',
+                       'IOKit/pwr_mgt/RootDomain.h',
+                       'libkern/c++/OSBoolean.h',
+                       'libkern/c++/OSDictionary.h',
+                       'libkern/c++/OSNumber.h',
+                       'libkern/c++/OSSymbol.h'):
+            path = stubs / header
+            path.parent.mkdir(parents=True, exist_ok=True)
+            rel = Path(*(['..'] * (len(Path(header).parts) - 1)), 'stub.hpp')
+            path.write_text(f'#include "{rel}"\n')
+        cxx = shutil.which('c++') or shutil.which('g++') or shutil.which('clang++')
+        assert cxx, 'host C++ compiler required for the battery service test'
+        sexe = Path(tmp) / 'test-gta4l-battery-service'
+        subprocess.run([cxx, '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(stubs), '-I', str(ROOT / 'package'),
+                        str(TEST_SERVICE), str(SERVICE), '-o', str(sexe)],
+                       check=True)
+        sresult = subprocess.run([str(sexe)], check=True, text=True,
+                                 stdout=subprocess.PIPE)
+        assert sresult.stdout.startswith('PASS gta4l battery service host')
     print('PASS gta4l battery service: read-only SPMI, QGauge model, '
           'IOPMPowerSource publication, defaults and 18-only wiring')
 
