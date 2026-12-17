@@ -148,6 +148,57 @@ main(void)
 	gta4l_battery_step(&st, &in, &out);
 	assert(out.valid && !out.external && !out.charging);
 
+	/* Rung B3a keeper: pet every 15 s, refuse faults, recover stage 7. */
+	{
+		struct gta4l_battery_state ps;
+		struct gta4l_persist_decision d;
+
+		gta4l_battery_state_init(&ps);
+		in = input(4300000, 0, 3, 1, 3, 0x02);
+		in.now_ms = 1000;
+		in.status2 = 0x08;
+		in.status7 = 0x00;
+		in.usbin_status = 0x03;
+		in.chg_enable = 1;
+		gta4l_battery_step(&ps, &in, &out);
+		gta4l_battery_persist_step(&ps, &in, &out, 0, &d);
+		assert(!d.pet && !d.recover && !d.fault);
+		gta4l_battery_persist_step(&ps, &in, &out, 1, &d);
+		assert(d.pet && !d.recover && !d.fault);
+		in.now_ms = 15999;
+		gta4l_battery_persist_step(&ps, &in, &out, 1, &d);
+		assert(!d.pet);
+		in.now_ms = 16000;
+		gta4l_battery_persist_step(&ps, &in, &out, 1, &d);
+		assert(d.pet);
+		in.now_ms = 31000;
+		in.status2 = 0x0a;
+		gta4l_battery_persist_step(&ps, &in, &out, 1, &d);
+		assert(d.fault && !d.pet && !d.recover);
+		in.status2 = 0x08;
+		in = input(4300000, 0, 3, 1, 7, 0x02);
+		in.now_ms = 40000;
+		in.status2 = 0x08;
+		in.status7 = 0x00;
+		in.usbin_status = 0x03;
+		in.chg_enable = 1;
+		gta4l_battery_step(&ps, &in, &out);
+		assert(out.stage == 7 && out.external && !out.charging);
+		gta4l_battery_persist_step(&ps, &in, &out, 1, &d);
+		assert(d.recover && d.pet);
+		in.now_ms = 50000;
+		gta4l_battery_persist_step(&ps, &in, &out, 1, &d);
+		assert(!d.recover);
+		in.now_ms = 100000;
+		gta4l_battery_persist_step(&ps, &in, &out, 1, &d);
+		assert(d.recover);
+		in = input(4300000, -500000, 3, 0, 0, 0x00);
+		in.now_ms = 110000;
+		gta4l_battery_step(&ps, &in, &out);
+		gta4l_battery_persist_step(&ps, &in, &out, 1, &d);
+		assert(!d.pet && !d.recover && !d.fault);
+	}
+
 	printf("PASS gta4l battery core: decode, OCV table, coulomb count, "
 	    "charger stages, full latch and unplug\n");
 	return 0;

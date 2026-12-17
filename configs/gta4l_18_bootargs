@@ -43,5 +43,5 @@ offline-legacy-cpu-present=1
 sheng-vsync=60
 sheng-vsync-fixed=1
 gta4l-buttons-hid=1
-gta4l-battery=1
+gta4l-chg-persist=1
 gta4l-boot-logo=1

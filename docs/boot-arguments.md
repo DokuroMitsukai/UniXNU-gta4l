@@ -96,7 +96,8 @@ list and is passed only for a trace boot.
 | Argument | Effect |
 | --- | --- |
 | `gta4l-deadline=SECONDS` | Panic with the compact diagnostic screen after SECONDS. Omit it for normal use |
-| `gta4l-battery=0` | 18.7.12 only: disable the read-only PMI632 QGauge `IOPMPowerSource` service (default `gta4l-battery=1` in `configs/gta4l_18_bootargs`). No charger/PMIC writes |
+| `gta4l-battery=0` | 18.7.12 only: disable the PMI632 QGauge `IOPMPowerSource` service (enabled by default in `Gta4lBattery.c`; `=0` opts out) |
+| `gta4l-chg-persist=1` | 18.7.12 only: Rung B3a PMI632 charging keeper. Pets the armed watchdog (`0x1643` = 1 every 15 s) and recovers a watchdog-disabled charge (`0x1042` 0 to 1) only at stage 7 with USBIN present and JEITA/BAT_OV/OTG faults clear; rate-limited to one recovery per 60 s, max 4 per plug. Default 0 in code, `=1` in `configs/gta4l_18_bootargs`; `=0` restores read-only; `=2` (B3b ICL) is rejected/unapproved |
 | `gta4l-touch-panel=N` | Override the touch panel default |
 | `gta4l-emmc-probe=N`, `gta4l-emmc-partobs`, `-partcmp`, `-partread`, `-deblock`, `-breakup`, `-sweep`, `-consume`, `-width`, `-widthhold`, `-widthpub`, `-speed`, `-bulk`, `-live`, `-vread`, `-slow`, `-mb` | Historical eMMC measurement rungs, kept for regression diagnosis; see [storage.md](storage.md) |
 | `gta4l-sdhci-snapshot`, `gta4l-sdhci-audit`, `gta4l-sdhci-host-init` | SDHCI register snapshot, handoff audit and host-init diagnostics |

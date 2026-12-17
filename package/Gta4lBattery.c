@@ -4,9 +4,11 @@
  *
  * A background kernel thread samples PMI632 (SPMI USID 2) through the SPMI v5
  * observer: QGauge voltage/current/presence, SMB5 charger status, USBIN
- * presence and Type-C sink status. It never writes a PMIC or charger
- * register; the single MMIO store is the SPMI observer read command word.
- * The read-only QGauge model produces a Gta4lBattery IOPMPowerSource update.
+ * presence and Type-C sink status. With gta4l-chg-persist=1 (Rung B3a)
+ * it also writes two allowlisted PMI632 registers through single-APID
+ * SPMI v5 channel pages: the watchdog pet (0x1643) and the charge-enable
+ * command (0x1042) for stage-7 recovery. No other PMIC writes are made.
+ * The QGauge model produces a Gta4lBattery IOPMPowerSource update.
  */
 #include <sys/types.h>
 #include <pexpert/pexpert.h>
@@ -27,6 +29,9 @@ extern void thread_terminate(thread_t thread);
 #define BATT_SPMI_CNFG_BASE 0x01c0a000u
 #define BATT_SPMI_CNFG_SIZE 0x1000u
 #define BATT_SPMI_OWNERSHIP 0x0700u
+#define BATT_SPMI_CHNLS_BASE 0x01e00000u
+#define BATT_SPMI_CHNLS_SIZE 0x1000u
+#define BATT_SPMI_CHNLS_STRIDE 0x10000u
 #define BATT_SPMI_OBS_BASE 0x03e00000u
 #define BATT_SPMI_OBS_SIZE 0x100000u
 #define BATT_SPMI_VERSION 0x0000u
@@ -44,7 +49,11 @@ extern void thread_terminate(thread_t thread);
 #define BATT_SPMI_STATUS_DENIED (1u << 2)
 #define BATT_SPMI_STATUS_DROPPED (1u << 3)
 #define BATT_SPMI_CMD_READ 15u
+#define BATT_SPMI_CMD_WRITE 0u
+#define BATT_SPMI_WDATA0 0x10u
 #define BATT_SPMI_POLL_LIMIT 10000u
+#define BATT_SPMI_STATUS_ERRORS (BATT_SPMI_STATUS_FAIL | \
+    BATT_SPMI_STATUS_DENIED | BATT_SPMI_STATUS_DROPPED)
 
 #define BATT_PMI632_USID 2u
 #define BATT_QG_PERIPH 0x48u
@@ -56,6 +65,12 @@ extern void thread_terminate(thread_t thread);
 #define BATT_SMB5_STATUS1 0x06u
 #define BATT_USB_PERIPH 0x13u
 #define BATT_USBIN_STATUS 0x10u
+#define BATT_USBIN_INPUT_STATUS 0x06u
+#define BATT_MISC_PERIPH 0x16u
+#define BATT_MISC_WDOG_PET 0x43u
+#define BATT_SMB5_STATUS2 0x07u
+#define BATT_SMB5_STATUS7 0x0du
+#define BATT_SMB5_CHG_ENABLE_CMD 0x42u
 #define BATT_DCDC_PERIPH 0x11u
 #define BATT_DCDC_CMD_OTG 0x40u
 #define BATT_TYPEC_PERIPH 0x15u
@@ -68,6 +83,9 @@ struct batt_spmi {
 	uintptr_t core;
 	uintptr_t cnfg;
 	uintptr_t obs;
+	uintptr_t ch210;
+	uintptr_t ch216;
+	int wr_ready;
 	uint32_t version;
 	uint32_t count;
 	uint32_t map_offset;
@@ -78,6 +96,7 @@ static struct batt_spmi batt_spmi_ctx;
 static uint16_t batt_apid_map[4096];
 static int batt_spmi_ready;
 static int batt_started;
+static int batt_persist_disabled;
 
 void gta4l_battery_start(void);
 static void batt_thread(void *, wait_result_t) __attribute__((noreturn));
@@ -94,8 +113,30 @@ batt_write32(uintptr_t base, uint32_t offset, uint32_t value)
 	*(volatile uint32_t *)(base + offset) = value;
 }
 
+static uint16_t
+batt_ee0_apid(uint32_t ppid)
+{
+	uint32_t apid;
+
+	for (apid = 0; apid < batt_spmi_ctx.count; apid++) {
+		uint32_t value = batt_read32(batt_spmi_ctx.core,
+		    batt_spmi_ctx.map_offset + BATT_SPMI_MAP_STRIDE * apid);
+		uint32_t owner;
+
+		if (value == 0u || ((value >> 8) & 0xfffu) != ppid) {
+			continue;
+		}
+		owner = batt_read32(batt_spmi_ctx.cnfg,
+		    BATT_SPMI_OWNERSHIP + 4u * apid) & 0x7u;
+		if (owner == 0u) {
+			return (uint16_t)apid;
+		}
+	}
+	return BATT_SPMI_APID_INVALID;
+}
+
 static int
-batt_spmi_open(void)
+batt_spmi_open(int persist_mode)
 {
 	uintptr_t core;
 	uintptr_t cnfg;
@@ -149,6 +190,24 @@ batt_spmi_open(void)
 			batt_apid_map[ppid] = (uint16_t)apid;
 		}
 	}
+	if (persist_mode >= 1) {
+		uint16_t a210 = batt_ee0_apid(0x210u);
+		uint16_t a216 = batt_ee0_apid(0x216u);
+
+		if (a210 != BATT_SPMI_APID_INVALID &&
+		    a216 != BATT_SPMI_APID_INVALID) {
+			batt_spmi_ctx.ch210 = (uintptr_t)ml_io_map(
+			    BATT_SPMI_CHNLS_BASE +
+			    BATT_SPMI_CHNLS_STRIDE * a210, BATT_SPMI_CHNLS_SIZE);
+			batt_spmi_ctx.ch216 = (uintptr_t)ml_io_map(
+			    BATT_SPMI_CHNLS_BASE +
+			    BATT_SPMI_CHNLS_STRIDE * a216, BATT_SPMI_CHNLS_SIZE);
+			if (batt_spmi_ctx.ch210 != 0 &&
+			    batt_spmi_ctx.ch216 != 0) {
+				batt_spmi_ctx.wr_ready = 1;
+			}
+		}
+	}
 	batt_spmi_ready = 1;
 	return 1;
 }
@@ -188,6 +247,84 @@ batt_spmi_read8(uint32_t periph, uint32_t offset)
 	}
 	__asm__ volatile("dmb sy" ::: "memory");
 	return (int)(batt_read32(channel, BATT_SPMI_OBS_RDATA0) & 0xffu);
+}
+
+/* Rung B3a write: only the two allowlisted PMI632 registers reach this. */
+static int
+batt_spmi_write8(uintptr_t channel, uint32_t offset, uint32_t value)
+{
+	uint32_t status = 0;
+	uint32_t command;
+	uint32_t i;
+
+	if (!batt_spmi_ctx.wr_ready || channel == 0 || offset > 0xffu) {
+		return -1;
+	}
+	if (!((channel == batt_spmi_ctx.ch216 && offset == BATT_MISC_WDOG_PET) ||
+	    (channel == batt_spmi_ctx.ch210 &&
+	    offset == BATT_SMB5_CHG_ENABLE_CMD))) {
+		return -1;
+	}
+	batt_write32(channel, BATT_SPMI_WDATA0, value & 0xffu);
+	__asm__ volatile("dsb sy" ::: "memory");
+	command = (BATT_SPMI_CMD_WRITE << 27) | ((offset & 0xffu) << 4);
+	batt_write32(channel, BATT_SPMI_OBS_CMD, command);
+	__asm__ volatile("dsb sy" ::: "memory");
+	for (i = 0; i < BATT_SPMI_POLL_LIMIT; i++) {
+		status = batt_read32(channel, BATT_SPMI_OBS_STATUS);
+		if (status & BATT_SPMI_STATUS_DONE) {
+			break;
+		}
+		IODelay(1);
+	}
+	if ((status & BATT_SPMI_STATUS_DONE) == 0u) {
+		return -2;
+	}
+	if (status & BATT_SPMI_STATUS_ERRORS) {
+		return -3;
+	}
+	__asm__ volatile("dmb sy" ::: "memory");
+	return 0;
+}
+
+static void
+batt_persist_apply(const struct gta4l_persist_decision *decision)
+{
+	int rc;
+
+	if (decision->pet && !batt_persist_disabled) {
+		rc = batt_spmi_write8(batt_spmi_ctx.ch216,
+		    BATT_MISC_WDOG_PET, 1u);
+		kprintf("GTA4L-BATT keeper pet err=%d\n", rc);
+		if (rc != 0) {
+			batt_persist_disabled = 1;
+		}
+	}
+	if (decision->recover && !batt_persist_disabled) {
+		int rc1;
+		int rc2 = -1;
+		int tries;
+
+		rc1 = batt_spmi_write8(batt_spmi_ctx.ch210,
+		    BATT_SMB5_CHG_ENABLE_CMD, 0u);
+		if (rc1 != 0) {
+			batt_persist_disabled = 1;
+			kprintf("GTA4L-BATT keeper recover off err=%d\n", rc1);
+			return;
+		}
+		IODelay(100000);
+		for (tries = 0; tries < 3; tries++) {
+			rc2 = batt_spmi_write8(batt_spmi_ctx.ch210,
+			    BATT_SMB5_CHG_ENABLE_CMD, 1u);
+			if (rc2 == 0) {
+				break;
+			}
+		}
+		kprintf("GTA4L-BATT keeper recover on err=%d\n", rc2);
+		if (rc2 != 0) {
+			batt_persist_disabled = 1;
+		}
+	}
 }
 
 static uint64_t
@@ -307,6 +444,14 @@ batt_sample(struct gta4l_battery_inputs *in)
 	in->charger_status = st1 >= 0 ? (st1 & BATT_CHG_STATUS_MASK) : -1;
 	typec = batt_spmi_read8(BATT_TYPEC_PERIPH, BATT_TYPEC_STATUS);
 	in->typec_status = typec >= 0 ? typec : -1;
+	typec = batt_spmi_read8(BATT_USB_PERIPH, BATT_USBIN_INPUT_STATUS);
+	in->usbin_status = typec >= 0 ? typec : -1;
+	typec = batt_spmi_read8(BATT_SMB5_PERIPH, BATT_SMB5_STATUS2);
+	in->status2 = typec >= 0 ? typec : -1;
+	typec = batt_spmi_read8(BATT_SMB5_PERIPH, BATT_SMB5_STATUS7);
+	in->status7 = typec >= 0 ? typec : -1;
+	typec = batt_spmi_read8(BATT_SMB5_PERIPH, BATT_SMB5_CHG_ENABLE_CMD);
+	in->chg_enable = typec >= 0 ? typec : -1;
 	return 0;
 }
 
@@ -316,7 +461,9 @@ batt_thread(void *arg, wait_result_t wait_result)
 	struct gta4l_battery_state state;
 	struct gta4l_battery_sample sample;
 	struct gta4l_battery_inputs in;
+	struct gta4l_persist_decision persist_decision;
 	int enabled = 1;
+	int persist = 0;
 	uint32_t last_logged = 0xffffffffu;
 	int last_u8_ext = -1;
 	int last_u8_stage = -1;
@@ -327,10 +474,20 @@ batt_thread(void *arg, wait_result_t wait_result)
 	kprintf("GTA4L-BATT start enabled=%d\n",
 	    PE_parse_boot_argn(GTA4L_BATTERY_ARG, &enabled,
 	    sizeof(enabled)) ? enabled : 1);
+	if (PE_parse_boot_argn(GTA4L_BATTERY_PERSIST_ARG, &persist,
+	    sizeof(persist)) && persist != 0 && persist != 1) {
+		kprintf("GTA4L-BATT persist=%d unsupported\n", persist);
+		persist = 0;
+	}
+	kprintf("GTA4L-BATT persist=%d\n", persist);
 	gta4l_battery_state_init(&state);
-	if (batt_spmi_open()) {
+	if (batt_spmi_open(persist)) {
 		kprintf("GTA4L-BATT SPMI v=%08x n=%u\n", batt_spmi_ctx.version,
 		    batt_spmi_ctx.count);
+		if (persist >= 1) {
+			kprintf("GTA4L-BATT persist ready=%d\n",
+			    batt_spmi_ctx.wr_ready);
+		}
 		batt_log_ownership(0x210u);
 		batt_log_ownership(0x213u);
 		batt_log_ownership(0x216u);
@@ -364,6 +521,9 @@ batt_thread(void *arg, wait_result_t wait_result)
 						last_u8_stage = sample.stage;
 						batt_log_u8();
 					}
+					gta4l_battery_persist_step(&state, &in,
+					    &sample, persist, &persist_decision);
+					batt_persist_apply(&persist_decision);
 					gta4l_battery_report(&sample);
 				} else if (last_logged != in.now_ms) {
 					last_logged = (uint32_t)in.now_ms;

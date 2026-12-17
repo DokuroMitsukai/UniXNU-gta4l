@@ -102,6 +102,10 @@ gta4l_battery_state_init(struct gta4l_battery_state *state)
 	state->charge_uah = 0;
 	state->last_ms = 0;
 	state->samples = 0;
+	state->persist_plugged = 0;
+	state->persist_last_pet_ms = 0;
+	state->persist_last_recover_ms = 0;
+	state->persist_recovers = 0;
 }
 
 int
@@ -384,4 +388,65 @@ gta4l_battery_step(struct gta4l_battery_state *state,
 	state->last_ibat_ua = ibat_ua;
 	state->samples++;
 	out->samples = state->samples;
+}
+
+/*
+ * Rung B3a persistence decision: pet the armed PMI632 watchdog while a
+ * charger is present with faults clear, and recover a watchdog-disabled
+ * charge only at stage 7 after the fault gates read clear. Pure decision
+ * code; the driver performs the two allowlisted SPMI writes.
+ */
+void
+gta4l_battery_persist_step(struct gta4l_battery_state *state,
+    const struct gta4l_battery_inputs *in,
+    const struct gta4l_battery_sample *sample, int mode,
+    struct gta4l_persist_decision *out)
+{
+	if (out == 0) {
+		return;
+	}
+	out->pet = 0;
+	out->recover = 0;
+	out->fault = 0;
+	if (state == 0 || in == 0 || sample == 0 || mode < 1) {
+		return;
+	}
+	if (!sample->valid || !sample->external) {
+		state->persist_plugged = 0;
+		state->persist_last_pet_ms = 0;
+		state->persist_last_recover_ms = 0;
+		state->persist_recovers = 0;
+		return;
+	}
+	if (!state->persist_plugged) {
+		state->persist_plugged = 1;
+		state->persist_last_pet_ms = 0;
+		state->persist_last_recover_ms = 0;
+		state->persist_recovers = 0;
+	}
+	if (sample->present == 0 || in->usb_plug <= 0 || in->otg > 0 ||
+	    in->status2 < 0 || in->status7 < 0 ||
+	    (in->status2 & 0x02) != 0 || (in->status7 & 0x0f) != 0) {
+		out->fault = 1;
+		return;
+	}
+	if (state->persist_last_pet_ms == 0 ||
+	    in->now_ms < state->persist_last_pet_ms ||
+	    in->now_ms - state->persist_last_pet_ms >=
+	    GTA4L_BATTERY_PERSIST_PET_MS) {
+		out->pet = 1;
+		state->persist_last_pet_ms = in->now_ms;
+	}
+	if (sample->stage == 7 && in->usbin_status >= 0 &&
+	    (in->usbin_status & 0x03) != 0 && in->chg_enable >= 0 &&
+	    (in->chg_enable & 0x01) == 1 &&
+	    state->persist_recovers < GTA4L_BATTERY_PERSIST_RECOVER_MAX &&
+	    (state->persist_last_recover_ms == 0 ||
+	    in->now_ms < state->persist_last_recover_ms ||
+	    in->now_ms - state->persist_last_recover_ms >=
+	    GTA4L_BATTERY_PERSIST_RECOVER_MS)) {
+		out->recover = 1;
+		state->persist_last_recover_ms = in->now_ms;
+		state->persist_recovers++;
+	}
 }

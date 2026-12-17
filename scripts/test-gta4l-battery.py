@@ -58,20 +58,40 @@ def main():
     assert '#include <sys/types.h>' in main_c
     assert 'clock_get_uptime' in main_c
     stores = re.findall(r'batt_write32\s*\(([^;]+)\)\s*;', main_c)
-    assert len(stores) == 1, f'expected one SPMI observer store, found {len(stores)}'
+    assert len(stores) == 3, f'expected observer + B3a write stores, found {len(stores)}'
     assert 'BATT_SPMI_OBS_CMD' in stores[0] and 'channel' in stores[0]
+    assert 'BATT_SPMI_WDATA0' in stores[1]
+    assert 'BATT_SPMI_OBS_CMD' in stores[2]
     assert not re.search(r'\*\(volatile[^)]*\)\s*=', main_c), 'raw MMIO store'
     assert not re.search(r'batt_write[lq]\s*\(', main_c), 'arbitrary write'
+    for needle in ('BATT_SPMI_CHNLS_BASE 0x01e00000u',
+                   'BATT_SPMI_CHNLS_SIZE 0x1000u',
+                   'BATT_SPMI_CHNLS_STRIDE 0x10000u',
+                   'BATT_MISC_WDOG_PET 0x43u',
+                   'BATT_SMB5_CHG_ENABLE_CMD 0x42u',
+                   'batt_ee0_apid(0x210u)', 'batt_ee0_apid(0x216u)',
+                   'owner == 0u', 'BATT_SPMI_STATUS_ERRORS',
+                   'persist != 0 && persist != 1',
+                   'GTA4L_BATTERY_PERSIST_ARG', 'batt_persist_disabled'):
+        assert needle in main_c, needle
+    assert 'channel == batt_spmi_ctx.ch216 && offset == BATT_MISC_WDOG_PET' in main_c
+    assert 'channel == batt_spmi_ctx.ch210 &&' in main_c
+    assert 'batt_spmi_write8(batt_spmi_ctx.ch216,\n\t\t    BATT_MISC_WDOG_PET, 1u)' in main_c
+    assert 'batt_spmi_write8(batt_spmi_ctx.ch210,\n\t\t    BATT_SMB5_CHG_ENABLE_CMD, 0u)' in main_c
+    assert 'batt_spmi_write8(batt_spmi_ctx.ch210,\n\t\t\t    BATT_SMB5_CHG_ENABLE_CMD, 1u)' in main_c
     assert 'panic(' not in main_c
     assert 'setNumber(fFullyCharged' not in service, 'FullyCharged must be a boolean'
     assert 'setFlag(fFullyCharged' in service
     assert 'BATT_RESISTANCE_UOHM 350000' in core and 'GTA4L_BATTERY_POLL_MS 3000u' in header
+    assert 'gta4l_battery_persist_step' in core and 'GTA4L_BATTERY_PERSIST_MAX 1' in header
     for needle in ('BATT_SPMI_CNFG_BASE 0x01c0a000u',
                    'BATT_SPMI_CNFG_SIZE 0x1000u', 'BATT_SPMI_OWNERSHIP 0x0700u',
                    'batt_log_ownership(0x210u)', 'batt_log_ownership(0x213u)',
                    'batt_log_ownership(0x216u)', 'batt_log_u8()'):
         assert needle in main_c, needle
     assert 'batt_write32(batt_spmi_ctx.cnfg' not in main_c
+    assert 'gta4l_battery_persist_step' in main_c and 'batt_persist_apply' in main_c
+    assert 'GTA4L_BATTERY_PERSIST_ARG' in header
     assert 'gta4l_battery_start' in main_c and 'gta4l_battery_report' in main_c
     assert 'gta4l_battery_step' in main_c
     assert 'CW2017' not in core + main_c + service
@@ -98,7 +118,8 @@ def main():
     assert 'libGta4lBattery.a' not in (ROOT / 'configs' / 'gta4l_defconfig').read_text()
     defaults = [line.split('#', 1)[0].strip()
                 for line in DEFAULTS.read_text().splitlines()]
-    assert 'gta4l-battery=1' in defaults
+    assert 'gta4l-chg-persist=1' in defaults
+    assert 'gta4l-battery=0' not in defaults
     for series in SERIES:
         assert 'gta4l-battery.patch' in series.read_text(), series.name
     patch = PATCH.read_text()

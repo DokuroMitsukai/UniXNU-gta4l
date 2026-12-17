@@ -104,7 +104,7 @@ report = {
         SERVICE.name: hashlib.sha256(SERVICE.read_bytes()).hexdigest(),
     },
     'archive_sha256': hashlib.sha256(ARCHIVE.read_bytes()).hexdigest(),
-    'mode': 'read-only PMI632 QGauge battery service; one SPMI observer command write',
+    'mode': 'PMI632 QGauge battery service; observer reads plus B3a allowlisted watchdog keeper writes',
     'runtime_qualified': False,
 }
 (OUT / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')
