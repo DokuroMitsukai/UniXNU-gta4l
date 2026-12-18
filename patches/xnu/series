@@ -215,3 +215,12 @@ gta4l-data-canary.patch
 
 # Restore optional firmware artwork during initial graphics acquisition.
 gta4l-boot-splash.patch
+
+# U4 native Apple USB and EnterRecovery pairing prerequisites (21H461 blobs).
+gta4l-union-statfs-fsid.patch
+gta4l-options-nvram.patch
+# 17.7.11 kernel hook positions differ from xnu-12377; the battery service
+# hook starts after the handoff audit and before the R1 reset and U4 USB hooks.
+device:patches/xnu-10063/gta4l-battery.patch
+device:patches/xnu-10063/gta4l-reset.patch
+device:patches/xnu-10063/gta4l-usb.patch

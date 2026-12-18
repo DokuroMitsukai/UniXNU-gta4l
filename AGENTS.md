@@ -43,10 +43,24 @@ The board uses the SM6115 SoC source pinned in `feeds.toml`. The firmware keeps
 TWRP on `RECOVERY`; never flash or wipe without the owner's approval and a
 verified EFS/CPEFS backup.
 
-Never reboot the tablet. The owner starts every boot; the agent may prepare,
-write and verify an image, then hand the device back. Do not issue
-`adb reboot`, `reboot`, `fastboot reboot` or an equivalent unless the owner
-explicitly asks for it in that turn.
+Automatic host-driven reboots through the two verified USB paths are allowed
+without asking in that turn:
+
+- From UniXNU/iPadOS into TWRP, once the tablet has enumerated as the gta4l U2
+  CDC-ACM console (`1209:0001`, serial `gta4l-u2`, `/dev/ttyACM0` on the host),
+  send `reboot.recovery\n` to that tty. It runs the R1 reset path (PON spare
+  `0x088f`, IMEM `0x0c12565c=0x77665502`, PSCI `SYSTEM_RESET`) and lands in
+  TWRP. Send it only to the enumerated console, never to another tty or device.
+- From TWRP back into UniXNU (split-boot layout), use
+  `adb shell /system/bin/twrp reboot`; plain `adb reboot` does not work from
+  this TWRP.
+
+Every other reboot remains forbidden unless the owner explicitly asks for it in
+that turn: no `adb reboot`, `fastboot reboot`, shell `reboot`, or PMIC, PON,
+IMEM, TCSR or other reset writes outside the R1 path. The owner still starts
+the first boot after flashing or a power loss; the agent may prepare, write and
+verify an image, reboot through the paths above for the test cycle, and hand
+the device back in TWRP.
 
 Run from UniXNU:
 

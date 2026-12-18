@@ -1,0 +1,25 @@
+--- a/pexpert/arm/pe_bootargs.c
++++ b/pexpert/arm/pe_bootargs.c
+@@ -8,5 +8,8 @@
+ PE_boot_args(
+ 	void)
+ {
+-	return (char *)((boot_args *)PE_state.bootArgs)->CommandLine;
++	extern const char *gta4l_boot_args_effective(const char *command_line);
++
++	return (char *)gta4l_boot_args_effective(
++	    (char *)((boot_args *)PE_state.bootArgs)->CommandLine);
+ }
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -815,6 +815,10 @@
+ 	extern void gta4l_handoff_audit_run(void);
+ 	gta4l_handoff_audit_run();
+ 
++	/* Log the built-in boot-argument defaults once. */
++	extern void gta4l_boot_args_log(void);
++	gta4l_boot_args_log();
++
+ 	/*
+ 	 * Initialize the calendar.
+ 	 */

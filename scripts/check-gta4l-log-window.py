@@ -74,7 +74,14 @@ def main():
     report['deadline_tick'] = 'GTA4L_LOG_INTERVAL_MS 1000u' in source
 
     board = tomllib.loads(args.board.read_text())
-    boot_args = board.get('payload', {}).get('kernel_args', [])
+    boot_args = list(board.get('payload', {}).get('kernel_args', []))
+    boot_args += board.get('os_overrides', {}).get(
+        'ipados-18.7.12-22H390', {}).get('payload', {}).get('kernel_args', [])
+    defaults = DEVICE / 'configs' / 'gta4l_18_bootargs'
+    if defaults.is_file():
+        boot_args += [line.split('#', 1)[0].strip()
+                      for line in defaults.read_text().splitlines()
+                      if line.split('#', 1)[0].strip()]
     enabled = [argument for argument in boot_args
                if re.match(r'^gta4l-log=', argument)]
     report['release_arguments'] = enabled

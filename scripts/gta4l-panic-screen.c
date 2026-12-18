@@ -43,6 +43,9 @@ struct ctx {
 #ifndef PANIC_REQUEST
 #define PANIC_REQUEST 0UL
 #endif
+#ifndef PANIC_RECOVERY
+#define PANIC_RECOVERY 0UL
+#endif
 
 __attribute__((noreturn)) static void park (void)
 {
@@ -50,6 +53,18 @@ __attribute__((noreturn)) static void park (void)
     __asm__ volatile ("wfe");
   }
 }
+
+#if PANIC_RECOVERY
+static void wait_recovery (void)
+{
+  u64 freq, start, now;
+  __asm__ volatile ("mrs %0, cntfrq_el0" : "=r"(freq));
+  __asm__ volatile ("mrs %0, cntpct_el0" : "=r"(start));
+  do {
+    __asm__ volatile ("mrs %0, cntpct_el0" : "=r"(now));
+  } while (now - start < freq * 3);
+}
+#endif
 
 static void put (struct ctx *g, u8 c)
 {
@@ -307,6 +322,10 @@ __attribute__((noreturn, used, section(".text.b_main"))) void panic_screen_main 
   mark[0] = 0xC0FFEE11u;
   mark[1] = 0x5CEEDA7Au;
   __asm__ volatile ("dsb sy");
+#if PANIC_RECOVERY
+  wait_recovery ();
+  ((void (*)(void))(u64)PANIC_RECOVERY)();
+#endif
   park ();
 }
 

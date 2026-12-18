@@ -10,9 +10,20 @@ args carry `gta4l-boot-logo=1`, use `serial=0`, drop `-v`, and set
 `entry_probe_no_bars = true`; `patches/xnu/series-18` and `series-18-core`
 apply `gta4l-boot-splash.patch`, the 18 kernel archives build
 `build-gta4l-boot-splash.py`, and `configs/gta4l_18_defconfig` force-loads
-`libGta4lBootSplash.a`. The 21H461 (`17.7.11`) profile remains opt-in:
-its default payload args are unchanged and it still needs the companion
-GopFramebuffer startup-swap pin for a full splash handoff.
+`libGta4lBootSplash.a`. Keep `gta4l-boot-logo=1` on the explicit payload
+command line: the UniXNU boot menu (`BootSplashRequested`) and DarwinBoot
+(`DrawBootLogo`) scan only the command line they receive, so a token placed
+only in the compiled `configs/gta4l_18_bootargs` defaults never draws the
+firmware splash. The kernel appends defaults into the 1,024-byte
+`GTA4L_BOOT_LINE_LENGTH` buffer (the XNU CommandLine hard limit); the 18
+defaults therefore omit `gta4l-touch-spimode=3` (the Himax code default is
+already 3) and `offline-legacy-register=1` (the display probe runs through
+`gta4l-legacy-display=1` plus `offline-mobile-graphics-load=1`), keeping the
+full diagnostic effective line at 1,008 bytes (1,009 with NUL), so trailing
+defaults such as `gta4l-buttons-hid=1` and `gta4l-chg-persist=1` are never
+truncated. The 21H461 (`17.7.11`) profile remains opt-in: its default payload args are
+unchanged and it still needs the companion GopFramebuffer startup-swap pin
+for a full splash handoff.
 
 To prepare the logo for local builds, obtain the white SVG and install
 CairoSVG and Pillow in a local Python environment. The generator renders

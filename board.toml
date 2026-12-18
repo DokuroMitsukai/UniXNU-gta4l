@@ -42,6 +42,12 @@ archives = [
   "build-gta4l-himax-touch.py",
   "build-gta4l-novatek.py",
   "build-gta4l-boot-splash.py",
+  # PMI632 QGauge battery/charging service (17-context bsd_init hook).
+  "build-gta4l-battery.py",
+  # U4 native Apple USB + EnterRecovery reset path (allocated 21H461 ABI).
+  "build-gta4l-reset.py",
+  "build-gta4l-usb.py",
+  "build-gta4l-usb-device.py",
   # T2: the vendored ShengHidInput consumer and its board probe, force-loaded
   # by gta4l_defconfig. Inert unless gta4l-touch-hid=1.
   "build-gta4l-hid-input.py",
@@ -58,6 +64,44 @@ archives = [
   # with its automatic initializer removed; it is linked first, so the
   # catalog archive's original initializer is not pulled into this kernel.
   "component:AppleKeyStoreState",
+]
+
+[kernel.prelink]
+# 17.7.11 profile roots plus the native Apple USB device stack.
+roots = [
+  "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib",
+  "com.apple.driver.AppleARMPlatform",
+  "com.apple.driver.AppleARMWatchdogTimer",
+  "com.apple.driver.AppleAudioClockLibs",
+  "com.apple.driver.AppleEffaceableStorage",
+  "com.apple.driver.AppleIISController",
+  "com.apple.driver.AppleM2ScalerCSCDriver",
+  "com.apple.driver.AppleMobileFileIntegrity",
+  "com.apple.driver.ApplePMGR",
+  "com.apple.driver.IODARTFamily",
+  "com.apple.filesystems.apfs",
+  "com.apple.iokit.CoreAnalyticsFamily",
+  "com.apple.iokit.IOAVFamily",
+  "com.apple.iokit.IOAudio2Family",
+  "com.apple.iokit.IOCECFamily",
+  "com.apple.iokit.IOCryptoAcceleratorFamily",
+  "com.apple.iokit.IOGPUFamily",
+  "com.apple.iokit.IOHDCPFamily",
+  "com.apple.iokit.IOMobileGraphicsFamily",
+  "com.apple.iokit.IOReportFamily",
+  "com.apple.iokit.IOSlowAdaptiveClockingFamily",
+  "com.apple.iokit.IOStorageFamily",
+  "com.apple.iokit.IOSurface",
+  "com.apple.kec.Libm",
+  "com.apple.kec.corecrypto",
+  "com.apple.kext.AppleMatch",
+  "com.apple.kext.CoreTrust",
+  "com.apple.security.AppleImage4",
+  "com.apple.security.sandbox",
+  "com.apple.iokit.IOHIDFamily",
+  "com.apple.iokit.IOHIDEventDriver",
+  "com.apple.iokit.IOUSBDeviceFamily",
+  "com.apple.driver.AppleUSBDeviceMux",
 ]
 
 [device_tree]
@@ -182,6 +226,9 @@ text_fixups = [
 ]
 skip_setup_tool = "scripts/seed-data-skip-setup.py"
 panic_screen = true
+# First free 4-byte slot after the stage-2 probe cave in the 17.7.11 (21H461)
+# kernel; the expanded panic screen extends past the default entry window.
+entry_probe_panic_cave = "0xfffffff0074365a8"
 # Board-owned probe/panic-screen patcher: it keeps the stage-2 cave small enough
 # for the panic screen and stays independent of upstream probe changes.
 entry_probe_script = "scripts/patch-gta4l-entry-probe.py"
@@ -192,6 +239,9 @@ kernel_args = [
     "sheng-pmgr=2",
     "offline-key-events=1",
     "aks=1",
+    "aks-sls=3",
+    # U4 lockdownd must not block on fairplayd.A2 during pairing setup.
+    "disable-jobs=com.apple.locationd,com.apple.identityservicesd,com.apple.fairplayd.A2",
     # S5z28-S5z33: SM6115 EL1 virtual timer PPI 3 (INTID 19; INTID 27 was the
     # ~500 kHz storm). S5z32 proved 4-core SMP on the boot A53 cluster; S5z33
     # enables all 8 cores (4x A53 + 4x A73) with self-IPI (clears SIGPdisabled)
@@ -203,23 +253,13 @@ kernel_args = [
     "armcpu-self-ipi=1",
     "armcpu-spi-ipi=1",
     "armcpu-spi-ipi-base=536",
-    # S5z34: read the effective per-core clock from PMCCNTR_EL0 against the
-    # 19.2 MHz timebase at initCPU and print `gta4l s5z34: ... mhz=`.
-    # Opt-in so a core that cannot enable the cycle counter is one payload
-    # argument away, not a kernel rebuild.
-    "armcpu-clock-probe=1",
     # S5z35: request the highest non-turbo performance state of both SM6115
     # clusters through qcom,cpufreq-hw. The boot chain leaves the A73 cluster
     # at its lowest step, so the port raises both before userland starts.
     # One payload argument away if a boot ever needs the old behaviour.
     "gta4l-cpufreq=1",
-    # S5z37 follow-up: the verified-read run cache measured slower on the
-    # device (first frame 349 -> 372 s). The driver defaults to off; this
-    # explicit argument keeps it off and a payload-only A/B can flip it to 1.
-    "gta4l-emmc-runcache=0",
-    # p8 daily store: resume the fixed 6 GiB Data store, check its 4 KiB APFS
-    # canary on the way up, skip the per-slot readback (write-through), keep
-    # DDR52 and ADMA active, and publish the verified OS windows as root.
+    # p8 daily store: resume the fixed 6 GiB Data store, keep DDR52 and
+    # ADMA active, and publish the verified OS windows as root.
     "gta4l-emmc-ddr52=2",
     "gta4l-emmc-block=3",
     "gta4l-emmc-windows=1",
@@ -227,8 +267,6 @@ kernel_args = [
     "gta4l-emmc-dma=1",
     "gta4l-emmc-root=1",
     "gta4l-data-persist=3",
-    "gta4l-data-canary=2",
-    "gta4l-store-verify=0",
     # T1c: Himax HX83102E touch. The HID output and the native digitizer are
     # enabled for the daily image. The GPIO 31 reset is the last identification
     # path, so the panel is only reset if the
@@ -245,11 +283,6 @@ kernel_args = [
     "debug=0x14e",
     "keepsym=1",
     "-v",
-    "fb-base=0x5c000000",
-    "fb-width=1200",
-    "fb-height=2000",
-    "fb-stride=4800",
-    "panel-rot=270",
     # S5s: load the original IOMobileGraphicsFamily and publish the Legacy
     # system display on the real GOP framebuffer with CPU presentation.
     # unit-scale=1 matches the native 1200x2000 panel; the fixed 60 Hz work
@@ -270,12 +303,23 @@ kernel_args = [
     "gta4l-backlight=1",
     "gta4l-buttons-hid=1",
     "gta4l-panel-power=1",
+    # PMI632 QGauge battery service defaults on in Gta4lBattery.c; the 17
+    # explicit list carries the B3a charger watchdog keeper switch.
+    "gta4l-chg-persist=1",
+    # U4 native Apple USB + EnterRecovery (21H461 ABI fixture).
+    # gta4l-log=1 stays a per-payload diagnostic switch (log-window gate).
+    "gta4l-usb=31",
+    "gta4l-r1=1",
+    "gta4l-usb-return=600",
+    "gta4l-usb-stack=1",
+    "gta4l-usb-delay=150",
     # S5z23: skip the DEVELOPMENT corpse map walk on the bring-up image.
     "-no_corpses",
 ]
 
 [payload.adt]
-chip_id = "444"
+# 17.7.11 (21H461) iPad7,1 chip-id; the 18.7.12 profile overrides this with 0x8010 (iPad7,11).
+chip_id = "8011"
 # The live 3 GiB map has no single 3 GiB free run. After the live reserved
 # regions and the Mu-Silicium DDR reservations, the largest contiguous free
 # run is 0x80000000..0x100000000. DarwinBoot offsets the allocation by the
@@ -304,58 +348,21 @@ boot_partition_bytes = 100663296
 # 22H390 parity pass: the 17 owner userspace path and CPU services are in;
 # the ABI-bound archives stay out until their 22H390 bindings are measured.
 [os_overrides."ipados-18.7.12-22H390".payload]
+# Board-stable arguments live in configs/gta4l_18_bootargs and are compiled
+# into the kernel; PE_parse_boot_argn falls back to them when a key is absent
+# from the command line (the command line wins, key=0 opts out). Only the
+# diagnostic/toggle keys stay explicit here, keeping the 1000-byte line free
+# for diagnostic and probe arguments.
 kernel_args = [
-  "disable-watchdogd=1",
-  "disable-jobs=com.apple.locationd,com.apple.identityservicesd",
-  "sheng-pmgr=2",
   "serial=0",
-  "offline-key-events=1",
-  "aks=1",
-  "armcpu-timer-intid=19",
-  "sheng-smp=1",
+  # The firmware boot menu and DarwinBoot draw their splash only when this
+  # token is in the explicit command line they carry; compiled kernel defaults
+  # are invisible there. Keep it here, not in configs/gta4l_18_bootargs.
+  "gta4l-boot-logo=1",
   "cpus=8",
-  "armcpu-self-ipi=1",
-  "armcpu-spi-ipi=1",
-  "armcpu-spi-ipi-base=536",
-  "gta4l-cpufreq=1",
-  "gta4l-emmc-ddr52=2",
-  "gta4l-emmc-block=3",
-  "gta4l-emmc-windows=1",
-  "gta4l-emmc-verify=1",
-  "gta4l-emmc-dma=1",
-  "gta4l-emmc-root=1",
   "gta4l-data-persist=3",
-  "gta4l-backlight=1",
-  "gta4l-panel-power=1",
-  "staged-apps=1",
-  "gta4l-touch=1",
-  "gta4l-touch-spimode=3",
-  "gta4l-touch-hid=1",
-  "gta4l-touch-poll=1",
-  "gta4l-touch-reset=1",
-  "sheng-touch-hid=1",
-  "dk=0",
   "debug=0x14e",
   "keepsym=1",
-  "fb-base=0x5c000000",
-  "fb-width=1200",
-  "fb-height=2000",
-  "fb-stride=4800",
-  "panel-rot=270",
-  "gta4l-legacy-display=1",
-  "offline-mobile-graphics-load=1",
-  "offline-legacy-register=1",
-  "offline-legacy-phase=4",
-  "offline-legacy-gop=1",
-  "offline-legacy-unit-scale=1",
-  "offline-legacy-pm=1",
-  "offline-legacy-validate=1",
-  "offline-legacy-transfer=1",
-  "offline-legacy-cpu-present=1",
-  "sheng-vsync=60",
-  "sheng-vsync-fixed=1",
-  "gta4l-buttons-hid=1",
-  "gta4l-boot-logo=1",
   "-no_corpses",
 ]
 # The 17 dyld fixups are 21H461 bytes; the 18 cache is not patched.
@@ -364,7 +371,7 @@ text_fixups = []
 # panic screen draws through the kernel vinfo and uses the larger zero cave
 # after the entry padding.
 panic_screen = true
-entry_probe_panic_cave = "0xfffffff0074ba04c"
+entry_probe_panic_cave = "0xfffffff0074be04c"
 entry_probe_no_bars = true
 
 [os_overrides."ipados-18.7.12-22H390".userdata]
@@ -377,6 +384,8 @@ objects = [
 [os_overrides."ipados-18.7.12-22H390".payload.adt]
 # 22H390 OS volume on the rebuilt userdata; the board-wide value is the 17.7.11 volume.
 root_match_volume_uuid = "C14D385C-1CEA-4BB7-A6CB-67A37F310C92"
+# iPad7,11 (j171ap) chip-id measured from the 22H390 DeviceTree.
+chip_id = "8010"
 
 [os_overrides."ipados-18.7.12-22H390".components]
 include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "AppleKeyStoreState", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "QcomGeniSpi"]
@@ -402,6 +411,12 @@ archives = [
   "build-gta4l-himax-touch.py",
   "build-gta4l-novatek.py",
   "build-gta4l-boot-splash.py",
+  "build-gta4l-boot-args.py",
+  "build-gta4l-battery.py",
+  "build-gta4l-reboot-probe.py",
+  "build-gta4l-reset.py",
+  "build-gta4l-usb.py",
+  "build-gta4l-usb-device.py",
   "build-gta4l-hid-input.py",
   "build-gta4l-legacy-display-22H390.py",
   "build-gta4l-key-store.py",
@@ -419,6 +434,12 @@ archives = [
 [adt.defaults.u32]
 sleep-disabled = 1
 
+# 17.7.11 (21H461) iPad7,1 / j120ap identity for host lockdown pairing; the 18
+# profile overrides board-id to 28 for iPad7,11 / j171ap.
+[adt.chosen.u32]
+board-id = 12
+security-domain = 1
+
 [adt.buttons]
 
 [adt.buttons.string]
@@ -430,3 +451,48 @@ button-names = ["hold", "voldown", "volup"]
 
 [adt.buttons.u32]
 home-button-type = 2
+
+# iPad7,11 (j171ap) pairing identity for iOS 18.7.12.
+[os_overrides."ipados-18.7.12-22H390".adt.chosen.u32]
+board-id = 28
+security-domain = 1
+
+# 22H390 kernel prelink roots: the profile's list plus Apple's native USB device
+# stack (IOUSBDeviceFamily, its AppleUSBCommon dependency and AppleUSBDeviceMux)
+# so a 22H390 IOUSBDeviceController subclass can attach to the system usbmux.
+[os_overrides."ipados-18.7.12-22H390".kernel.prelink]
+roots = [
+  "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib",
+  "com.apple.driver.AppleARMPlatform",
+  "com.apple.driver.AppleARMWatchdogTimer",
+  "com.apple.driver.AppleAudioClockLibs",
+  "com.apple.driver.AppleEffaceableStorage",
+  "com.apple.driver.AppleIISController",
+  "com.apple.driver.AppleM2ScalerCSCDriver",
+  "com.apple.driver.AppleMobileFileIntegrity",
+  "com.apple.driver.ApplePMGR",
+  "com.apple.driver.IODARTFamily",
+  "com.apple.filesystems.apfs",
+  "com.apple.iokit.CoreAnalyticsFamily",
+  "com.apple.iokit.IOAVFamily",
+  "com.apple.iokit.IOAudio2Family",
+  "com.apple.iokit.IOCECFamily",
+  "com.apple.iokit.IOCryptoAcceleratorFamily",
+  "com.apple.iokit.IOGPUFamily",
+  "com.apple.iokit.IOHDCPFamily",
+  "com.apple.iokit.IOMobileGraphicsFamily",
+  "com.apple.iokit.IOReportFamily",
+  "com.apple.iokit.IOSlowAdaptiveClockingFamily",
+  "com.apple.iokit.IOStorageFamily",
+  "com.apple.iokit.IOSurface",
+  "com.apple.kec.Libm",
+  "com.apple.kec.corecrypto",
+  "com.apple.kext.AppleMatch",
+  "com.apple.kext.CoreTrust",
+  "com.apple.security.AppleImage4",
+  "com.apple.security.sandbox",
+  "com.apple.iokit.IOHIDFamily",
+  "com.apple.iokit.IOHIDEventDriver",
+  "com.apple.iokit.IOUSBDeviceFamily",
+  "com.apple.driver.AppleUSBDeviceMux",
+]

@@ -48,19 +48,43 @@ and omits the eMMC/store block above.
 
 ## iPadOS 18.7.12 (`22H390`) command line
 
-The 18 payload takes its list from
-`[os_overrides."ipados-18.7.12-22H390".payload]` in `board.toml`. It keeps
-`gta4l-cpufreq=1` and prints `gta4l cpufreq: d0/mhz d1/mhz now=mhz` after
-`bsd_autoconf`; carries `gta4l-backlight=1` and `gta4l-panel-power=1` now
-that the backlight service (`libGta4lBacklight.a`) and the
-`setPowerStateRequest()` panel sleep/wake hook are wired (Step B4); restores
-`-no_corpses`; and keeps `staged-apps=1`. The explicit
-`gta4l-emmc-runcache=0` argument was dropped from the 18 list because the
-driver default is off (the 17 list keeps it). The 18 profile defaults to
+The 18 payload takes its short command line from
+`[os_overrides."ipados-18.7.12-22H390".payload]` in `board.toml`:
+
+`serial=0 gta4l-boot-logo=1 cpus=8 gta4l-data-persist=3 debug=0x14e keepsym=1 -no_corpses`
+(88 bytes). `gta4l-boot-logo=1` must stay on this explicit line: the UniXNU
+boot menu and DarwinBoot scan only the entry command line for it, so a copy
+in the compiled defaults does not draw the firmware splash.
+
+Board-stable arguments live in `configs/gta4l_18_bootargs` (40 arguments,
+824 bytes) and are compiled into `libGta4lBootArgs.a` by
+`scripts/build-gta4l-boot-args.py`; `patches/xnu/gta4l-builtin-bootargs.patch`
+makes `PE_boot_args()` return the command line with every default whose key
+is not already present appended once (`gta4l_boot_args_effective`) into the
+1,024-byte `GTA4L_BOOT_LINE_LENGTH` buffer (the XNU CommandLine hard limit).
+Both `PE_parse_boot_argn`/`PE_parse_boot_arg_str` and raw-token consumers (the
+eMMC block argument counts and touch panel scan) therefore see the same
+effective string. The board command line plus defaults is 913 bytes; a
+diagnostic payload's extra U4 switches (`gta4l-log=1 gta4l-usb=31 gta4l-r1=1
+gta4l-usb-return=600 gta4l-usb-stack=1 gta4l-usb-delay=150`) make the full
+effective line 1,008 bytes (1,009 with NUL), so trailing defaults such as
+`gta4l-buttons-hid=1` and `gta4l-chg-persist=1` are never truncated. The
+defaults omit `gta4l-touch-spimode=3` (Himax code default is 3) and
+`offline-legacy-register=1` (the probe runs through `gta4l-legacy-display=1`
+plus `offline-mobile-graphics-load=1`). The command line always wins, and
+`key=0` turns a default off. Dash flags such as `-no_corpses` stay on the
+command line because they cannot be disabled from the defaults. The kernel
+logs the effective defaults once as `GTA4L-BOOTARGS <args>` after the handoff
+audit runs.
+
+The 17 list now carries the U4/EnterRecovery switches plus
+`gta4l-chg-persist=1` (972 bytes; 984 with the diagnostic `gta4l-log=1`,
+below the 1,024-byte effective limit), `aks-sls=3`, the fairplayd.A2
+`disable-jobs`, and no dead framebuffer/diagnostic arguments;
+`gta4l-cpufreq=1` stays in both lists. The 18 profile defaults to
 `gta4l-data-persist=3` (the exact-max 5.34 GiB store on SM-T505N); the
-opt-in `gta4l-emmc-trace=SECONDS` diagnostic is not in the list and is passed
-only for a trace boot. The list is 970 bytes (982 bytes with
-`--kernel-arg gta4l-log=1`), under the 1,000-byte command-line cap.
+opt-in `gta4l-emmc-trace=SECONDS` diagnostic is not in the list and is
+passed only for a trace boot.
 
 ## Persistence modes
 
@@ -76,6 +100,8 @@ only for a trace boot. The list is 970 bytes (982 bytes with
 | Argument | Effect |
 | --- | --- |
 | `gta4l-deadline=SECONDS` | Panic with the compact diagnostic screen after SECONDS. Omit it for normal use |
+| `gta4l-battery=0` | 17.7.11 and 18.7.12: disable the PMI632 QGauge `IOPMPowerSource` service (enabled by default in `Gta4lBattery.c`; `=0` opts out) |
+| `gta4l-chg-persist=1` | 17.7.11 and 18.7.12: Rung B3a PMI632 charging keeper. Pets the armed watchdog (`0x1643` = 1 every 15 s) and recovers a watchdog-disabled charge (`0x1042` 0 to 1) only at stage 7 with USBIN present and JEITA/BAT_OV/OTG faults clear; rate-limited to one recovery per 60 s, max 4 per plug. Default 0 in code, `=1` in `configs/gta4l_18_bootargs` (18) and the 17 board command line; `=0` restores read-only; `=2` (B3b ICL) is rejected/unapproved |
 | `gta4l-touch-panel=N` | Override the touch panel default |
 | `gta4l-emmc-probe=N`, `gta4l-emmc-partobs`, `-partcmp`, `-partread`, `-deblock`, `-breakup`, `-sweep`, `-consume`, `-width`, `-widthhold`, `-widthpub`, `-speed`, `-bulk`, `-live`, `-vread`, `-slow`, `-mb` | Historical eMMC measurement rungs, kept for regression diagnosis; see [storage.md](storage.md) |
 | `gta4l-sdhci-snapshot`, `gta4l-sdhci-audit`, `gta4l-sdhci-host-init` | SDHCI register snapshot, handoff audit and host-init diagnostics |
