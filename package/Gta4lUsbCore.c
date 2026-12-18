@@ -92,6 +92,7 @@ gta4l_usb_dsts_is_hs(uint32_t dsts)
 #define USB32_TRB_CTRL_HWO (1u << 0)
 #define USB32_TRB_CTRL_LST (1u << 1)
 #define USB32_TRB_CTRL_CHN (1u << 2)
+#define USB32_TRB_CTRL_CSP (1u << 3)
 #define USB32_TRB_CTRL_ISP_IMI (1u << 10)
 #define USB32_TRB_CTRL_IOC (1u << 11)
 #define USB32_TRB_CTRL_TYPE(n) (((uint32_t)(n) & 0x3fu) << 4)
@@ -102,6 +103,10 @@ gta4l_usb_dsts_is_hs(uint32_t dsts)
 #define USB32_TRBCTL_DATA 5u
 #define USB32_TRB_FLAGS (USB32_TRB_CTRL_HWO | USB32_TRB_CTRL_ISP_IMI | \
 	USB32_TRB_CTRL_IOC | USB32_TRB_CTRL_LST)
+#define USB32_TRB_BULK_OUT (USB32_TRB_CTRL_TYPE(USB32_TRBCTL_NORMAL) | \
+	USB32_TRB_CTRL_CSP | USB32_TRB_CTRL_IOC | USB32_TRB_CTRL_HWO)
+#define USB32_TRB_BULK_IN (USB32_TRB_CTRL_TYPE(USB32_TRBCTL_NORMAL) | \
+	USB32_TRB_CTRL_IOC | USB32_TRB_CTRL_HWO)
 #define USB32_TRB_STATUS_SETUP_PENDING 2u
 
 #define USB32_EP0_MAXPACKET 64u
@@ -290,8 +295,7 @@ usb32_send_bulk_in(struct gta4l_usb_gadget *g, const char *text,
 		inbuf[i] = (uint8_t)text[i];
 	}
 	usb32_flush(g, inbuf, USB32_DATA_IN_MAX);
-	usb32_write_trb_at(in_trb, in_phys, length,
-	    usb32_trb_ctrl(USB32_TRBCTL_NORMAL, 0));
+	usb32_write_trb_at(in_trb, in_phys, length, USB32_TRB_BULK_IN);
 	usb32_flush(g, in_trb, GTA4L_USB_TRB_STRIDE);
 	if (usb32_dep_cmd(g, USB32_EP_BULK_IN, USB32_DEPCMD_STARTTRANSFER,
 	    (uint32_t)(trb_phys >> 32), (uint32_t)trb_phys, 0, 0) < 0) {
@@ -361,7 +365,7 @@ usb32_arm_bulk_out(struct gta4l_usb_gadget *g)
 	g->bulk_armed = 0;
 	usb32_flush(g, outbuf, USB32_BULK_MAXPACKET);
 	usb32_write_trb_at(out_trb, out_phys, USB32_BULK_MAXPACKET,
-	    usb32_trb_ctrl(USB32_TRBCTL_NORMAL, 0));
+	    USB32_TRB_BULK_OUT);
 	usb32_flush(g, out_trb, GTA4L_USB_TRB_STRIDE);
 	if (usb32_dep_cmd(g, USB32_EP_BULK_OUT, USB32_DEPCMD_STARTTRANSFER,
 	    (uint32_t)(trb_phys >> 32), (uint32_t)trb_phys, 0, 0) < 0) {
@@ -369,6 +373,8 @@ usb32_arm_bulk_out(struct gta4l_usb_gadget *g)
 		return -1;
 	}
 	g->bulk_armed = 1;
+	usb32_log(g, "bulk out armed", USB32_EP_BULK_OUT,
+	    (uint32_t)out_phys);
 	return 0;
 }
 
@@ -770,6 +776,11 @@ usb32_endpoint_event(struct gta4l_usb_gadget *g, uint32_t raw)
 		}
 		break;
 	default:
+		if (ep >= 2u) {
+			usb32_log(g, "ep event",
+			    (ep << 8) | (ev << 4) | st,
+			    (raw >> 16) & 0xffffu);
+		}
 		break;
 	}
 }

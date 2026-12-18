@@ -492,7 +492,7 @@ main(void)
 	assert(g.bulk_armed == 1u);
 	assert(f.last_start_ep == 2u);
 	assert(trb_at_get32(g.data, 1024u + 8u) == 512u);
-	assert(trb_at_get32(g.data, 1024u + 12u) == 0x0c13u);
+	assert(trb_at_get32(g.data, 1024u + 12u) == 0x0819u);
 	assert(trb_at_get32(g.data, 1024u + 0u) ==
 	    (uint32_t)data_phys);
 	assert(trb_at_get32(g.data, 1024u + 4u) ==
@@ -530,7 +530,7 @@ main(void)
 	assert(g.tx_done == 0u);
 	assert(memcmp(g.data + 512u, "pong\n", 5) == 0);
 	assert(trb_at_get32(g.data, 1040u + 8u) == 5u);
-	assert(trb_at_get32(g.data, 1040u + 12u) == 0x0c13u);
+	assert(trb_at_get32(g.data, 1040u + 12u) == 0x0811u);
 	assert(trb_at_get32(g.data, 1040u + 0u) ==
 	    (uint32_t)(data_phys + 512u));
 	bulk_in_read(&f, &g);
