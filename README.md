@@ -1,26 +1,36 @@
 # UniXNU for the Galaxy Tab A7 10.4 (gta4l)
 
-Samsung Galaxy Tab A7 10.4 (2020), SM-T505N, Qualcomm SM6115 (Bengal),
-iPadOS 17.7.11 (21H461). This repository owns the board DTS, peripheral
-wiring, board drivers, firmware inputs, partition layout, payload policy and
-packaging. Follow [Port a device](https://unixnu.com/porting/) and the
-[device repository guide](https://unixnu.com/porting/device-repository);
+Samsung Galaxy Tab A7 10.4 (2020), SM-T505N, Qualcomm SM6115 (Bengal).
+This repository builds two profiles from the same board: iPadOS 17.7.11
+(21H461, default) and iPadOS 18.7.12 (22H390). It owns the board DTS,
+peripheral wiring, board drivers, firmware inputs, partition layout, payload
+policy and packaging. Follow [Port a device](https://unixnu.com/porting/) and
+the [device repository guide](https://unixnu.com/porting/device-repository);
 `porting.toml` is the authoritative device record.
 
 ## Status
 
-The tablet boots iPadOS to a live, touch-operated SpringBoard from its own
-eMMC. Everything below was observed on the tablet unless marked otherwise.
+The tablet boots iPadOS 17.7.11 and iPadOS 18.7.12 to a live, touch-operated
+SpringBoard from its own eMMC. Everything below was observed on the tablet
+unless marked otherwise; 18.7.12 verification is current, while the new
+17.7.11 U4 USB and battery/charging backports are built and gated but not yet
+booted.
 
 | Area | State |
 | --- | --- |
-| Boot chain | Mu-Silicium UEFI → UniXNU menu → DarwinBoot → XNU, from a BOOT-partition image (Android boot v1, 85,688,320 bytes) |
+| Boot chain | Mu-Silicium UEFI → UniXNU menu → DarwinBoot → XNU from a BOOT-partition image (Android boot v1, 80 MiB payload inside the 100,663,296-byte BOOT partition). 17.7.11 and 18.7.12 are selected by the OS profile; the 18 splash logo argument is explicit on its command line |
 | CPU | 8 cores (4× A53 + 4× A73), PSCI, GICv3, timer on PPI 3 (INTID 19), SPI-IPI base 536, `qcom,cpufreq-hw` top rows (1804/2016 MHz) |
-| Storage | Native SDHCI v5 eMMC driver. OS and SystemOS are read from userdata through VerifiedRoot-signed windows (~27 MB/s). The opt-in persistent Data store (fair gate, DDR52 + ADMA, write-through) is qualified at 6 GiB; p8 is the daily image |
-| Display | UEFI GOP framebuffer at `0x5c000000`, 1200×2000. No GPU, so the UI is slow; first frame ≈ 6 min after power-on |
+| Storage | Native SDHCI v5 eMMC driver. OS and SystemOS are read from userdata through VerifiedRoot-signed windows (~27 MB/s). Persistent Data is opt-in and still slow; the store has a full read-back/audit path and the log window is gated for both profiles |
+| Display | Legacy GOP framebuffer at `0x5c000000`, 1200×2000, with AppleARMBacklight brightness and panel power control. No GPU; 18.7.12 first frame is ~4:10–4:25 in the Gen 137–141 boots (one 307 s outlier) |
 | Touch | Himax HX83102E over QUP SE0 SPI, zero-flash firmware upload, polled events, HID digitizer. Taps land exactly; gestures work |
-| Buttons | The home gesture bar works (`/buttons home-button-type 2`); the physical keys are not verified under iPadOS |
-| Not done | GPU, Wi-Fi, Bluetooth, audio, cellular, battery/power management, brightness; eMMC write performance is not qualified |
+| Buttons and recovery | Power/Volume HID report 2 chords work. The R1 button sequence (Volume Up tap, Volume Down tap, hold Power 3 s) and lockdownd `EnterRecovery` reach TWRP through the PMIC PON/IMEM/PSCI reset path on 18.7.12; 17.7.11 reset is statically built only |
+| Battery and charging | 18.7.12 publishes a PMI632 QGauge `IOPMPowerSource` service and runs the B3a charger watchdog keeper (USB-A DCP/QC2.0 verified; USB-C to USB-C PD not detected). 17.7.11 has the same sources wired and built but not booted |
+| USB | 18.7.12 native Apple USB device stack enumerates as `05ac:12ab`, `usbmuxd`/lockdownd pairing validates and Trust persists across boots; `EnterRecovery` returns to TWRP. U2 CDC-ACM (`1209:0001`, serial `gta4l-u2`) provides `ping` and `reboot.recovery`. 17.7.11 has the 21H461 ABI port built and gated only |
+| Not done | GPU, Wi-Fi, Bluetooth, audio, cellular, thermal limits, sleep/resume and USB host/NCM; eMMC write performance is not qualified; 17.7.11 U4 USB, battery/charging and reset need hardware qualification |
+
+See [docs/ipados-18.7.12-migration-plan.md](docs/ipados-18.7.12-migration-plan.md)
+and [docs/usb-native-u4-notes.md](docs/usb-native-u4-notes.md) for the
+generation records and USB/battery verification details.
 
 Details: [docs/hardware.md](docs/hardware.md). The bring-up history is
 summarized in [docs/history.md](docs/history.md); the full logs are in a
@@ -73,19 +83,26 @@ source revisions, the userdata and kernel bootstrap order, the image recipe
 and the host tests.
 
 `scripts/package.sh` is the verbatim UniXNU template. `board.toml` sets an
-80 MiB payload and carries the p8 persistent-store arguments, so the release
-builds the same image as the p8 diagnostic recipe and fits the
-100,663,296-byte BOOT partition. The release image is booted and audited (p69
-`9ceca7e7`, 375,967 Data pages, 992,366 sequence advances). The diagnostic
-builder in docs/building.md remains the path for diagnostic personalities and
-the volatile T3a image.
+80 MiB payload that fits the 100,663,296-byte BOOT partition; the 18.7.12
+profile keeps `gta4l-boot-logo=1` on its explicit command line and compiles
+40 defaults (824 B), while 17.7.11 keeps explicit arguments only. The latest
+18.7.12 image, Gen 141 (`b89798bc…`), was flashed BOOT-only with full readback
+and booted to a first frame at 250.86 s (log generation 138, 0 missing/torn
+blocks). The 17.7.11 Gen 140 build (`85603d95…` kernel, `8efdefc1…` payload,
+`e0d2e852…` BOOT) is built and gated but not flashed. The diagnostic builder
+in docs/building.md remains the path for diagnostic personalities and the
+volatile T3a image.
 
 ## Flashing
 
 Read [docs/flashing.md](docs/flashing.md) first. In short: TWRP stays on
 RECOVERY; iPadOS (the signed SHNGROOT image) is written to userdata once per
 unit; after that only BOOT is written, every image passes the preflight
-gates, and each image is booted once.
+gates, and each image is booted once. Every BOOT write verifies the full
+pre/post p69 image, tail, protected regions, EFS/sec_efs, RECOVERY, manifest
+and vroots before handing the tablet back in TWRP. Reboots are allowed only
+through the R1 reset path (button sequence, `EnterRecovery`, U2
+`reboot.recovery`) and TWRP's `adb shell /system/bin/twrp reboot`.
 
 ## Documentation
 
@@ -94,6 +111,10 @@ gates, and each image is booted once.
 | [docs/building.md](docs/building.md) | Host setup, inputs, kernel bootstrap, image recipe, host tests |
 | [docs/flashing.md](docs/flashing.md) | iPadOS userdata installation, BOOT writes, boot rules |
 | [docs/boot-arguments.md](docs/boot-arguments.md) | gta4l and component boot arguments |
+| [docs/ipados-18.7.12-migration-plan.md](docs/ipados-18.7.12-migration-plan.md) | 18.7.12 runbook, subsystem status and per-generation flash/boot record |
+| [docs/usb-native-u4-notes.md](docs/usb-native-u4-notes.md) | Native Apple U4 USB, U2 CDC-ACM fallback, pairing and `EnterRecovery` |
+| [docs/battery-charging-audit.md](docs/battery-charging-audit.md) | Battery/charging audit, QGauge service, B3a keeper and 17 backport |
+| [docs/boot-splash.md](docs/boot-splash.md) | Optional boot logo, explicit command-line rule and logo data generation |
 | [docs/hardware.md](docs/hardware.md) | Per-area hardware facts and limits |
 | [docs/storage.md](docs/storage.md) | Read-only eMMC driver, verified root and the `gta4l-log` window |
 | [docs/touch.md](docs/touch.md) | Himax touch driver, diagnostic line, HID publication |
