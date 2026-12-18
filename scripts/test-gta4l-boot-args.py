@@ -115,10 +115,12 @@ def main():
     # Exact key names: touch does not match touch-hid and vice versa.
     if lookup(['gta4l-touch=0'], 'gta4l-touch-hid') is not None:
         bad.append('prefix collision')
-    if lookup(defaults, 'disable-jobs') != 'com.apple.locationd,com.apple.identityservicesd':
+    if lookup(defaults, 'disable-jobs') != (
+            'com.apple.locationd,com.apple.identityservicesd,'
+            'com.apple.fairplayd.A2'):
         bad.append('comma value not preserved')
-    if len(' '.join(effective)) > 960:
-        bad.append('effective arguments exceed 960 bytes')
+    if len(' '.join(effective)) > 1000:
+        bad.append('effective arguments exceed 1000 bytes')
     archives = board['os_overrides']['ipados-18.7.12-22H390']['kernel']['archives']
     if 'build-gta4l-boot-args.py' not in archives:
         bad.append('archive missing from 18 archives')

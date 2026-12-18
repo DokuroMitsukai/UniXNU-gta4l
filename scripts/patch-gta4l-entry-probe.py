@@ -215,6 +215,14 @@ def assemble_c(source, va, workdir, symbols):
                    for base, size, _, _ in SEGMENTS):
             raise SystemExit('Invalid _gta4l_panic_display_request')
         definitions.append(f'-DPANIC_REQUEST={request:#x}UL')
+    # Optional: 18-only R1 panic recovery hook; after drawing, the screen waits
+    # three seconds then asks this kernel function to reset back into TWRP.
+    recovery = symbols.get('_gta4l_panic_recovery')
+    if recovery is not None:
+        if not any(base <= recovery and recovery + 4 <= base + size
+                   for base, size, _, _ in SEGMENTS):
+            raise SystemExit(f'Invalid _gta4l_panic_recovery symbol {recovery:#x}')
+        definitions.append(f'-DPANIC_RECOVERY={recovery:#x}UL')
     # Kernels without the display archive have no request flag; the screen
     # compiles with PANIC_REQUEST 0 and only draws the message.
     subprocess.run([clang, '--target=aarch64-none-elf', '-ffreestanding', '-fno-builtin', '-fno-stack-protector',

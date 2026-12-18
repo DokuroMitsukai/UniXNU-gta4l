@@ -32,6 +32,8 @@ extern void IOSleep(unsigned int milliseconds);
 extern void thread_terminate(thread_t thread);
 extern void gta4l_log_flush_now(void);
 extern int (*PE_halt_restart)(unsigned int type);
+extern int PEReadNVRAMProperty(const char *symbol, void *value,
+    unsigned int *len);
 
 #define RST_SPMI_CORE_BASE 0x01c40000u
 #define RST_SPMI_CORE_SIZE 0x3000u
@@ -96,9 +98,26 @@ static struct gta4l_reset_sm r1_sm;
 static volatile int r1_armed;
 static volatile int r1_started;
 static volatile int r1_ready;
+static volatile int r1_auto_boot_off_seen;
 
 void gta4l_reset_start(void);
+void gta4l_panic_recovery(void);
 static void r1_thread(void *, wait_result_t) __attribute__((noreturn));
+
+/* lockdownd's EnterRecovery sets the NVRAM variable auto-boot=CFData("false")
+ * through the /options IODTNVRAM before asking launchd to reboot. */
+static int
+r1_auto_boot_off(void)
+{
+	char value[8];
+	unsigned int len = sizeof(value);
+
+	if (!PEReadNVRAMProperty("auto-boot", value, &len) || len != 5u) {
+		return 0;
+	}
+	return value[0] == 'f' && value[1] == 'a' && value[2] == 'l' &&
+	    value[3] == 's' && value[4] == 'e';
+}
 
 static inline uint32_t
 r1_read32(uintptr_t base, uint32_t offset)
@@ -296,6 +315,10 @@ r1_halt_restart(unsigned int type)
 		return -1;
 	}
 	armed = __atomic_load_n(&r1_armed, __ATOMIC_ACQUIRE);
+	if (!armed && __atomic_load_n(&r1_auto_boot_off_seen,
+	    __ATOMIC_ACQUIRE)) {
+		armed = 1;
+	}
 	kprintf("GTA4L-R1 halt type=%u armed=%d\n", type, armed);
 	gta4l_log_flush_now();
 	if (armed) {
@@ -352,6 +375,44 @@ r1_fire_recovery(void)
 	__atomic_store_n(&r1_armed, 0, __ATOMIC_RELEASE);
 }
 
+/* Panic-context recovery: reuse the R1 reset path with no locks, allocation,
+ * logging or sync. The panic screen calls this after a short delay; when the
+ * recovery cookie is readable it resets straight back into TWRP. */
+void
+gta4l_panic_recovery(void)
+{
+	int old_raw;
+	int want;
+	int rc;
+	int rb;
+
+	if (!__atomic_load_n(&r1_ready, __ATOMIC_ACQUIRE)) {
+		return;
+	}
+	old_raw = r1_spmi_read8(&r1, RST_SPMI_PON_SPARE);
+	if (old_raw < 0) {
+		return;
+	}
+	want = (int)gta4l_reset_pon_spare((uint8_t)old_raw,
+	    GTA4L_RESET_PON_REASON_RECOVERY);
+	rc = r1_spmi_write8(&r1, RST_SPMI_PON_SPARE, (uint32_t)want);
+	rb = r1_spmi_read8(&r1, RST_SPMI_PON_SPARE);
+	if (rc != 0 || rb != want || r1.imem == 0u) {
+		return;
+	}
+	r1_write32(r1.imem, GTA4L_RESET_IMEM_RESTART_OFF,
+	    GTA4L_RESET_IMEM_RECOVERY);
+	__asm__ volatile("dsb sy" ::: "memory");
+	if (r1_read32(r1.imem, GTA4L_RESET_IMEM_RESTART_OFF) !=
+	    GTA4L_RESET_IMEM_RECOVERY) {
+		return;
+	}
+	(void)r1_smc(RST_PSCI_SYSTEM_RESET);
+	for (;;) {
+		__asm__ volatile("wfi");
+	}
+}
+
 int
 gta4l_reset_recovery(void)
 {
@@ -364,6 +425,21 @@ gta4l_reset_recovery(void)
 	gta4l_log_flush_now();
 	r1_fire_recovery();
 	return 1;
+}
+
+int
+gta4l_reset_recovery_pending(void)
+{
+	if (!__atomic_load_n(&r1_ready, __ATOMIC_ACQUIRE)) {
+		return 0;
+	}
+	if (!__atomic_load_n(&r1_auto_boot_off_seen, __ATOMIC_ACQUIRE) &&
+	    r1_auto_boot_off()) {
+		__atomic_store_n(&r1_auto_boot_off_seen, 1, __ATOMIC_RELEASE);
+		kprintf("GTA4L-R1 enter-recovery\n");
+		gta4l_log_flush_now();
+	}
+	return __atomic_load_n(&r1_auto_boot_off_seen, __ATOMIC_ACQUIRE);
 }
 
 static void __attribute__((noreturn))
@@ -388,6 +464,13 @@ r1_thread(void *arg, wait_result_t wait_result)
 		}
 		if (gta4l_reset_step(&r1_sm, keys, now_ns)) {
 			r1_fire_recovery();
+		}
+		if (!__atomic_load_n(&r1_auto_boot_off_seen, __ATOMIC_ACQUIRE) &&
+		    r1_auto_boot_off()) {
+			__atomic_store_n(&r1_auto_boot_off_seen, 1,
+			    __ATOMIC_RELEASE);
+			kprintf("GTA4L-R1 auto-boot off\n");
+			gta4l_log_flush_now();
 		}
 		IOSleep(GTA4L_RESET_POLL_MS);
 	}

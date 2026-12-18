@@ -25,6 +25,7 @@ HANDOFF_C = PACKAGE / 'Gta4lHandoffAudit.c'
 BUILD = ROOT / 'scripts' / 'build-gta4l-reset.py'
 TEST_C = ROOT / 'scripts' / 'test-gta4l-reset-core.c'
 PATCH = ROOT / 'patches' / 'xnu' / 'gta4l-reset.patch'
+OPTIONS_PATCH = ROOT / 'patches' / 'xnu' / 'gta4l-options-nvram.patch'
 SERIES18 = [ROOT / 'patches' / 'xnu' / 'series-18',
             ROOT / 'patches' / 'xnu' / 'series-18-core']
 SERIES17 = [ROOT / 'patches' / 'xnu' / 'series']
@@ -44,7 +45,8 @@ def main():
     parser.add_argument('--require', action='store_true')
     args = parser.parse_args()
     paths = [HEADER, CORE, MAIN, HANDOFF_H, HANDOFF_C, BUILD, TEST_C, PATCH,
-             BOARD, DEFCONFIG, DEFCONFIG17, DEFAULTS, *SERIES18, *SERIES17]
+             OPTIONS_PATCH, BOARD, DEFCONFIG, DEFCONFIG17, DEFAULTS,
+             *SERIES18, *SERIES17]
     for path in paths:
         if not path.is_file():
             if args.require:
@@ -83,6 +85,11 @@ def main():
     assert '__atomic_store_n(&r1_armed, 1, __ATOMIC_RELEASE)' in code
     assert '__atomic_load_n(&r1_armed, __ATOMIC_ACQUIRE)' in code
     assert 'int\ngta4l_reset_recovery(void)' in code and 'gta4l_reset_recovery' in header
+    assert 'int\ngta4l_reset_recovery_pending(void)' in code
+    assert 'gta4l_reset_recovery_pending' in header
+    assert 'PEReadNVRAMProperty' in code and '"auto-boot"' in code
+    assert 'r1_auto_boot_off_seen' in code and 'r1_auto_boot_off()' in code
+    assert "'f'" in code and "'a'" in code and "'l'" in code and "'s'" in code and "'e'" in code
     assert 'r1_ready' in code
     assert 'smc #0' in code
     assert 'RST_PSCI_SYSTEM_RESET' in code and 'RST_PSCI_SYSTEM_OFF' in code
@@ -104,15 +111,26 @@ def main():
                 '0x0c12501c', '0x5au', '0x5bu', 'PS_HOLD',
                 'RST_IMEM_RESTART_OFF +', 'dload', 'eMMC', 'emmc'):
         assert bad not in code, bad
-    # Only the four approved stores exist: observer read command word,
-    # PON WDATA0, PON write command word and the IMEM recovery cookie.
+    # Only the approved stores exist: observer read command word, PON
+    # WDATA0, PON write command word and the IMEM recovery cookie (normal
+    # R1 path plus the panic-context path).
     stores = re.findall(r'r1_write32\(([^;]+)\)\s*;', code)
-    assert len(stores) == 4, f'expected 4 r1_write32 stores, found {len(stores)}: {stores}'
+    assert len(stores) == 5, f'expected 5 r1_write32 stores, found {len(stores)}: {stores}'
     assert 's->obs_ch, RST_SPMI_OBS_CMD, command' in stores[0], stores[0]
     assert 's->wr_ch, RST_SPMI_WDATA0, value & 0xffu' in stores[1], stores[1]
     assert 's->wr_ch, RST_SPMI_OBS_CMD, command' in stores[2], stores[2]
-    assert 'r1.imem' in stores[3] and 'GTA4L_RESET_IMEM_RESTART_OFF' in stores[3]
-    assert 'GTA4L_RESET_IMEM_RECOVERY' in stores[3]
+    for imem in (stores[3], stores[4]):
+        assert 'r1.imem' in imem and 'GTA4L_RESET_IMEM_RESTART_OFF' in imem
+        assert 'GTA4L_RESET_IMEM_RECOVERY' in imem
+    assert 'void\ngta4l_panic_recovery(void)' in code
+    pb = code[code.index('gta4l_panic_recovery(void)\n{'):]
+    pb = pb[:pb.index('\n}\n')]
+    assert 'r1_ready' in pb and 'RST_SPMI_PON_SPARE' in pb
+    assert 'GTA4L_RESET_PON_REASON_RECOVERY' in pb
+    assert 'GTA4L_RESET_IMEM_RECOVERY' in pb and 'RST_PSCI_SYSTEM_RESET' in pb
+    for bad in ('kprintf(', 'gta4l_log_flush_now', 'reboot_kernel', 'IOSleep',
+                'IODelay'):
+        assert bad not in pb, bad
     raw = re.findall(r'\*\(volatile uint32_t \*\)\([^;]+\)\s*=\s*([^;]+);', code)
     assert len(raw) == 1 and 'value' in raw[0], raw
     assert not re.search(r'\bwrite[lq]\s*\(', code), 'arbitrary MMIO write'
@@ -164,9 +182,21 @@ def main():
             assert lines[-1].endswith('gta4l-reset.patch')
     for series in SERIES17:
         assert 'gta4l-reset.patch' not in series.read_text(), series.name
+        assert 'gta4l-options-nvram.patch' not in series.read_text(), series.name
     patch = PATCH.read_text()
     assert 'gta4l_reset_start();' in patch
     assert 'bsd_init.c' in patch
+    assert 'kern_shutdown.c' in patch
+    assert 'gta4l_reset_recovery_pending' in patch and 'howto |= RB_QUICK;' in patch
+    options_patch = OPTIONS_PATCH.read_text()
+    assert 'IOPlatformExpert.cpp' in options_patch
+    assert 'options' in options_patch and 'return NULL;' in options_patch
+    for series in SERIES18:
+        lines = [l for l in series.read_text().splitlines()
+                 if l.strip() and not l.startswith('#')]
+        assert 'device:patches/xnu/gta4l-options-nvram.patch' in lines, series.name
+        assert (lines.index('device:patches/xnu/gta4l-options-nvram.patch') <
+                lines.index('device:patches/xnu/gta4l-reset.patch')), series.name
 
     compiler = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
     assert compiler, 'host C compiler required for the reset core test'
@@ -180,7 +210,7 @@ def main():
         assert result.stdout.startswith('PASS gta4l reset core')
 
     print('PASS gta4l R1 recovery reboot: button sequence, PON/IMEM/PSCI allowlist, '
-          'opt-in gta4l-r1 and 18-only wiring')
+          'EnterRecovery auto-boot, opt-in gta4l-r1 and 18-only wiring')
 
 
 if __name__ == '__main__':

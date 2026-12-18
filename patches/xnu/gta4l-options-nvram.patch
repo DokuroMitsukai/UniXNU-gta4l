@@ -1,0 +1,16 @@
+diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
+index d0149a6..2d986a0 100644
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -1631,6 +1631,11 @@ IODTPlatformExpert::createNub( IORegistryEntry * from )
+ {
+ 	IOService *         nub;
+ 
++	/* /options is the published IODTNVRAM; a device nub would shadow it. */
++	if (from->getName() && !strcmp(from->getName(), "options")) {
++		return NULL;
++	}
++
+ 	nub = new IOPlatformDevice;
+ 	if (nub) {
+ 		if (!nub->init( from, gIODTPlane )) {

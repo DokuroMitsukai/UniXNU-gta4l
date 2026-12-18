@@ -1070,15 +1070,117 @@ usb_stage_dwc3(unsigned int mask)
 	return seen_hs;
 }
 
+extern void gta4l_usb_native_start(void);
+
+/* U4 native Apple USB stack hardware helpers.  The PHY stage has already
+ * reset QUSB2/GCC; this finishes the QSCRATCH UTMI/VBUS select and checks
+ * the DWC3 core ID so Gta4lUsbDevice can program the core itself. */
+int gta4l_usb_u4_hw_prepare(void);
+uint32_t gta4l_usb_u4_read32(uint32_t offset);
+void gta4l_usb_u4_write32(uint32_t offset, uint32_t value);
+void gta4l_usb_u4_flush(void *addr, uint32_t length);
+
+int
+gta4l_usb_u4_hw_prepare(void)
+{
+	uint32_t reg;
+	int plug;
+	int usbin;
+	int apsd;
+	int apsd_res;
+	int typec;
+	int pmi_ok;
+	int vbus_ok;
+
+	if (usb.dwc3 == 0u || usb.qs == 0u) {
+		return 0;
+	}
+	reg = usb_rmw(usb.qs, USB_QSCRATCH_GENERAL_CFG, 0u,
+	    USB_SCRATCH_PIPE_UTMI_CLK_DIS);
+	IOSleep(1);
+	reg = usb_rmw(usb.qs, USB_QSCRATCH_GENERAL_CFG, 0u,
+	    USB_SCRATCH_PIPE_UTMI_CLK_SEL | USB_SCRATCH_PIPE3_PHYSTATUS_SW);
+	IOSleep(1);
+	reg = usb_rmw(usb.qs, USB_QSCRATCH_GENERAL_CFG,
+	    USB_SCRATCH_PIPE_UTMI_CLK_DIS, 0u);
+	pmi_ok = usb_pmi_read(&plug, &usbin, &apsd, &apsd_res, &typec);
+	vbus_ok = pmi_ok &&
+	    (plug & USB_PMI632_USBIN_PLUGIN) != 0 &&
+	    (apsd & USB_PMI632_APSD_DONE) != 0;
+	if (vbus_ok) {
+		(void)usb_rmw(usb.qs, USB_SCRATCH_SS_PHY_CTRL, 0u,
+		    USB_SCRATCH_LANE0_PWR_PRESENT);
+		(void)usb_rmw(usb.qs, USB_SCRATCH_HS_PHY_CTRL, 0u,
+		    USB_SCRATCH_UTMI_OTG_VBUS_VALID |
+		    USB_SCRATCH_SW_SESSVLD_SEL);
+	} else {
+		(void)usb_rmw(usb.qs, USB_SCRATCH_SS_PHY_CTRL,
+		    USB_SCRATCH_LANE0_PWR_PRESENT, 0u);
+		(void)usb_rmw(usb.qs, USB_SCRATCH_HS_PHY_CTRL,
+		    USB_SCRATCH_UTMI_OTG_VBUS_VALID |
+		    USB_SCRATCH_SW_SESSVLD_SEL, 0u);
+	}
+	reg = usb_read32(usb.dwc3, USB_DWC3_GSNPSID);
+	USB_LOG("u4 hw prepare general=%08x vbus=%d id=%08x", 
+	    usb_read32(usb.qs, USB_QSCRATCH_GENERAL_CFG), vbus_ok, reg);
+	return (reg & 0xffff0000u) == 0x55330000u;
+}
+
+uint32_t
+gta4l_usb_u4_read32(uint32_t offset)
+{
+	return usb_read32(usb.dwc3, offset);
+}
+
+void
+gta4l_usb_u4_write32(uint32_t offset, uint32_t value)
+{
+	usb_write32(usb.dwc3, offset, value);
+}
+
+void
+gta4l_usb_u4_flush(void *addr, uint32_t length)
+{
+	FlushPoC_DcacheRegion((vm_offset_t)(uintptr_t)addr, length);
+}
+
+static void
+usb_return_thread(void *arg, wait_result_t wait_result)
+{
+	uintptr_t seconds = (uintptr_t)arg;
+
+	(void)wait_result;
+	IOSleep((unsigned)seconds * 1000u);
+	USB_LOG("auto return after %u s", (unsigned)seconds);
+	(void)gta4l_reset_recovery();
+	USB_LOG("auto return returned");
+	thread_terminate(current_thread());
+}
+
 static void
 usb_thread(void *arg, wait_result_t wait_result)
 {
 	int mask = (int)(uintptr_t)arg;
 	int phy_ok = 0;
+	unsigned return_seconds = 0;
 
 	(void)wait_result;
 	IOSleep(8000);
 	USB_LOG("start mask=0x%x", mask);
+	if (!PE_parse_boot_argn("gta4l-usb-return", &return_seconds,
+	    sizeof(return_seconds)) && (mask & GTA4L_USB_STAGE_NATIVE) != 0) {
+		return_seconds = 180u;
+	}
+	if (return_seconds != 0u) {
+		thread_t return_thread = 0;
+
+		USB_LOG("auto return armed %u s", return_seconds);
+		if (kernel_thread_start(usb_return_thread,
+		    (void *)(uintptr_t)return_seconds, &return_thread) ==
+		    KERN_SUCCESS) {
+			thread_deallocate(return_thread);
+		}
+	}
 	if (!usb_map(&usb.gcc, USB_GCC_BASE, USB_GCC_SIZE, "gcc") ||
 	    !usb_map(&usb.qusb2, USB_QUSB2_BASE, USB_QUSB2_SIZE, "qusb2") ||
 	    !usb_map(&usb.eud, USB_EUD_BASE, 0x1000u, "eud") ||
@@ -1097,9 +1199,21 @@ usb_thread(void *arg, wait_result_t wait_result)
 	if (mask & GTA4L_USB_STAGE_PHY) {
 		phy_ok = usb_stage_gcc_phy();
 	}
+	if (mask & GTA4L_USB_STAGE_NATIVE) {
+		if ((mask & GTA4L_USB_STAGE_PHY) && !phy_ok) {
+			USB_LOG("native skip phy-fail");
+		} else {
+			gta4l_usb_native_start();
+		}
+	}
 	if (mask & GTA4L_USB_STAGE_DWC3) {
+		int u4_stack = 0;
+		int u4_wanted = PE_parse_boot_argn("gta4l-usb-stack",
+		    &u4_stack, sizeof(u4_stack)) && u4_stack != 0;
 		if ((mask & GTA4L_USB_STAGE_PHY) && !phy_ok) {
 			USB_LOG("dwc3 skip phy-fail");
+		} else if (u4_wanted && (mask & GTA4L_USB_STAGE_NATIVE)) {
+			USB_LOG("dwc3 skip u4-stack");
 		} else {
 			(void)usb_stage_dwc3(mask);
 		}

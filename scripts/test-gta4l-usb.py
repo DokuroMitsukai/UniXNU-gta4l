@@ -8,6 +8,7 @@ observer read and gates the PHY reset on APSD done and the VBUS override on
 USBIN plug + APSD done.
 """
 import argparse
+import json
 import re
 import shutil
 import subprocess
@@ -65,7 +66,8 @@ def main():
     assert '#define GTA4L_USB_STAGE_PHY 0x2u' in header
     assert '#define GTA4L_USB_STAGE_DWC3 0x4u' in header
     assert '#define GTA4L_USB_STAGE_ENUM 0x8u' in header
-    assert '#define GTA4L_USB_STAGE_ALL 0xfu' in header
+    assert '#define GTA4L_USB_STAGE_NATIVE 0x10u' in header
+    assert '#define GTA4L_USB_STAGE_ALL 0x1fu' in header
     assert 'gta4l_usb_qusb2_tune2' in header and 'gta4l_usb_dsts_is_hs' in header
     assert 'gta4l_usb_gadget_start' in header and 'struct gta4l_usb_bus' in header
     assert '#include "Gta4lUsbCore.h"' in core and 'IOKit' not in core
@@ -94,6 +96,8 @@ def main():
     assert 'PE_parse_boot_argn(GTA4L_USB_ARG, &mask, sizeof(mask))' in code
     assert 'mask &= (int)GTA4L_USB_STAGE_ALL' in code
     assert 'IOSleep(8000)' in code and 'gta4l_log_flush_now' in code
+    assert 'gta4l-usb-return' in code and 'usb_return_thread' in code
+    assert 'return_seconds = 180u;' in code and 'GTA4L_USB_STAGE_NATIVE' in code
     assert 'panic(' not in code
     # Stage gating in the thread.
     thread = body(code, 'usb_thread(void *arg, wait_result_t wait_result)\n{')
@@ -101,6 +105,8 @@ def main():
                    'usb_audit();',
                    'if (mask & GTA4L_USB_STAGE_PHY)',
                    'phy_ok = usb_stage_gcc_phy();',
+                   'if (mask & GTA4L_USB_STAGE_NATIVE)',
+                   'gta4l_usb_native_start();',
                    'if (mask & GTA4L_USB_STAGE_DWC3)',
                    'usb_stage_dwc3(mask);'):
         assert needle in thread, needle
@@ -197,9 +203,39 @@ def main():
     board = tomllib.loads(BOARD.read_text())
     archives18 = board['os_overrides']['ipados-18.7.12-22H390']['kernel']['archives']
     assert 'build-gta4l-usb.py' in archives18
+    assert 'build-gta4l-usb-device.py' in archives18
+    device_cpp = (PACKAGE / 'Gta4lUsbDevice.cpp').read_text()
+    assert 'IOTimerEventSource::timerEventSource' in device_cpp
+    assert 'kIOTimerEventSourceOptionsPriorityWorkLoop' in device_cpp
+    assert 'IOTimerEventSource' in device_cpp and 'u4_timer_action' in device_cpp
+    for retired in ('DebugLevel', 'u4_mux_dump', 'u4_log_hex'):
+        assert retired not in device_cpp, retired
+    device_build = (ROOT / 'scripts' / 'build-gta4l-usb-device.py').read_text()
+    fixture = json.loads((ROOT / 'scripts' / 'usb-device-22H390.json').read_text())
+    assert len(fixture['slots']) == 235
+    assert fixture['vtable'] == '0xfffffff006e8c2e0'
+    assert fixture['bindings']['startStack'] == '0xfffffff0061856ac'
+    assert "vtable = int(fixture['vtable'], 16) + slide" in device_build
+    assert '{vtable - 16:#x}' in device_build and 'slots[0] - 16' not in device_build
+    assert 'handlePlatformInterest' in device_build and 'handlePlatformInterest' in device_cpp
+    for needle in ('configuration-string', 'standardBringup', 'gta4l-usb-stack',
+                   'vendor-id', '0x5acu', 'product-id', '0x12abu',
+                   'product-string', 'iPad', 'manufacturer-string',
+                   'Apple Inc.', 'gta4l_usbdev_publish',
+                   'gta4l_osk_lookup', 'OSRuntimeInitializeCPP',
+                   'com.apple.driver.usb.AppleUSBCommon',
+                   'com.apple.iokit.IOUSBDeviceFamily',
+                   'com.apple.driver.AppleUSBDeviceMux'):
+        assert needle in device_cpp, needle
+    assert 'if (!gta4lUsbKextInit(\"com.apple.iokit.IOUSBDeviceFamily\"))' in device_cpp
+    assert device_cpp.index('gta4lUsbKextInit') < device_cpp.index('OSMetaClass::preModLoad')
+    handler = body(device_cpp, 'Gta4lUsbDevice::handlePlatformInterest(void *refCon, uint32_t messageType,\n    IOService *provider, void *argument, uint64_t argSize)\n{')
+    assert 'return kIOReturnSuccess;' in handler and 'opaque205' not in handler
     assert 'build-gta4l-usb.py' not in board['kernel']['archives']
     assert 'build/gta4l-usb/libGta4lUsb.a' in DEFCONFIG.read_text()
+    assert 'build/gta4l-usb-device/libGta4lUsbDevice.a' in DEFCONFIG.read_text()
     assert 'libGta4lUsb.a' not in DEFCONFIG17.read_text()
+    assert 'libGta4lUsbDevice.a' not in DEFCONFIG17.read_text()
     defaults = [line.split('#', 1)[0].strip()
                 for line in DEFAULTS.read_text().splitlines()]
     assert not any(x.startswith('gta4l-usb') for x in defaults), 'gta4l-usb must stay opt-in'

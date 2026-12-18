@@ -51,4 +51,8 @@ uint8_t gta4l_reset_pon_spare(uint8_t old, unsigned reason);
  * Returns 0 without rebooting when the R1 hook/thread is not ready. */
 int gta4l_reset_recovery(void);
 
+/* Returns 1 when lockdownd cleared NVRAM auto-boot for EnterRecovery.
+ * reboot_kernel() calls this to take RB_QUICK so the R1 hook resets to TWRP. */
+int gta4l_reset_recovery_pending(void);
+
 #endif

@@ -11,3 +11,26 @@
  	/*
  	 * Initialize the calendar.
  	 */
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+index d3d2517..298fea5 100644
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -176,6 +176,7 @@ extern uint32_t cl_sparse_push_error;
+ int
+ reboot_kernel(int howto, char *message)
+ {
++	extern int gta4l_reset_recovery_pending(void);
+ 	int hostboot_option = 0;
+ 	uint64_t startTime;
+ 
+@@ -183,6 +184,10 @@ reboot_kernel(int howto, char *message)
+ 		panic_kernel(howto, message);
+ 	}
+ 
++	if (!(howto & RB_PANIC) && gta4l_reset_recovery_pending()) {
++		howto |= RB_QUICK;
++	}
++
+ 	if (!OSCompareAndSwap(0, 1, &system_inshutdown)) {
+ 		if ((howto & RB_QUICK) == RB_QUICK) {
+ 			goto force_reboot;

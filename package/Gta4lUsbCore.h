@@ -6,12 +6,14 @@
 
 #define GTA4L_USB_ARG "gta4l-usb"
 /* Stage bits: 1 audit read-only, 2 GCC/BCR/QUSB2 PHY, 4 QSCRATCH/DWC3,
- * 8 EP0 CDC-ACM enumeration on the DWC3 device controller. */
+ * 8 EP0 CDC-ACM enumeration on the DWC3 device controller, 16 U4 native
+ * IOUSBDeviceController stack. */
 #define GTA4L_USB_STAGE_AUDIT 0x1u
 #define GTA4L_USB_STAGE_PHY 0x2u
 #define GTA4L_USB_STAGE_DWC3 0x4u
 #define GTA4L_USB_STAGE_ENUM 0x8u
-#define GTA4L_USB_STAGE_ALL 0xfu
+#define GTA4L_USB_STAGE_NATIVE 0x10u
+#define GTA4L_USB_STAGE_ALL 0x1fu
 
 #define GTA4L_USB_DSTS_SPEED_MASK 0x7u
 #define GTA4L_USB_DSTS_LINK_SHIFT 18u

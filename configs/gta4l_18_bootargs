@@ -4,7 +4,7 @@
 # key=0 on the command line turns a default off. One argument per line.
 # Board-stable services live here to keep the 1000-byte command line free.
 disable-watchdogd=1
-disable-jobs=com.apple.locationd,com.apple.identityservicesd
+disable-jobs=com.apple.locationd,com.apple.identityservicesd,com.apple.fairplayd.A2
 sheng-pmgr=2
 offline-key-events=1
 aks=1
