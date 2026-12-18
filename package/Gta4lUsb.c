@@ -941,6 +941,9 @@ usb_stage_dwc3(unsigned int mask)
 		for (i = 0; i < USB_DWC3_EVENT_SIZE; i++) {
 			((volatile uint8_t *)usb.evbuf)[i] = 0;
 		}
+		/* Clean the zeroing stores before the controller owns it. */
+		FlushPoC_DcacheRegion((vm_offset_t)usb.evbuf,
+		    USB_DWC3_EVENT_SIZE);
 	}
 	USB_LOG("dwc3 evbuf=%p phys=%08x/%08x", usb.evbuf,
 	    (unsigned)(usb.evphys >> 32),

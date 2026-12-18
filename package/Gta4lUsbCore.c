@@ -640,7 +640,8 @@ usb32_device_event(struct gta4l_usb_gadget *g, uint32_t raw)
 static void
 usb32_event_word(struct gta4l_usb_gadget *g, uint32_t raw)
 {
-	if ((raw & 1u) != 0u) {
+	/* DWC3 event bit 0: set on device events, clear on endpoint events. */
+	if ((raw & 1u) == 0u) {
 		usb32_endpoint_event(g, raw);
 	} else {
 		usb32_device_event(g, raw);

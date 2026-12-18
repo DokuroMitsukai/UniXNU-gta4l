@@ -173,14 +173,16 @@ fake_event(struct fake *f, uint32_t raw)
 static uint32_t
 ep_event(uint32_t ep, uint32_t ev, uint32_t status)
 {
-	return 1u | ((ep & 0x1fu) << 1) | ((ev & 0x0fu) << 6) |
+	/* Endpoint events have bit 0 clear. */
+	return ((ep & 0x1fu) << 1) | ((ev & 0x0fu) << 6) |
 	    ((status & 0x0fu) << 12);
 }
 
 static uint32_t
 dev_event(uint32_t type, uint32_t info)
 {
-	return ((type & 0x0fu) << 8) | ((info & 0x1ffu) << 16);
+	/* Device events have bit 0 set and device_event bits 1:7 zero. */
+	return 1u | ((type & 0x0fu) << 8) | ((info & 0x1ffu) << 16);
 }
 
 static uint32_t
@@ -382,12 +384,19 @@ main(void)
 	assert(trb_bph(&g, 0) == (uint32_t)(ctrl_phys >> 32));
 	assert(trb_ctrl(&g, 0) == 0x0c23u);
 
-	/* Connect done then USB reset before the first setup. */
-	poll_event(&f, &g, dev_event(2, 0)); /* connect done */
-	poll_event(&f, &g, dev_event(1, 0)); /* reset */
+	/* Values seen on hardware in Gen 90: bit 0 set means a device
+	 * event; 0x0301 is link status change and 0x0101 is USB reset. */
+	assert(dev_event(3, 0) == 0x00000301u);
+	assert(dev_event(1, 0) == 0x00000101u);
+	fake_event(&f, 0x00000301u);
+	fake_event(&f, 0x00000101u);
+	assert(gta4l_usb_gadget_poll(&g) == 8);
 	assert(g.state == GTA4L_USB_STATE_SETUP);
 	assert((f.dcfg & (0x7fu << 3)) == 0u);
 	assert(trb_ctrl(&g, 0) == 0x0c23u);
+	/* Connect done before setup. */
+	poll_event(&f, &g, dev_event(2, 0));
+	assert(g.state == GTA4L_USB_STATE_SETUP);
 
 	/* GET_DESCRIPTOR device. */
 	len = host_control_in(&f, &g, 0x80, 0x06, 0x0100, 0, 64);
