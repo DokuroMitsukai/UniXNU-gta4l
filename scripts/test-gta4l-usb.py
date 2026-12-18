@@ -82,6 +82,8 @@ def main():
                    'USB32_TRB_STATUS_SETUP_PENDING', 'USB32_TRBCTL_NORMAL', 'USB32_TRB_CTRL_LST', 'USB32_TRB_BULK_OUT',
                    'USB32_TRB_BULK_IN', 'bulk out armed', 'usb32_bulk_on',
                    'usb32_bulk_off', 'reset bulk off', 'tty line state',
+                   'USB32_DEPCMD_ENDTRANSFER', 'usb32_end_transfer',
+                   'end bulk out', 'end bulk in', 'out_rsc', 'in_rsc',
                    'USB32_EP_BULK_OUT 2u', 'USB32_EP_BULK_IN 3u',
                    'USB32_EP_INTR_IN 5u', 'usb32_arm_bulk_out',
                    'usb32_send_bulk_in', 'usb32_feed_line',

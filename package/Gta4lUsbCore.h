@@ -96,6 +96,8 @@ struct gta4l_usb_gadget {
 	uint32_t bulk_armed;
 	uint32_t bulk_in_busy;
 	uint32_t bulk_logs;
+	uint32_t out_rsc;
+	uint32_t in_rsc;
 };
 
 /* USB vendor/product IDs for the standalone CDC-ACM debug console. */

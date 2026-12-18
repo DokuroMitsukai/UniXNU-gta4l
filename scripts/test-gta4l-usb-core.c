@@ -15,6 +15,7 @@ struct fake_cmd {
 	uint32_t p0;
 	uint32_t p1;
 	uint32_t p2;
+	uint32_t cmdword;
 };
 
 struct fake {
@@ -136,6 +137,7 @@ fake_write32(void *ctx, uint32_t off, uint32_t v)
 			c->p0 = f->par0[ep];
 			c->p1 = f->par1[ep];
 			c->p2 = f->par2[ep];
+			c->cmdword = v;
 			if (c->cmd == 0x04u) {
 				f->stalls++;
 			}
@@ -143,6 +145,8 @@ fake_write32(void *ctx, uint32_t off, uint32_t v)
 				f->last_start_ep = ep;
 				f->last_start_p0 = f->par0[ep];
 				f->last_start_p1 = f->par1[ep];
+				/* Return XferRscIdx in DEPCMD[22:16]. */
+				f->cmdval[ep] = v | ((ep & 0x7fu) << 16);
 			}
 		}
 		return;
@@ -503,6 +507,7 @@ main(void)
 	    (uint32_t)data_phys);
 	assert(trb_at_get32(g.data, 1024u + 4u) ==
 	    (uint32_t)(data_phys >> 32));
+	assert(g.out_rsc == 2u);
 	host_status_in(&f, &g, 0u);
 	assert(g.config == 1u);
 	len = host_control_in(&f, &g, 0x80, 0x08, 0, 0, 1);
@@ -532,7 +537,8 @@ main(void)
 	bulk_out_write(&f, &g, "ping\n", 5);
 	assert(g.rx_packets == 1u && g.rx_bytes == 5u);
 	assert(g.reboot_requested == 0u);
-	assert(g.bulk_in_busy == 1u);
+	assert(g.bulk_in_busy == 1u && g.in_rsc == 3u);
+	assert(g.bulk_armed == 1u && g.out_rsc == 2u);
 	assert(g.tx_done == 0u);
 	assert(memcmp(g.data + 512u, "pong\n", 5) == 0);
 	assert(trb_at_get32(g.data, 1088u + 8u) == 5u);
@@ -540,7 +546,7 @@ main(void)
 	assert(trb_at_get32(g.data, 1088u + 0u) ==
 	    (uint32_t)(data_phys + 512u));
 	bulk_in_read(&f, &g);
-	assert(g.tx_done == 1u);
+	assert(g.tx_done == 1u && g.in_rsc == 0u);
 
 	/* Unknown line replies "unknown\n". */
 	bulk_out_write(&f, &g, "hello\n", 6);
@@ -621,28 +627,46 @@ main(void)
 	assert(g.state == GTA4L_USB_STATE_SETUP);
 	assert(g.bulk_armed == 1u && g.bulk_logs == 1u);
 
-	/* SET_CONFIGURATION 0 disables the bulk endpoints in DALEPENA. */
+	/* SET_CONFIGURATION 0 ends the active bulk OUT transfer (releasing
+	 * its XferRscIdx), then disables the bulk endpoints in DALEPENA. */
+	assert(g.out_rsc == 2u);
+	len = f.ncmds;
 	host_setup(&f, &g, 0x00, 0x09, 0, 0, 0);
+	assert(f.cmds[len].ep == 2u && f.cmds[len].cmd == 0x08u);
+	assert(f.cmds[len].cmdword == 0x00020d08u); /* ENDTRANSFER|IOC|ForceRM|rsc2 */
 	host_status_in(&f, &g, 0u);
 	assert(g.config == 0u && f.dalepena == 0x03u);
-	assert(g.bulk_armed == 0u);
+	assert(g.bulk_armed == 0u && g.out_rsc == 0u);
 
 	/* USB reset also clears configuration/bulk state and DALEPENA;
 	 * SET_CONFIGURATION 1 reconfigures and re-arms the bulk OUT TRB. */
 	host_setup(&f, &g, 0x00, 0x09, 1, 0, 0);
 	host_status_in(&f, &g, 0u);
 	assert(f.dalepena == 0x2fu && g.bulk_armed == 1u);
+	assert(g.out_rsc == 2u);
+	len = f.ncmds;
 	poll_event(&f, &g, dev_event(1, 0));
 	assert(g.state == GTA4L_USB_STATE_SETUP);
 	assert(g.config == 0u && g.bulk_armed == 0u && g.line_len == 0u);
+	assert(g.out_rsc == 0u && g.in_rsc == 0u);
 	assert(f.dalepena == 0x03u);
+	assert(f.cmds[len].ep == 2u && f.cmds[len].cmd == 0x08u);
+	assert(f.cmds[len].cmdword == 0x00020d08u);
 	host_setup(&f, &g, 0x00, 0x09, 1, 0, 0);
 	assert(g.config == 1u && g.bulk_armed == 1u && f.dalepena == 0x2fu);
 	host_status_in(&f, &g, 0u);
 	/* Bulk RX still works after the reset/reconfigure cycle. */
 	bulk_out_write(&f, &g, "ping\n", 5);
-	assert(g.bulk_in_busy == 1u);
-	bulk_in_read(&f, &g);
+	assert(g.bulk_in_busy == 1u && g.in_rsc == 3u);
+	assert(g.out_rsc == 2u);
+	/* Reset while "pong" is queued ends the IN transfer too. */
+	len = f.ncmds;
+	poll_event(&f, &g, dev_event(1, 0));
+	assert(g.in_rsc == 0u && g.bulk_in_busy == 0u && g.out_rsc == 0u);
+	assert(f.cmds[len].ep == 2u && f.cmds[len].cmd == 0x08u);
+	assert(f.cmds[len].cmdword == 0x00020d08u);
+	assert(f.cmds[len + 1u].ep == 3u && f.cmds[len + 1u].cmd == 0x08u);
+	assert(f.cmds[len + 1u].cmdword == 0x00030d08u);
 
 	/* Event ring wrap-around: 4 bytes at 4092 then 4 bytes at 0. */
 	f.wpos = GTA4L_USB_EVENT_SIZE - 4u;
