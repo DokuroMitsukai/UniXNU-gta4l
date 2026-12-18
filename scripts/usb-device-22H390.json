@@ -281,6 +281,8 @@
     "descDirection": "0xfffffff006178a78",
     "descField34": "0xfffffff006178a80",
     "descField58": "0xfffffff006178a88",
-    "updateDescriptor": "0xfffffff006186768"
+    "updateDescriptor": "0xfffffff006186768",
+    "handleControlRequestState": "0xfffffff0061829ec",
+    "handlePlatformInterest": "0xfffffff00617fe50"
   }
 }

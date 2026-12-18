@@ -202,8 +202,11 @@ def main():
     assert 'libGta4lUsb.a' in build and 'ar' in build
     board = tomllib.loads(BOARD.read_text())
     archives18 = board['os_overrides']['ipados-18.7.12-22H390']['kernel']['archives']
+    archives17 = board['kernel']['archives']
     assert 'build-gta4l-usb.py' in archives18
     assert 'build-gta4l-usb-device.py' in archives18
+    assert 'build-gta4l-usb.py' in archives17
+    assert 'build-gta4l-usb-device.py' in archives17
     device_cpp = (PACKAGE / 'Gta4lUsbDevice.cpp').read_text()
     assert 'IOTimerEventSource::timerEventSource' in device_cpp
     assert 'kIOTimerEventSourceOptionsPriorityWorkLoop' in device_cpp
@@ -215,9 +218,19 @@ def main():
     assert len(fixture['slots']) == 235
     assert fixture['vtable'] == '0xfffffff006e8c2e0'
     assert fixture['bindings']['startStack'] == '0xfffffff0061856ac'
+    fixture17 = json.loads((ROOT / 'scripts' / 'usb-device-21H461.json').read_text())
+    assert len(fixture17['slots']) == 234
+    assert fixture17['vtable'] == '0xfffffff006e81da0'
+    assert fixture17['instance_size'] == '0x228'
+    assert fixture17['bindings']['startStack'] == '0xfffffff006181428'
+    assert fixture17['slots'][221] == fixture17['bindings']['startStack']
+    assert fixture17['slots'][224] == fixture17['bindings']['handlePlatformInterest']
+    assert fixture['slots'][222] == fixture['bindings']['startStack']
+    assert fixture['slots'][225] == fixture['bindings']['handlePlatformInterest']
     assert "vtable = int(fixture['vtable'], 16) + slide" in device_build
     assert '{vtable - 16:#x}' in device_build and 'slots[0] - 16' not in device_build
     assert 'handlePlatformInterest' in device_build and 'handlePlatformInterest' in device_cpp
+    assert 'GTA4L_USB_ABI_21H461' in device_build and 'GTA4L_USB_ABI_21H461' in device_cpp
     for needle in ('configuration-string', 'standardBringup', 'gta4l-usb-stack',
                    'vendor-id', '0x5acu', 'product-id', '0x12abu',
                    'product-string', 'iPad', 'manufacturer-string',
@@ -231,23 +244,33 @@ def main():
     assert device_cpp.index('gta4lUsbKextInit') < device_cpp.index('OSMetaClass::preModLoad')
     handler = body(device_cpp, 'Gta4lUsbDevice::handlePlatformInterest(void *refCon, uint32_t messageType,\n    IOService *provider, void *argument, uint64_t argSize)\n{')
     assert 'return kIOReturnSuccess;' in handler and 'opaque205' not in handler
-    assert 'build-gta4l-usb.py' not in board['kernel']['archives']
     assert 'build/gta4l-usb/libGta4lUsb.a' in DEFCONFIG.read_text()
     assert 'build/gta4l-usb-device/libGta4lUsbDevice.a' in DEFCONFIG.read_text()
-    assert 'libGta4lUsb.a' not in DEFCONFIG17.read_text()
-    assert 'libGta4lUsbDevice.a' not in DEFCONFIG17.read_text()
+    assert 'build/gta4l-usb/libGta4lUsb.a' in DEFCONFIG17.read_text()
+    assert 'build/gta4l-usb-device/libGta4lUsbDevice.a' in DEFCONFIG17.read_text()
     defaults = [line.split('#', 1)[0].strip()
                 for line in DEFAULTS.read_text().splitlines()]
     assert not any(x.startswith('gta4l-usb') for x in defaults), 'gta4l-usb must stay opt-in'
+    cmd17 = board['payload']['kernel_args']
+    assert 'gta4l-usb=31' in cmd17 and 'gta4l-usb-stack=1' in cmd17
+    assert len(' '.join(cmd17)) <= 1000
     for series in SERIES18:
         text = series.read_text()
         assert 'gta4l-usb.patch' in text, series.name
         lines = [l for l in text.splitlines() if l.strip() and not l.startswith('#')]
         assert lines[-1].endswith('gta4l-usb.patch'), f'{series.name}: usb patch must be last'
     for series in SERIES17:
-        assert 'gta4l-usb.patch' not in series.read_text(), series.name
+        lines = [l for l in series.read_text().splitlines()
+                 if l.strip() and not l.startswith('#')]
+        assert 'gta4l-union-statfs-fsid.patch' in lines, series.name
+        assert 'gta4l-options-nvram.patch' in lines, series.name
+        assert 'device:patches/xnu-10063/gta4l-reset.patch' in lines, series.name
+        assert 'device:patches/xnu-10063/gta4l-usb.patch' in lines, series.name
+        assert lines[-1].endswith('device:patches/xnu-10063/gta4l-usb.patch'), series.name
     patch = PATCH.read_text()
     assert 'gta4l_usb_start();' in patch and 'bsd_init.c' in patch
+    patch17 = (ROOT / 'patches' / 'xnu-10063' / 'gta4l-usb.patch').read_text()
+    assert 'gta4l_usb_start();' in patch17 and 'bsd_init.c' in patch17
 
     compiler = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
     assert compiler, 'host C compiler required for the USB core test'
@@ -262,7 +285,7 @@ def main():
 
     print('PASS gta4l U2 USB: read-only audit, PMI-gated PHY, DWC3 HS start, '
           'EP0 CDC-ACM enumeration (1209:0001), bulk ping/reboot.recovery, '
-          'opt-in gta4l-usb and 18-only wiring')
+          'opt-in gta4l-usb, and 17/18 wiring with 22H390/21H461 fixtures')
 
 
 if __name__ == '__main__':

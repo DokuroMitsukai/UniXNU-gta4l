@@ -162,10 +162,13 @@ def main():
     board = tomllib.loads(BOARD.read_text())
     archives18 = board['os_overrides']['ipados-18.7.12-22H390']['kernel']['archives']
     assert 'build-gta4l-reset.py' in archives18
-    assert 'build-gta4l-reset.py' not in board['kernel']['archives']
+    assert 'build-gta4l-reset.py' in board['kernel']['archives']
     defconfig = DEFCONFIG.read_text()
     assert 'build/gta4l-reset/libGta4lReset.a' in defconfig
-    assert 'libGta4lReset.a' not in DEFCONFIG17.read_text()
+    assert 'build/gta4l-reset/libGta4lReset.a' in DEFCONFIG17.read_text()
+    cmd17 = board['payload']['kernel_args']
+    assert 'gta4l-r1=1' in cmd17 and 'gta4l-usb=31' in cmd17
+    assert len(' '.join(cmd17)) <= 1000
     defaults = [line.split('#', 1)[0].strip()
                 for line in DEFAULTS.read_text().splitlines()]
     assert not any(x.startswith('gta4l-r1') for x in defaults), 'gta4l-r1 must stay opt-in'
@@ -181,8 +184,18 @@ def main():
         else:
             assert lines[-1].endswith('gta4l-reset.patch')
     for series in SERIES17:
-        assert 'gta4l-reset.patch' not in series.read_text(), series.name
-        assert 'gta4l-options-nvram.patch' not in series.read_text(), series.name
+        lines = [l for l in series.read_text().splitlines()
+                 if l.strip() and not l.startswith('#')]
+        assert 'gta4l-options-nvram.patch' in lines, series.name
+        assert 'device:patches/xnu-10063/gta4l-reset.patch' in lines, series.name
+        assert 'device:patches/xnu-10063/gta4l-usb.patch' in lines, series.name
+        assert lines.index('gta4l-options-nvram.patch') < lines.index(
+            'device:patches/xnu-10063/gta4l-reset.patch')
+        assert lines.index('device:patches/xnu-10063/gta4l-reset.patch') < lines.index(
+            'device:patches/xnu-10063/gta4l-usb.patch')
+    patch17 = (ROOT / 'patches' / 'xnu-10063' / 'gta4l-reset.patch').read_text()
+    assert 'gta4l_reset_start();' in patch17 and 'kern_shutdown.c' in patch17
+    assert 'gta4l_reset_recovery_pending' in patch17 and 'howto |= RB_QUICK;' in patch17
     patch = PATCH.read_text()
     assert 'gta4l_reset_start();' in patch
     assert 'bsd_init.c' in patch
@@ -197,6 +210,7 @@ def main():
         assert 'device:patches/xnu/gta4l-options-nvram.patch' in lines, series.name
         assert (lines.index('device:patches/xnu/gta4l-options-nvram.patch') <
                 lines.index('device:patches/xnu/gta4l-reset.patch')), series.name
+    print('PASS gta4l reset: R1 button/EnterRecovery, PON+IMEM+PSCI, RB_QUICK, 17/18 wiring')
 
     compiler = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
     assert compiler, 'host C compiler required for the reset core test'
@@ -210,7 +224,7 @@ def main():
         assert result.stdout.startswith('PASS gta4l reset core')
 
     print('PASS gta4l R1 recovery reboot: button sequence, PON/IMEM/PSCI allowlist, '
-          'EnterRecovery auto-boot, opt-in gta4l-r1 and 18-only wiring')
+          'EnterRecovery auto-boot, opt-in gta4l-r1 and 17/18 wiring')
 
 
 if __name__ == '__main__':

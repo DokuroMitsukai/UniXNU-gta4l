@@ -34,7 +34,7 @@ BUILD = ROOT / 'scripts' / 'build-gta4l-boot-args.py'
 DEAD = {'fb-base', 'fb-width', 'fb-height', 'fb-stride', 'panel-rot'}
 REQUIRED = {
     'gta4l-cpufreq': '1', 'gta4l-touch': '1', 'gta4l-touch-hid': '1',
-    'gta4l-touch-spimode': '3', 'sheng-touch-hid': '1', 'dk': '0',
+    'sheng-touch-hid': '1', 'dk': '0',
     'gta4l-backlight': '1', 'gta4l-panel-power': '1',
     'gta4l-legacy-display': '1', 'gta4l-boot-logo': '1',
     'gta4l-buttons-hid': '1', 'gta4l-emmc-block': '3',
@@ -96,9 +96,11 @@ def main():
         bad.append('default duplicates command line: ' + ', '.join(sorted(overlap)))
     if set(cmd_keys) & DEAD or set(keys) & DEAD:
         bad.append('dead framebuffer argument still present')
-    if any(key in ('gta4l-log', 'gta4l-data-persist') for key in keys):
-        bad.append('gta4l-log/gta4l-data-persist must stay on the command line')
-    if cmd_keys != ['serial', 'cpus', 'gta4l-data-persist', 'debug', 'keepsym', '-no_corpses']:
+    if any(key in ('gta4l-log', 'gta4l-data-persist', 'gta4l-boot-logo')
+           for key in keys):
+        bad.append('gta4l-log/gta4l-data-persist/gta4l-boot-logo must stay on the command line')
+    if cmd_keys != ['serial', 'gta4l-boot-logo', 'cpus', 'gta4l-data-persist',
+                    'debug', 'keepsym', '-no_corpses']:
         bad.append('unexpected 18 command line: ' + ' '.join(cmdline))
     if lookup(defaults, 'gta4l-cpufreq') != '1':
         bad.append('gta4l-cpufreq=1 missing from defaults')
@@ -121,6 +123,64 @@ def main():
         bad.append('comma value not preserved')
     if len(' '.join(effective)) > 1000:
         bad.append('effective arguments exceed 1000 bytes')
+    # A diagnostic payload prepends its own switches to the explicit command
+    # line. The kernel appends defaults into the 1024-byte GTA4L_BOOT_LINE_LENGTH
+    # buffer (the XNU CommandLine hard limit). Keep the full diagnostic
+    # effective line below it so trailing defaults are never truncated.
+    diagnostics = ['gta4l-log=1', 'gta4l-usb=31', 'gta4l-r1=1',
+                   'gta4l-usb-return=600', 'gta4l-usb-stack=1',
+                   'gta4l-usb-delay=150']
+    payload_cmd = [a for a in diagnostics
+                   if a.partition('=')[0] not in set(cmd_keys)] + cmdline
+    payload_keys = {a.partition('=')[0] for a in payload_cmd}
+    payload_effective = payload_cmd + [
+        d for d in defaults if d.partition('=')[0] not in payload_keys]
+    source_text = SOURCE.read_text()
+    touch_c = (ROOT / 'package' / 'Gta4lHimaxTouch.c').read_text()
+    if 'static uint32_t gta4l_touch_mode = 3u;' not in touch_c:
+        bad.append('Himax touch code default is no longer SPI mode 3')
+    if (lookup(defaults, 'gta4l-legacy-display') != '1' or
+            lookup(defaults, 'offline-mobile-graphics-load') != '1'):
+        bad.append('legacy display probe path lost gta4l-legacy-display/mobile-graphics-load')
+    if lookup(defaults, 'offline-legacy-register') is not None:
+        bad.append('offline-legacy-register is redundant with gta4l-legacy-display')
+    if lookup(defaults, 'gta4l-touch-spimode') is not None:
+        bad.append('gta4l-touch-spimode=3 is redundant with the Himax code default')
+    match = re.search(r'#define\s+GTA4L_BOOT_LINE_LENGTH\s+(\d+)u?', source_text)
+    if not match:
+        bad.append('Gta4lBootArgs.c lacks GTA4L_BOOT_LINE_LENGTH')
+    else:
+        line_limit = int(match.group(1))
+        if len(' '.join(payload_effective)) >= line_limit:
+            bad.append(
+                f'diagnostic effective arguments {len(" ".join(payload_effective))} B '
+                f'exceed GTA4L_BOOT_LINE_LENGTH {line_limit}')
+    for key, value in (('gta4l-boot-logo', '1'), ('gta4l-buttons-hid', '1'),
+                       ('gta4l-chg-persist', '1')):
+        if lookup(payload_effective, key) != value:
+            bad.append(f'diagnostic effective {key}={value} missing')
+    cmd17 = board['payload']['kernel_args']
+    if len(' '.join(cmd17)) > 1000:
+        bad.append('17 command line exceeds 1000 bytes')
+    keys17 = [arg.partition('=')[0] for arg in cmd17]
+    if len(set(keys17)) != len(keys17):
+        bad.append('duplicate 17 command-line keys')
+    if any(key in DEAD for key in keys17):
+        bad.append('17 command line still has a dead framebuffer argument')
+    for key, value in {
+        'gta4l-cpufreq': '1', 'aks-sls': '3', 'cpus': '8',
+        'gta4l-data-persist': '3', 'gta4l-usb': '31',
+        'gta4l-usb-stack': '1', 'gta4l-usb-delay': '150',
+        'gta4l-usb-return': '600', 'gta4l-r1': '1',
+        'gta4l-touch': '1', 'gta4l-touch-hid': '1', 'dk': '0',
+        'offline-legacy-gop': '1', 'sheng-vsync': '60',
+    }.items():
+        if lookup(cmd17, key) != value:
+            bad.append(f'17 {key}={value} missing')
+    if lookup(cmd17, 'disable-jobs') != (
+            'com.apple.locationd,com.apple.identityservicesd,'
+            'com.apple.fairplayd.A2'):
+        bad.append('17 disable-jobs missing or changed')
     archives = board['os_overrides']['ipados-18.7.12-22H390']['kernel']['archives']
     if 'build-gta4l-boot-args.py' not in archives:
         bad.append('archive missing from 18 archives')
@@ -147,7 +207,7 @@ def main():
         bad.append('patch must not duplicate the parser fallback')
     if bad:
         raise SystemExit('boot-args gate failed: ' + '; '.join(bad))
-    print(f'PASS gta4l 18 boot args: cmdline {len(cmdline)} args '
+    print(f'PASS gta4l 18/17 boot args: 18 cmdline {len(cmdline)} args '
           f'{len(" ".join(cmdline))} B, defaults {len(defaults)} args '
           f'{len(" ".join(defaults))} B')
 

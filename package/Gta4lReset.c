@@ -331,7 +331,7 @@ r1_halt_restart(unsigned int type)
 			rb = r1_spmi_read8(&r1, RST_SPMI_PON_SPARE);
 		}
 		kprintf("GTA4L-R1 pon old=%d want=%02x wr=%d rb=%d\n",
-		    old_raw, want, rc, rb);
+		    old_raw, (unsigned)want, rc, rb);
 		gta4l_log_flush_now();
 		if (rc == 0 && rb == want) {
 			if (r1.imem != 0u) {

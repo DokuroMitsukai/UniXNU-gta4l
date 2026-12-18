@@ -676,7 +676,8 @@ usb_audit(void)
 	USB_LOG("audit pmi");
 	(void)usb_pmi_read(&plug, &usbin, &apsd, &apsd_res, &typec);
 	USB_LOG("audit pmi plug=%02x usbin=%02x apsd=%02x/%02x tc=%02x",
-	    plug, usbin, apsd, apsd_res, typec);
+	    (unsigned)plug, (unsigned)usbin, (unsigned)apsd,
+	    (unsigned)apsd_res, (unsigned)typec);
 	if (usb.smmu != 0u) {
 		usb_audit_smmu();
 	}
@@ -769,12 +770,13 @@ usb_stage_gcc_phy(void)
 		USB_LOG("phy abort pmi-unavailable");
 		return 0;
 	}
-	USB_LOG("phy pmi plug=%02x apsd=%02x/%02x tc=%02x", plug, apsd,
-	    apsd_res, typec);
+	USB_LOG("phy pmi plug=%02x apsd=%02x/%02x tc=%02x",
+	    (unsigned)plug, (unsigned)apsd, (unsigned)apsd_res,
+	    (unsigned)typec);
 	if ((plug & USB_PMI632_USBIN_PLUGIN) != 0 &&
 	    (apsd & USB_PMI632_APSD_DONE) == 0u) {
-		USB_LOG("phy abort apsd-busy plug=%02x apsd=%02x", plug,
-		    apsd);
+		USB_LOG("phy abort apsd-busy plug=%02x apsd=%02x",
+		    (unsigned)plug, (unsigned)apsd);
 		return 0;
 	}
 	for (i = 0; i < sizeof(clks) / sizeof(clks[0]); i++) {
@@ -932,7 +934,7 @@ usb_stage_dwc3(unsigned int mask)
 			    USB_SCRATCH_SW_SESSVLD_SEL, 0u);
 		}
 		USB_LOG("dwc3 vbus=%d plug=%02x apsd=%02x hs=%08x ss=%08x",
-		    vbus_ok, plug, apsd,
+		    vbus_ok, (unsigned)plug, (unsigned)apsd,
 		    usb_read32(usb.qs, USB_SCRATCH_HS_PHY_CTRL),
 		    usb_read32(usb.qs, USB_SCRATCH_SS_PHY_CTRL));
 	}
@@ -1166,7 +1168,7 @@ usb_thread(void *arg, wait_result_t wait_result)
 
 	(void)wait_result;
 	IOSleep(8000);
-	USB_LOG("start mask=0x%x", mask);
+	USB_LOG("start mask=0x%x", (unsigned)mask);
 	if (!PE_parse_boot_argn("gta4l-usb-return", &return_seconds,
 	    sizeof(return_seconds)) && (mask & GTA4L_USB_STAGE_NATIVE) != 0) {
 		return_seconds = 180u;
@@ -1218,7 +1220,7 @@ usb_thread(void *arg, wait_result_t wait_result)
 			(void)usb_stage_dwc3(mask);
 		}
 	}
-	USB_LOG("done mask=0x%x", mask);
+	USB_LOG("done mask=0x%x", (unsigned)mask);
 	thread_terminate(current_thread());
 }
 

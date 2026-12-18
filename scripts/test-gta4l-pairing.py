@@ -17,7 +17,9 @@ DEFAULTS = ROOT / 'configs' / 'gta4l_18_bootargs'
 PATCH = ROOT / 'patches' / 'xnu' / 'gta4l-union-statfs-fsid.patch'
 SERIES = [ROOT / 'patches' / 'xnu' / 'series-18',
           ROOT / 'patches' / 'xnu' / 'series-18-core']
+SERIES17 = [ROOT / 'patches' / 'xnu' / 'series']
 PROFILE = ROOT.parent / 'UniXNU' / 'profiles' / 'os' / 'ipados-18.7.12-22H390' / 'profile.toml'
+PROFILE17 = ROOT.parent / 'UniXNU' / 'profiles' / 'os' / 'ipados-17.7.11-21H461' / 'profile.toml'
 OS18 = 'ipados-18.7.12-22H390'
 
 
@@ -25,7 +27,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--require', action='store_true')
     args = parser.parse_args()
-    for path in (BOARD, DEFAULTS, PATCH, *SERIES):
+    for path in (BOARD, DEFAULTS, PATCH, *SERIES, *SERIES17):
         if not path.is_file():
             if args.require:
                 raise SystemExit(f'missing input: {path}')
@@ -42,15 +44,27 @@ def main():
     assert o18chosen['board-id'] == 28 and o18chosen['security-domain'] == 1, o18chosen
     defaults = [line.split('#', 1)[0].strip() for line in DEFAULTS.read_text().splitlines()]
     assert 'aks-sls=3' in defaults and any(x.startswith('aks-sls=') for x in defaults)
+    cmd17 = board['payload']['kernel_args']
+    assert 'aks-sls=3' in cmd17
+    assert any(x.startswith('disable-jobs=') and 'com.apple.fairplayd.A2' in x
+               for x in cmd17), '17 command line needs disable-jobs fairplayd.A2'
     roots = o18['kernel']['prelink']['roots']
-    assert 'com.apple.iokit.IOUSBDeviceFamily' in roots
-    assert 'com.apple.driver.AppleUSBDeviceMux' in roots
+    roots17 = board['kernel']['prelink']['roots']
+    for name, value in (('18', roots), ('17', roots17)):
+        assert 'com.apple.iokit.IOUSBDeviceFamily' in value, name
+        assert 'com.apple.driver.AppleUSBDeviceMux' in value, name
     if PROFILE.is_file():
         prof = tomllib.loads(PROFILE.read_text())
         expected = prof['kernel']['prelink']['roots']
         assert roots[:len(expected)] == expected, '18 prelink roots must keep the profile roots'
         assert roots[len(expected):] == ['com.apple.iokit.IOUSBDeviceFamily',
                                          'com.apple.driver.AppleUSBDeviceMux']
+    if PROFILE17.is_file():
+        prof = tomllib.loads(PROFILE17.read_text())
+        expected = prof['kernel']['prelink']['roots']
+        assert roots17[:len(expected)] == expected, '17 prelink roots must keep the profile roots'
+        assert roots17[len(expected):] == ['com.apple.iokit.IOUSBDeviceFamily',
+                                           'com.apple.driver.AppleUSBDeviceMux']
     patch = PATCH.read_text()
     assert 'sfs->f_fsid = mp->mnt_vnodecovered->v_mount->mnt_vfsstat.f_fsid;' in patch
     assert 'MNT_UNION' in patch and 'MNT_ROOTFS' in patch
@@ -60,8 +74,16 @@ def main():
         assert lines[-1].endswith('gta4l-usb.patch'), f'{series.name}: USB patch must be last'
         assert lines.index('device:patches/xnu/gta4l-union-statfs-fsid.patch') < lines.index(
             'device:patches/xnu/gta4l-reset.patch'), series.name
+    for series in SERIES17:
+        lines = [l for l in series.read_text().splitlines()
+                 if l.strip() and not l.startswith('#')]
+        assert 'gta4l-union-statfs-fsid.patch' in lines, series.name
+        assert 'gta4l-options-nvram.patch' in lines, series.name
+        assert lines[-1].endswith('device:patches/xnu-10063/gta4l-usb.patch'), series.name
+        assert lines.index('gta4l-union-statfs-fsid.patch') < lines.index(
+            'device:patches/xnu-10063/gta4l-reset.patch'), series.name
     print('PASS gta4l U4 pairing: chip-id 0x8010/0x8011, board-id/security-domain, '
-          'aks-sls=3, union statfs fsid, USB device prelink roots')
+          'aks-sls=3, union statfs fsid, USB device prelink roots (17/18)')
 
 
 if __name__ == '__main__':

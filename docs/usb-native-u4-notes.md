@@ -136,6 +136,42 @@ Read from the prelinked kernelcache `out/ipsw/22H390/kernelcache.decompressed`:
   `false`, and `r1_halt_restart` treats the cached flag as recovery armed so
   the existing PON spare + IMEM cookie + PSCI reset lands in TWRP.
 
+## 21H461 static ABI port
+
+The same concrete controller and U4 stack were ported statically to
+`iPadOS 17.7.11` (`21H461`). `scripts/usb-device-21H461.json` pins the
+derived 234-slot `IOUSBDeviceController` vtable (`0xfffffff006e81da0`,
+18 pure slots ending at slot 227 for `ioGated`, `0x228`-byte instance),
+`gMetaClass` `0xfffffff007b1a4c8`, constructor `0xfffffff00617ba04`, and the
+same helper bindings. Slots 0–209 match 22H390; 22H390 inserts one extra
+virtual at slot 210, so 22H390 slots 211–234 map to 21H461 slots 210–233.
+Named bindings move accordingly (`handleControlRequestState` 216→215
+at `0xfffffff00617e430`, `handlePlatformInterest` 225→224 at
+`0xfffffff00617bc84`, `startStack` 222→221 at `0xfffffff006181428`,
+`resetDevice` 196→`0xfffffff006181f90`, `updateDescriptor` 197→
+`0xfffffff006182518`; `start`/`stop`/`free`/`setProperties`/
+`callPlatformFunction` occupy the same slots (free 14, setProperties 44,
+start 86, stop 87, callPlatformFunction 117). The 21H461
+controller instance is 8 bytes smaller: the control request moves
+`+0x1b8 → +0x1b0`, control buffer `+0xe0 → +0xd8`, length
+`+0xe8 → +0xe0` and line state `+0x1c0 → +0x1b8`; ctrl/request struct
+fields stay unchanged. `scripts/build-gta4l-usb-device.py` selects the
+fixture from the selected profile/build, shifts canonical slot names and
+passes `-DGTA4L_USB_ABI_21H461=1`; `Gta4lUsbDevice.cpp` selects the offsets.
+
+17.7.11 wiring: `board.toml` adds `build-gta4l-reset.py`,
+`build-gta4l-usb.py`, `build-gta4l-usb-device.py`, the two native USB
+prelink roots, `gta4l_defconfig` force-loads the three archives, `series`
+appends `gta4l-union-statfs-fsid.patch`, `gta4l-options-nvram.patch` and
+the 17-context `patches/xnu-10063/gta4l-{reset,usb}.patch`, and the 17
+command line (952 B; 964 B with the diagnostic `gta4l-log=1`) carries
+`aks-sls=3`, the fairplayd.A2 `disable-jobs`, and the U4/EnterRecovery
+switches. The 17 kernel keeps explicit arguments only (no compiled defaults
+or boot splash); `gta4l-cpufreq=1` is retained. Built outputs: 17 kernel
+`2e3f55a5…` (pass 1 = pass 2 = pass 3), payload kernel `75571075…`, payload
+`ad47d3f1…`, BOOT `f9610497…` (85,696,512 B, baseline firmware `c98c92b1…`
+kept); not flashed or booted.
+
 ## Hardware verification
 
 - Gen 128 (`u4ab`, kernel `9f7a7968…`) enumerated on the host as `05ac:12ab`
@@ -169,6 +205,31 @@ Read from the prelinked kernelcache `out/ipsw/22H390/kernelcache.decompressed`:
   readbacks and `reset recovery=1`; `GTA4L-USB auto return armed 600 s` shows
   the timer was not reached. TWRP battery: 98%, 4,320,000 uV, -136,261 uA,
   Charging, 7,063,000.
+
+### Pairing-trust persistence (Gen 131 image, Gen 132–134 boots)
+
+The Gen 131 image was booted three more times with the same host and the
+existing pair record. On each of Gen 132 (`u4af-persist`), Gen 133
+(`u4ag-persist2`) and Gen 134, `idevicepair validate` returned
+`SUCCESS: Validated pairing` immediately after USB enumeration, with
+`TrustedHostAttached: true` and no Trust tap. The host pair record stayed
+unchanged across all three boots (same mtime, size and digest), and usbmuxd
+logged no `stored pair record ... invalid` removal. The complete Gen 132 and
+Gen 133 log generations contain the full `auto-boot off` → `GTA4L-R1 halt`
+→ PON/IMEM readbacks → `reset recovery=1` → TWRP → `twrp reboot` cycles;
+Gen 134 was validated after enumeration and left to the 600 s auto-return.
+Static analysis of stock `lockdownd` found pair-record rolling/deletion gated
+by `isBuddyComplete`, USB-disconnect deletion only when `isSetupComplete == 0`,
+a 30-day pair-record expiry, and an AKS wrap key derived deterministically
+from `/chosen/unique-chip-id`. The earlier rejected pair records happened
+before the Gen 131 pairing; no persistence code fix was required.
+
+For `17.7.11`, the existing packed Data seed differs from the seed behind the
+current persistent store. Booting a 17 image with that seed against the
+current store will fall back to volatile Data and will not persist pairing
+trust; reinitializing the store is an owner decision. U2 (`gta4l-u2`
+CDC-ACM, no Apple USB trust) remains the trust-free autonomous reboot path
+for agentic workloads that cannot depend on a paired host.
 
 Deferred: AppleUSBDeviceNCM / AppleUSBEthernetDevice and their networking
 dependencies; host mode; Type-C role switching (gta4l is USB 2.0 only and the

@@ -51,36 +51,38 @@ and omits the eMMC/store block above.
 The 18 payload takes its short command line from
 `[os_overrides."ipados-18.7.12-22H390".payload]` in `board.toml`:
 
-`serial=0 cpus=8 gta4l-data-persist=3 debug=0x14e keepsym=1 -no_corpses`
-(70 bytes; 82 bytes with `--kernel-arg gta4l-log=1`).
+`serial=0 gta4l-boot-logo=1 cpus=8 gta4l-data-persist=3 debug=0x14e keepsym=1 -no_corpses`
+(88 bytes). `gta4l-boot-logo=1` must stay on this explicit line: the UniXNU
+boot menu and DarwinBoot scan only the entry command line for it, so a copy
+in the compiled defaults does not draw the firmware splash.
 
-Board-stable arguments live in `configs/gta4l_18_bootargs` (41 arguments,
-837 bytes) and are compiled into `libGta4lBootArgs.a` by
+Board-stable arguments live in `configs/gta4l_18_bootargs` (40 arguments,
+824 bytes) and are compiled into `libGta4lBootArgs.a` by
 `scripts/build-gta4l-boot-args.py`; `patches/xnu/gta4l-builtin-bootargs.patch`
 makes `PE_boot_args()` return the command line with every default whose key
-is not already present appended once (`gta4l_boot_args_effective`). Both
-`PE_parse_boot_argn`/`PE_parse_boot_arg_str` and raw-token consumers (the
+is not already present appended once (`gta4l_boot_args_effective`) into the
+1,024-byte `GTA4L_BOOT_LINE_LENGTH` buffer (the XNU CommandLine hard limit).
+Both `PE_parse_boot_argn`/`PE_parse_boot_arg_str` and raw-token consumers (the
 eMMC block argument counts and touch panel scan) therefore see the same
-effective string. The command line always wins, and `key=0` on the command
-line turns a default off. Dash flags such as `-no_corpses` stay on the
+effective string. The board command line plus defaults is 913 bytes; a
+diagnostic payload's extra U4 switches (`gta4l-log=1 gta4l-usb=31 gta4l-r1=1
+gta4l-usb-return=600 gta4l-usb-stack=1 gta4l-usb-delay=150`) make the full
+effective line 1,008 bytes (1,009 with NUL), so trailing defaults such as
+`gta4l-buttons-hid=1` and `gta4l-chg-persist=1` are never truncated. The
+defaults omit `gta4l-touch-spimode=3` (Himax code default is 3) and
+`offline-legacy-register=1` (the probe runs through `gta4l-legacy-display=1`
+plus `offline-mobile-graphics-load=1`). The command line always wins, and
+`key=0` turns a default off. Dash flags such as `-no_corpses` stay on the
 command line because they cannot be disabled from the defaults. The kernel
 logs the effective defaults once as `GTA4L-BOOTARGS <args>` after the handoff
 audit runs.
 
-The defaults cover display/backlight/panel/logo, touch/HID, the eMMC block
-settings, CPU/power/OS and the button HID service, including
-`gta4l-cpufreq=1`, `gta4l-backlight=1`, `gta4l-panel-power=1`,
-`staged-apps=1`, `gta4l-touch-hid=1`, `sheng-touch-hid=1`, `dk=0` and
-`gta4l-boot-logo=1`; the effective set is the previous 18
-list minus the five dead framebuffer arguments (`fb-base`, `fb-width`,
-`fb-height`, `fb-stride`, `panel-rot`, read by nothing in the kernel or UEFI
-drivers) and is 908 bytes (919 with `gta4l-log=1`), leaving the 1,000-byte
-command-line cap free for diagnostic and probe arguments. The 17 list is
-unchanged. The explicit `gta4l-emmc-runcache=0` argument was dropped from the
-18 list because the driver default is off (the 17 list keeps it). The 18
-profile defaults to `gta4l-data-persist=3` (the exact-max 5.34 GiB store on
-SM-T505N); the opt-in `gta4l-emmc-trace=SECONDS` diagnostic is not in the
-list and is passed only for a trace boot.
+The 17 list now carries the U4/EnterRecovery switches (952 bytes; 964 with
+the diagnostic `gta4l-log=1`), `aks-sls=3`, the fairplayd.A2 `disable-jobs`,
+and no dead framebuffer/diagnostic arguments; `gta4l-cpufreq=1` stays in both
+lists. The 18 profile defaults to `gta4l-data-persist=3` (the exact-max
+5.34 GiB store on SM-T505N); the opt-in `gta4l-emmc-trace=SECONDS` diagnostic
+is not in the list and is passed only for a trace boot.
 
 ## Persistence modes
 

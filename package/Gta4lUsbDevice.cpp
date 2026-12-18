@@ -62,6 +62,20 @@ extern "C" void gta4l_log_flush_now(void);
 	gta4l_log_flush_now(); \
 } while (0)
 
+/* IOUSBDeviceController instance field offsets differ between 21H461 and
+ * 22H390; the generated ABI header selects the matching kernel. */
+#if defined(GTA4L_USB_ABI_21H461)
+#define U4_SELF_CTRL_OFF 0x1b0u
+#define U4_SELF_CBUF_OFF 0xd8u
+#define U4_SELF_CLEN_OFF 0xe0u
+#define U4_SELF_CLINE_OFF 0x1b8u
+#else
+#define U4_SELF_CTRL_OFF 0x1b8u
+#define U4_SELF_CBUF_OFF 0xe0u
+#define U4_SELF_CLEN_OFF 0xe8u
+#define U4_SELF_CLINE_OFF 0x1c0u
+#endif
+
 static bool
 gta4lUsbKextInit(const char *identifier)
 {
@@ -473,8 +487,8 @@ u4_arm_request(IOUSBDeviceController *self, uint32_t phys, void *req,
 			bool copied = false;
 			if (is_ep0 && u4hw.self && u4hw.ctrl) {
 				void *defmd = *(void **)((char *)u4hw.ctrl + 0x70);
-				uint8_t *cbuf = *(uint8_t **)((char *)u4hw.self + 0xe0);
-				uint32_t clen = *(uint32_t *)((char *)u4hw.self + 0xe8);
+				uint8_t *cbuf = *(uint8_t **)((char *)u4hw.self + U4_SELF_CBUF_OFF);
+				uint32_t clen = *(uint32_t *)((char *)u4hw.self + U4_SELF_CLEN_OFF);
 				if (md && (void *)md == defmd && cbuf && len <= clen) {
 					memcpy(bounce, cbuf, len);
 					copied = true;
@@ -649,7 +663,7 @@ u4_status_complete(IOUSBDeviceController *self)
 		u4_complete_req(self, req, status, actual);
 	} else if (u4hw.ep0_in_data_done) {
 		uint8_t *selfp = (uint8_t *)self;
-		void *ctrl = *(void **)(selfp + 0x1b8);
+		void *ctrl = *(void **)(selfp + U4_SELF_CTRL_OFF);
 		u4hw.ep0_in_data_done = 0;
 		u4hw.ep0_three_stage = 0;
 		if (ctrl) {
@@ -704,7 +718,7 @@ static void
 u4_handle_setup(IOUSBDeviceController *self)
 {
 	uint8_t *selfp = (uint8_t *)self;
-	void *ctrl = *(void **)(selfp + 0x1b8);
+	void *ctrl = *(void **)(selfp + U4_SELF_CTRL_OFF);
 	uint8_t setup[8];
 	uint32_t i;
 
@@ -786,7 +800,7 @@ u4_device_event(IOUSBDeviceController *self, uint32_t raw)
 	(void)info;
 	if (type == 1u) { /* USB reset */
 		uint8_t *selfp = (uint8_t *)self;
-		void *ctrl = *(void **)(selfp + 0x1b8);
+		void *ctrl = *(void **)(selfp + U4_SELF_CTRL_OFF);
 		uint32_t reg;
 
 		USBDEV_LOGF("GTA4L-U4 usb reset\n");
@@ -882,7 +896,7 @@ u4_hw_start(IOUSBDeviceController *self)
 		return 0;
 	}
 	u4hw.self = self;
-	u4hw.ctrl = *(void **)((char *)self + 0x1b8);
+	u4hw.ctrl = *(void **)((char *)self + U4_SELF_CTRL_OFF);
 	u4hw.workloop = self->getWorkLoop();
 	if (!u4hw.workloop) {
 		USBDEV_LOGF("GTA4L-U4 no workloop\n");
@@ -1327,7 +1341,7 @@ Gta4lUsbDevice::allocateBuffer(uint32_t options, uint32_t size)
 		USBDEV_LOGF("GTA4L-USBDEV allocateBuffer too large %u\n", size);
 		return nullptr;
 	}
-	uint32_t cline = *(uint32_t *)((char *)this + 0x1c0);
+	uint32_t cline = *(uint32_t *)((char *)this + U4_SELF_CLINE_OFF);
 	if (cline == 0u) {
 		cline = 64u;
 	}
@@ -1466,7 +1480,7 @@ Gta4lUsbDevice::handlePlatformInterest(void *refCon, uint32_t messageType,
     IOService *provider, void *argument, uint64_t argSize)
 {
 	/* Base sleep/halt handler assumes the USB stack has created its control
-	 * request at +0x1b8; this skeleton has not started the stack yet. */
+	 * request field; this skeleton has not started the stack yet. */
 	(void)refCon;
 	(void)provider;
 	(void)argument;
