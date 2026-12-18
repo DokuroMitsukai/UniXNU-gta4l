@@ -26,6 +26,7 @@ extern void IOSleep(unsigned int milliseconds);
 extern void thread_terminate(thread_t thread);
 extern void gta4l_log_flush_now(void);
 extern void FlushPoC_DcacheRegion(vm_offset_t, size_t);
+extern int gta4l_reset_recovery(void);
 extern void *IOMallocContiguous(vm_size_t size, vm_size_t alignment,
     uint64_t *physicalAddress);
 
@@ -237,6 +238,8 @@ struct usb_ctx {
 	uint64_t ctrlphys;
 	void *trbbuf;
 	uint64_t trbphys;
+	void *databuf;
+	uint64_t dataphys;
 	struct gta4l_usb_gadget gadget;
 	int gadget_ready;
 };
@@ -843,8 +846,11 @@ usb_gadget_prepare(void)
 		    4096u, &usb.ctrlphys);
 		usb.trbbuf = IOMallocContiguous(GTA4L_USB_TRB_NUM *
 		    GTA4L_USB_TRB_STRIDE, 4096u, &usb.trbphys);
+		usb.databuf = IOMallocContiguous(GTA4L_USB_DATA_SIZE,
+		    4096u, &usb.dataphys);
 		if (usb.ctrlbuf == 0 || usb.trbbuf == 0 ||
-		    usb.ctrlphys == 0 || usb.trbphys == 0) {
+		    usb.databuf == 0 || usb.ctrlphys == 0 ||
+		    usb.trbphys == 0 || usb.dataphys == 0) {
 			USB_LOG("enum abort buffer alloc");
 			return 0;
 		}
@@ -855,10 +861,15 @@ usb_gadget_prepare(void)
 		    i++) {
 			((volatile uint8_t *)usb.trbbuf)[i] = 0;
 		}
+		for (i = 0; i < GTA4L_USB_DATA_SIZE; i++) {
+			((volatile uint8_t *)usb.databuf)[i] = 0;
+		}
+		FlushPoC_DcacheRegion((vm_offset_t)usb.databuf,
+		    GTA4L_USB_DATA_SIZE);
 	}
 	gta4l_usb_gadget_init(&usb.gadget, &usb_bus, usb.evbuf,
 	    usb.evphys, USB_DWC3_EVENT_SIZE, usb.ctrlbuf, usb.ctrlphys,
-	    usb.trbbuf, usb.trbphys);
+	    usb.trbbuf, usb.trbphys, usb.databuf, usb.dataphys);
 	if (gta4l_usb_gadget_start(&usb.gadget) < 0) {
 		USB_LOG("enum abort start");
 		return 0;
@@ -1044,6 +1055,12 @@ usb_stage_dwc3(unsigned int mask)
 		USB_LOG("enum poll start state=%u", usb.gadget.state);
 		for (i = 0; i < 120000u; i++) {
 			(void)gta4l_usb_gadget_poll(&usb.gadget);
+			if (usb.gadget.reboot_requested != 0u) {
+				usb.gadget.reboot_requested = 0;
+				USB_LOG("enum command reboot.recovery");
+				(void)gta4l_reset_recovery();
+				USB_LOG("enum reboot returned");
+			}
 			IOSleep(1);
 		}
 		USB_LOG("enum poll done events=%u setups=%u stalls=%u "

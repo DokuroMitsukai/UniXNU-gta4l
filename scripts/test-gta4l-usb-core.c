@@ -186,6 +186,12 @@ dev_event(uint32_t type, uint32_t info)
 }
 
 static uint32_t
+trb_at_get32(const uint8_t *p, uint32_t off)
+{
+	return get_le32(p + off);
+}
+
+static uint32_t
 trb_ctrl(const struct gta4l_usb_gadget *g, uint32_t idx)
 {
 	return get_le32(g->trb + idx * GTA4L_USB_TRB_STRIDE + 12);
@@ -215,6 +221,28 @@ poll_event(struct fake *f, struct gta4l_usb_gadget *g, uint32_t raw)
 	assert(gta4l_usb_gadget_poll(g) == 0);
 	fake_event(f, raw);
 	assert(gta4l_usb_gadget_poll(g) == 4);
+}
+
+static void
+bulk_out_write(struct fake *f, struct gta4l_usb_gadget *g,
+    const void *data, uint32_t length)
+{
+	assert(g->bulk_armed == 1u);
+	assert(length <= GTA4L_USB_CTRL_BUF_SIZE);
+	memcpy(g->data, data, length);
+	/* Hardware updates the OUT TRB with the residual size. */
+	put_le32(g->data + 1024u + 8u, 512u - length);
+	poll_event(f, g, ep_event(2u, 1u, 0u));
+	assert(g->bulk_armed == 1u);
+	assert(get_le32(g->data + 1024u + 8u) == 512u);
+}
+
+static void
+bulk_in_read(struct fake *f, struct gta4l_usb_gadget *g)
+{
+	assert(g->bulk_in_busy == 1u);
+	poll_event(f, g, ep_event(3u, 1u, 0u));
+	assert(g->bulk_in_busy == 0u);
 }
 
 static void
@@ -309,12 +337,14 @@ main(void)
 	uint8_t evbuf[GTA4L_USB_EVENT_SIZE];
 	uint8_t ctrl[GTA4L_USB_CTRL_BUF_SIZE];
 	uint8_t trb[GTA4L_USB_TRB_NUM * GTA4L_USB_TRB_STRIDE];
+	uint8_t data[GTA4L_USB_DATA_SIZE];
 	struct gta4l_usb_gadget g;
 	struct fake f;
 	struct gta4l_usb_bus bus = fake_bus;
 	const uint64_t evphys = 0x10000000u;
 	const uint64_t ctrl_phys = 0x20000000u;
 	const uint64_t trb_phys = 0x30000000u;
+	const uint64_t data_phys = 0x40000000u;
 	uint32_t len;
 	uint32_t i;
 
@@ -349,21 +379,22 @@ main(void)
 	memset(evbuf, 0, sizeof(evbuf));
 	memset(ctrl, 0, sizeof(ctrl));
 	memset(trb, 0, sizeof(trb));
+	memset(data, 0, sizeof(data));
 	f.evbuf = evbuf;
 	f.evsize = sizeof(evbuf);
 	bus.ctx = &f;
 	gta4l_usb_gadget_init(&g, &bus, evbuf, evphys, sizeof(evbuf),
-	    ctrl, ctrl_phys, trb, trb_phys);
+	    ctrl, ctrl_phys, trb, trb_phys, data, data_phys);
 	assert(g.state == GTA4L_USB_STATE_OFF);
 	assert(gta4l_usb_gadget_start(&g) == 0);
 	assert(g.state == GTA4L_USB_STATE_SETUP);
 	assert(f.devten == 0x00000e0fu);
-	assert(f.dalepena == 3u);
+	assert(f.dalepena == 0x2fu);
 	assert((f.dcfg & (0x7fu << 3)) == 0u);
 
 	/* Command sequence: DEPSTARTCFG ep0, 32 x SETTRANSFRESOURCE,
-	 * SETEPCONFIG ep0, SETEPCONFIG ep1, STARTTRANSFER ep0 setup TRB. */
-	assert(f.ncmds == 36u);
+	 * SETEPCONFIG ep0/ep1/ep2/ep3/ep5, STARTTRANSFER ep0 setup TRB. */
+	assert(f.ncmds == 39u);
 	assert(f.cmds[0].ep == 0 && f.cmds[0].cmd == 0x09u);
 	for (i = 0; i < 32u; i++) {
 		assert(f.cmds[1u + i].ep == i);
@@ -376,9 +407,18 @@ main(void)
 	assert(f.cmds[34].ep == 1 && f.cmds[34].cmd == 0x01u);
 	assert(f.cmds[34].p0 == 0x200u);
 	assert(f.cmds[34].p1 == 0x02000500u);
-	assert(f.cmds[35].ep == 0 && f.cmds[35].cmd == 0x06u);
-	assert(f.cmds[35].p0 == (uint32_t)(trb_phys >> 32));
-	assert(f.cmds[35].p1 == (uint32_t)trb_phys);
+	assert(f.cmds[35].ep == 2 && f.cmds[35].cmd == 0x01u);
+	assert(f.cmds[35].p0 == 0x1004u); /* bulk OUT, maxpacket 512 */
+	assert(f.cmds[35].p1 == 0x04000300u);
+	assert(f.cmds[36].ep == 3 && f.cmds[36].cmd == 0x01u);
+	assert(f.cmds[36].p0 == 0x21004u); /* bulk IN, fifo 1 */
+	assert(f.cmds[36].p1 == 0x06000300u);
+	assert(f.cmds[37].ep == 5 && f.cmds[37].cmd == 0x01u);
+	assert(f.cmds[37].p0 == 0x40086u); /* intr IN 16, fifo 2 */
+	assert(f.cmds[37].p1 == 0x0a0d0300u);
+	assert(f.cmds[38].ep == 0 && f.cmds[38].cmd == 0x06u);
+	assert(f.cmds[38].p0 == (uint32_t)(trb_phys >> 32));
+	assert(f.cmds[38].p1 == (uint32_t)trb_phys);
 	assert(trb_size(&g, 0) == 8u);
 	assert(trb_bpl(&g, 0) == (uint32_t)ctrl_phys);
 	assert(trb_bph(&g, 0) == (uint32_t)(ctrl_phys >> 32));
@@ -448,6 +488,15 @@ main(void)
 	/* SET_CONFIGURATION 1, then GET_CONFIGURATION returns 1. */
 	host_setup(&f, &g, 0x00, 0x09, 1, 0, 0);
 	assert(g.state == GTA4L_USB_STATE_WAIT_STATUS);
+	/* SET_CONFIGURATION armed the bulk OUT TRB on physical ep2. */
+	assert(g.bulk_armed == 1u);
+	assert(f.last_start_ep == 2u);
+	assert(trb_at_get32(g.data, 1024u + 8u) == 512u);
+	assert(trb_at_get32(g.data, 1024u + 12u) == 0x0c13u);
+	assert(trb_at_get32(g.data, 1024u + 0u) ==
+	    (uint32_t)data_phys);
+	assert(trb_at_get32(g.data, 1024u + 4u) ==
+	    (uint32_t)(data_phys >> 32));
 	host_status_in(&f, &g, 0u);
 	assert(g.config == 1u);
 	len = host_control_in(&f, &g, 0x80, 0x08, 0, 0, 1);
@@ -472,6 +521,50 @@ main(void)
 	host_setup(&f, &g, 0x21, 0x22, 3, 0, 0);
 	assert(g.state == GTA4L_USB_STATE_WAIT_STATUS);
 	host_status_in(&f, &g, 0u);
+
+	/* Bulk OUT ping: re-arms RX and queues "pong\n" on bulk IN (ep3). */
+	bulk_out_write(&f, &g, "ping\n", 5);
+	assert(g.rx_packets == 1u && g.rx_bytes == 5u);
+	assert(g.reboot_requested == 0u);
+	assert(g.bulk_in_busy == 1u);
+	assert(g.tx_done == 0u);
+	assert(memcmp(g.data + 512u, "pong\n", 5) == 0);
+	assert(trb_at_get32(g.data, 1040u + 8u) == 5u);
+	assert(trb_at_get32(g.data, 1040u + 12u) == 0x0c13u);
+	assert(trb_at_get32(g.data, 1040u + 0u) ==
+	    (uint32_t)(data_phys + 512u));
+	bulk_in_read(&f, &g);
+	assert(g.tx_done == 1u);
+
+	/* Unknown line replies "unknown\n". */
+	bulk_out_write(&f, &g, "hello\n", 6);
+	assert(g.reboot_requested == 0u);
+	assert(g.bulk_in_busy == 1u);
+	assert(memcmp(g.data + 512u, "unknown\n", 8) == 0);
+	assert(trb_at_get32(g.data, 1040u + 8u) == 8u);
+	bulk_in_read(&f, &g);
+	assert(g.tx_done == 2u);
+
+	/* A line split across two bulk packets accumulates. */
+	bulk_out_write(&f, &g, "reb", 3);
+	assert(g.line_len == 3u && g.reboot_requested == 0u);
+	bulk_out_write(&f, &g, "oot.recovery\n", 13);
+	assert(g.reboot_requested == 1u);
+	assert(g.rx_packets == 4u && g.rx_bytes == 27u);
+	assert(g.bulk_in_busy == 0u);
+	g.reboot_requested = 0u;
+	/* CR is ignored and an overlong line does not match. */
+	{
+		uint8_t longline[32];
+
+		memset(longline, 'a', sizeof(longline));
+		bulk_out_write(&f, &g, longline, sizeof(longline));
+		bulk_out_write(&f, &g, "\n", 1);
+		assert(g.reboot_requested == 0u);
+		assert(g.line_len == 0u);
+		bulk_in_read(&f, &g);
+		assert(g.tx_done == 3u);
+	}
 
 	/* GET_INTERFACE / SET_INTERFACE. */
 	len = host_control_in(&f, &g, 0x81, 0x0a, 0, 1, 1);
@@ -515,6 +608,15 @@ main(void)
 	poll_event(&f, &g, ep_event(1, 1, 0));
 	assert(g.state == GTA4L_USB_STATE_WAIT_STATUS);
 	host_status_in(&f, &g, 1u);
+
+	/* USB reset clears configuration/bulk state; SET_CONFIGURATION
+	 * re-arms the bulk OUT TRB. */
+	poll_event(&f, &g, dev_event(1, 0));
+	assert(g.state == GTA4L_USB_STATE_SETUP);
+	assert(g.config == 0u && g.bulk_armed == 0u && g.line_len == 0u);
+	host_setup(&f, &g, 0x00, 0x09, 1, 0, 0);
+	assert(g.config == 1u && g.bulk_armed == 1u);
+	host_status_in(&f, &g, 0u);
 
 	/* Event ring wrap-around: 4 bytes at 4092 then 4 bytes at 0. */
 	f.wpos = GTA4L_USB_EVENT_SIZE - 4u;

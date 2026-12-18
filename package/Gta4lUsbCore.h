@@ -48,6 +48,8 @@ int gta4l_usb_dsts_is_hs(uint32_t dsts);
 #define GTA4L_USB_CTRL_BUF_SIZE 512u
 #define GTA4L_USB_TRB_STRIDE 16u
 #define GTA4L_USB_TRB_NUM 2u
+#define GTA4L_USB_DATA_SIZE 4096u
+#define GTA4L_USB_LINE_MAX 64u
 
 #define GTA4L_USB_STATE_OFF 0u
 #define GTA4L_USB_STATE_SETUP 1u
@@ -74,6 +76,8 @@ struct gta4l_usb_gadget {
 	uint64_t ctrl_phys;
 	uint8_t *trb;
 	uint64_t trb_phys;
+	uint8_t *data;
+	uint64_t data_phys;
 	uint32_t state;
 	uint32_t devaddr;
 	uint32_t config;
@@ -83,6 +87,14 @@ struct gta4l_usb_gadget {
 	uint32_t events;
 	uint32_t setups;
 	uint32_t stalls;
+	uint32_t line_len;
+	uint8_t line[GTA4L_USB_LINE_MAX];
+	uint32_t reboot_requested;
+	uint32_t rx_packets;
+	uint32_t rx_bytes;
+	uint32_t tx_done;
+	uint32_t bulk_armed;
+	uint32_t bulk_in_busy;
 };
 
 /* USB vendor/product IDs for the standalone CDC-ACM debug console. */
@@ -92,7 +104,7 @@ struct gta4l_usb_gadget {
 void gta4l_usb_gadget_init(struct gta4l_usb_gadget *g,
     const struct gta4l_usb_bus *bus, void *evbuf, uint64_t evphys,
     uint32_t evsize, void *ctrl, uint64_t ctrl_phys, void *trb,
-    uint64_t trb_phys);
+    uint64_t trb_phys, void *data, uint64_t data_phys);
 /* Configure EP0 OUT/IN, enable device events and arm the first SETUP TRB.
  * Call with the controller halted, before DCTL.RUN_STOP. */
 int gta4l_usb_gadget_start(struct gta4l_usb_gadget *g);

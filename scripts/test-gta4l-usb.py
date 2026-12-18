@@ -79,7 +79,12 @@ def main():
                    'usb32_arm_status', 'usb32_stall_restart', 'usb32_inspect_setup',
                    'usb32_event_word', 'USB32_DEPCMD_SETEPCONFIG',
                    'USB32_DEPCMD_SETTRANSFRESOURCE', 'USB32_TRB_CTRL_CHN',
-                   'USB32_TRB_STATUS_SETUP_PENDING'):
+                   'USB32_TRB_STATUS_SETUP_PENDING', 'USB32_TRBCTL_NORMAL',
+                   'USB32_EP_BULK_OUT 2u', 'USB32_EP_BULK_IN 3u',
+                   'USB32_EP_INTR_IN 5u', 'usb32_arm_bulk_out',
+                   'usb32_send_bulk_in', 'usb32_feed_line',
+                   'command reboot.recovery', 'command ping', 'pong\\n',
+                   'reboot_requested'):
         assert needle in core, needle
 
     assert 'PE_parse_boot_argn(GTA4L_USB_ARG, &mask, sizeof(mask))' in code
@@ -142,6 +147,9 @@ def main():
     assert 'GTA4L_USB_STAGE_ENUM' in code and 'gta4l_usb_gadget_poll' in code
     assert 'FlushPoC_DcacheRegion' in code and 'usb_bus_flush' in code
     assert 'usb_gadget_prepare' in main_c and 'enum poll done' in main_c
+    assert 'GTA4L_USB_DATA_SIZE' in code and 'usb.gadget.reboot_requested' in code
+    assert 'gta4l_reset_recovery()' in code and 'enum command reboot.recovery' in code
+    assert 'gta4l_usb_gadget_init(&usb.gadget' in main_c
     dwc3 = body(code, 'usb_stage_dwc3(unsigned int mask)\n{')
     for needle in ('USB_QSCRATCH_GENERAL_CFG', 'PIPE_UTMI_CLK_SEL',
                    'PIPE3_PHYSTATUS_SW', 'PIPE_UTMI_CLK_DIS', 'vbus_ok',
@@ -212,8 +220,9 @@ def main():
                                 stdout=subprocess.PIPE)
         assert result.stdout.startswith('PASS gta4l usb core')
 
-    print('PASS gta4l U2a USB: read-only audit, PMI-gated PHY, DWC3 HS start, '
-          'EP0 CDC-ACM enumeration (1209:0001), opt-in gta4l-usb and 18-only wiring')
+    print('PASS gta4l U2 USB: read-only audit, PMI-gated PHY, DWC3 HS start, '
+          'EP0 CDC-ACM enumeration (1209:0001), bulk ping/reboot.recovery, '
+          'opt-in gta4l-usb and 18-only wiring')
 
 
 if __name__ == '__main__':

@@ -47,4 +47,8 @@ int gta4l_reset_step(struct gta4l_reset_sm *sm, uint32_t keys,
 /* GEN2 SOFT_RB_SPARE bits 7:1 = reason << 1; bit 0 is preserved. */
 uint8_t gta4l_reset_pon_spare(uint8_t old, unsigned reason);
 
+/* Programmatic recovery reboot trigger (used by the U2 bulk command).
+ * Returns 0 without rebooting when the R1 hook/thread is not ready. */
+int gta4l_reset_recovery(void);
+
 #endif

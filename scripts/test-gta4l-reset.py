@@ -82,6 +82,8 @@ def main():
     assert 'GTA4L_RESET_ARG' in code and 'PE_parse_boot_argn(GTA4L_RESET_ARG' in code
     assert '__atomic_store_n(&r1_armed, 1, __ATOMIC_RELEASE)' in code
     assert '__atomic_load_n(&r1_armed, __ATOMIC_ACQUIRE)' in code
+    assert 'int\ngta4l_reset_recovery(void)' in code and 'gta4l_reset_recovery' in header
+    assert 'r1_ready' in code
     assert 'smc #0' in code
     assert 'RST_PSCI_SYSTEM_RESET' in code and 'RST_PSCI_SYSTEM_OFF' in code
     # PON allowlist: only the PON PPID, EE0-owned APID, GEN2 subtype and spare.

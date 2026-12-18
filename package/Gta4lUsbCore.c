@@ -78,6 +78,12 @@ gta4l_usb_dsts_is_hs(uint32_t dsts)
 #define USB32_DEPCMD_SETTRANSFRESOURCE 0x02u
 #define USB32_DEPCMD_DEPSTARTCFG 0x09u
 
+#define USB32_DEPCFG_EP_TYPE(n) (((uint32_t)(n) & 0x3u) << 1)
+#define USB32_DEPCFG_FIFO_NUMBER(n) (((uint32_t)(n) & 0x1fu) << 17)
+#define USB32_DEPCFG_BINTERVAL_M1(n) (((uint32_t)(n) & 0xffu) << 16)
+#define USB32_DEPCFG_XFER_IN_PROGRESS_EN (1u << 9)
+#define USB32_DEPCFG_BINTERVAL_M1_16 13u
+
 #define USB32_DEPCFG_MAX_PACKET_SIZE(n) (((uint32_t)(n) & 0x7ffu) << 3)
 #define USB32_DEPCFG_EP_NUMBER(n) (((uint32_t)(n) & 0x1fu) << 25)
 #define USB32_DEPCFG_XFER_COMPLETE_EN (1u << 8)
@@ -89,6 +95,7 @@ gta4l_usb_dsts_is_hs(uint32_t dsts)
 #define USB32_TRB_CTRL_ISP_IMI (1u << 10)
 #define USB32_TRB_CTRL_IOC (1u << 11)
 #define USB32_TRB_CTRL_TYPE(n) (((uint32_t)(n) & 0x3fu) << 4)
+#define USB32_TRBCTL_NORMAL 1u
 #define USB32_TRBCTL_SETUP 2u
 #define USB32_TRBCTL_STATUS2 3u
 #define USB32_TRBCTL_STATUS3 4u
@@ -99,6 +106,16 @@ gta4l_usb_dsts_is_hs(uint32_t dsts)
 
 #define USB32_EP0_MAXPACKET 64u
 #define USB32_BOUNCE_OFFSET 256u
+#define USB32_EP_BULK_OUT 2u
+#define USB32_EP_BULK_IN 3u
+#define USB32_EP_INTR_IN 5u
+#define USB32_BULK_MAXPACKET 512u
+#define USB32_INTR_MAXPACKET 16u
+#define USB32_DATA_OUT_OFF 0u
+#define USB32_DATA_IN_OFF 512u
+#define USB32_DATA_OUT_TRB_OFF 1024u
+#define USB32_DATA_IN_TRB_OFF 1040u
+#define USB32_DATA_IN_MAX 64u
 
 #define USB32_EVT_DISCONNECT 0u
 #define USB32_EVT_RESET 1u
@@ -239,6 +256,120 @@ usb32_write_trb(struct gta4l_usb_gadget *g, uint32_t index,
 	usb32_put_le32(p + 4, (uint32_t)(buf_phys >> 32));
 	usb32_put_le32(p + 8, length & 0x00ffffffu);
 	usb32_put_le32(p + 12, ctrl);
+}
+
+static uint32_t usb32_trb_ctrl(uint32_t type, int chain);
+
+static void
+usb32_write_trb_at(uint8_t *p, uint64_t buf_phys, uint32_t length,
+    uint32_t ctrl)
+{
+	usb32_put_le32(p + 0, (uint32_t)(buf_phys & 0xffffffffu));
+	usb32_put_le32(p + 4, (uint32_t)(buf_phys >> 32));
+	usb32_put_le32(p + 8, length & 0x00ffffffu);
+	usb32_put_le32(p + 12, ctrl);
+}
+
+static int
+usb32_send_bulk_in(struct gta4l_usb_gadget *g, const char *text,
+    uint32_t length)
+{
+	uint8_t *inbuf = g->data + USB32_DATA_IN_OFF;
+	uint8_t *in_trb = g->data + USB32_DATA_IN_TRB_OFF;
+	uint64_t in_phys = g->data_phys + USB32_DATA_IN_OFF;
+	uint64_t trb_phys = g->data_phys + USB32_DATA_IN_TRB_OFF;
+	uint32_t i;
+
+	if (g->bulk_in_busy) {
+		return -1;
+	}
+	if (length > USB32_DATA_IN_MAX) {
+		length = USB32_DATA_IN_MAX;
+	}
+	for (i = 0; i < length; i++) {
+		inbuf[i] = (uint8_t)text[i];
+	}
+	usb32_flush(g, inbuf, USB32_DATA_IN_MAX);
+	usb32_write_trb_at(in_trb, in_phys, length,
+	    usb32_trb_ctrl(USB32_TRBCTL_NORMAL, 0));
+	usb32_flush(g, in_trb, GTA4L_USB_TRB_STRIDE);
+	if (usb32_dep_cmd(g, USB32_EP_BULK_IN, USB32_DEPCMD_STARTTRANSFER,
+	    (uint32_t)(trb_phys >> 32), (uint32_t)trb_phys, 0, 0) < 0) {
+		return -1;
+	}
+	g->bulk_in_busy = 1;
+	return 0;
+}
+
+static void
+usb32_command(struct gta4l_usb_gadget *g)
+{
+	uint32_t n = g->line_len;
+	const char *cmd = (const char *)g->line;
+
+	if (n == 0u) {
+		return;
+	}
+	if (n == 15u && cmd[0] == 'r' && cmd[1] == 'e' && cmd[2] == 'b' &&
+	    cmd[3] == 'o' && cmd[4] == 'o' && cmd[5] == 't' &&
+	    cmd[6] == '.' && cmd[7] == 'r' && cmd[8] == 'e' &&
+	    cmd[9] == 'c' && cmd[10] == 'o' && cmd[11] == 'v' &&
+	    cmd[12] == 'e' && cmd[13] == 'r' && cmd[14] == 'y') {
+		g->reboot_requested = 1u;
+		usb32_log(g, "command reboot.recovery", n, 0);
+		return;
+	}
+	if (n == 4u && cmd[0] == 'p' && cmd[1] == 'i' && cmd[2] == 'n' &&
+	    cmd[3] == 'g') {
+		usb32_log(g, "command ping", n, 0);
+		(void)usb32_send_bulk_in(g, "pong\n", 5u);
+		return;
+	}
+	usb32_log(g, "command unknown", n, 0);
+	(void)usb32_send_bulk_in(g, "unknown\n", 8u);
+}
+
+static void
+usb32_feed_line(struct gta4l_usb_gadget *g, const uint8_t *data,
+    uint32_t length)
+{
+	uint32_t i;
+
+	for (i = 0; i < length; i++) {
+		uint8_t c = data[i];
+
+		if (c == '\r') {
+			continue;
+		}
+		if (c == '\n') {
+			usb32_command(g);
+			g->line_len = 0;
+		} else if (g->line_len < GTA4L_USB_LINE_MAX - 1u) {
+			g->line[g->line_len++] = c;
+		}
+	}
+}
+
+static int
+usb32_arm_bulk_out(struct gta4l_usb_gadget *g)
+{
+	uint8_t *outbuf = g->data + USB32_DATA_OUT_OFF;
+	uint8_t *out_trb = g->data + USB32_DATA_OUT_TRB_OFF;
+	uint64_t out_phys = g->data_phys + USB32_DATA_OUT_OFF;
+	uint64_t trb_phys = g->data_phys + USB32_DATA_OUT_TRB_OFF;
+
+	g->bulk_armed = 0;
+	usb32_flush(g, outbuf, USB32_BULK_MAXPACKET);
+	usb32_write_trb_at(out_trb, out_phys, USB32_BULK_MAXPACKET,
+	    usb32_trb_ctrl(USB32_TRBCTL_NORMAL, 0));
+	usb32_flush(g, out_trb, GTA4L_USB_TRB_STRIDE);
+	if (usb32_dep_cmd(g, USB32_EP_BULK_OUT, USB32_DEPCMD_STARTTRANSFER,
+	    (uint32_t)(trb_phys >> 32), (uint32_t)trb_phys, 0, 0) < 0) {
+		usb32_log(g, "bulk out arm failed", 0, 0);
+		return -1;
+	}
+	g->bulk_armed = 1;
+	return 0;
 }
 
 static uint32_t
@@ -478,6 +609,9 @@ usb32_handle_setup(struct gta4l_usb_gadget *g, uint8_t bm, uint8_t req,
 		}
 		g->config = cfg;
 		usb32_log(g, "set configuration", cfg, 0);
+		if (cfg == 1u) {
+			(void)usb32_arm_bulk_out(g);
+		}
 		return USB32_ACT_STATUS;
 	}
 	case 0x00: /* GET_STATUS */
@@ -573,6 +707,43 @@ usb32_endpoint_event(struct gta4l_usb_gadget *g, uint32_t raw)
 	uint32_t ev = (raw >> 6) & 0x0fu;
 	uint32_t st = (raw >> 12) & 0x0fu;
 
+	if (ev == USB32_DEPEVT_XFERCOMPLETE &&
+	    ep == USB32_EP_BULK_OUT && g->bulk_armed) {
+		uint8_t *out_trb = g->data + USB32_DATA_OUT_TRB_OFF;
+		uint32_t size;
+		uint32_t residual;
+		uint32_t received;
+		uint32_t sts;
+
+		usb32_flush(g, out_trb, GTA4L_USB_TRB_STRIDE);
+		size = usb32_get_le32(out_trb + 8);
+		sts = (size >> 28) & 0x0fu;
+		residual = size & 0x00ffffffu;
+		if (residual > USB32_BULK_MAXPACKET) {
+			residual = USB32_BULK_MAXPACKET;
+		}
+		received = USB32_BULK_MAXPACKET - residual;
+		usb32_flush(g, g->data + USB32_DATA_OUT_OFF,
+		    USB32_BULK_MAXPACKET);
+		g->bulk_armed = 0;
+		if (sts == 0u && received != 0u) {
+			g->rx_packets++;
+			g->rx_bytes += received;
+			usb32_feed_line(g, g->data + USB32_DATA_OUT_OFF,
+			    received);
+		} else {
+			usb32_log(g, "bulk out status", sts, size);
+		}
+		(void)usb32_arm_bulk_out(g);
+		return;
+	}
+	if (ev == USB32_DEPEVT_XFERCOMPLETE &&
+	    ep == USB32_EP_BULK_IN && g->bulk_in_busy) {
+		g->bulk_in_busy = 0;
+		g->tx_done++;
+		usb32_log(g, "bulk in done", g->tx_done, 0);
+		return;
+	}
 	switch (ev) {
 	case USB32_DEPEVT_XFERCOMPLETE:
 		if (g->state == GTA4L_USB_STATE_SETUP ||
@@ -619,6 +790,9 @@ usb32_device_event(struct gta4l_usb_gadget *g, uint32_t raw)
 
 		g->devaddr = 0;
 		g->config = 0;
+		g->bulk_armed = 0;
+		g->bulk_in_busy = 0;
+		g->line_len = 0;
 		reg = g->bus->read32(g->bus->ctx, USB32_DWC3_DCFG);
 		reg &= ~USB32_DWC3_DCFG_DEVADDR_MASK;
 		g->bus->write32(g->bus->ctx, USB32_DWC3_DCFG, reg);
@@ -652,7 +826,7 @@ void
 gta4l_usb_gadget_init(struct gta4l_usb_gadget *g,
     const struct gta4l_usb_bus *bus, void *evbuf, uint64_t evphys,
     uint32_t evsize, void *ctrl, uint64_t ctrl_phys, void *trb,
-    uint64_t trb_phys)
+    uint64_t trb_phys, void *data, uint64_t data_phys)
 {
 	g->bus = bus;
 	g->evbuf = (uint8_t *)evbuf;
@@ -663,6 +837,8 @@ gta4l_usb_gadget_init(struct gta4l_usb_gadget *g,
 	g->ctrl_phys = ctrl_phys;
 	g->trb = (uint8_t *)trb;
 	g->trb_phys = trb_phys;
+	g->data = (uint8_t *)data;
+	g->data_phys = data_phys;
 	g->state = GTA4L_USB_STATE_OFF;
 	g->devaddr = 0;
 	g->config = 0;
@@ -672,6 +848,13 @@ gta4l_usb_gadget_init(struct gta4l_usb_gadget *g,
 	g->events = 0;
 	g->setups = 0;
 	g->stalls = 0;
+	g->line_len = 0;
+	g->reboot_requested = 0;
+	g->rx_packets = 0;
+	g->rx_bytes = 0;
+	g->tx_done = 0;
+	g->bulk_armed = 0;
+	g->bulk_in_busy = 0;
 }
 
 int
@@ -689,6 +872,13 @@ gta4l_usb_gadget_start(struct gta4l_usb_gadget *g)
 	g->config = 0;
 	g->three_stage = 0;
 	g->expect_in = 0;
+	g->line_len = 0;
+	g->reboot_requested = 0;
+	g->rx_packets = 0;
+	g->rx_bytes = 0;
+	g->tx_done = 0;
+	g->bulk_armed = 0;
+	g->bulk_in_busy = 0;
 	reg = g->bus->read32(g->bus->ctx, USB32_DWC3_DCFG);
 	reg &= ~USB32_DWC3_DCFG_DEVADDR_MASK;
 	g->bus->write32(g->bus->ctx, USB32_DWC3_DCFG, reg);
@@ -712,8 +902,36 @@ gta4l_usb_gadget_start(struct gta4l_usb_gadget *g)
 	    USB32_DEPCFG_EP_NUMBER(1), 0, 0) < 0) {
 		return -1;
 	}
+	/* Bulk OUT 0x01 (physical 2), bulk IN 0x81 (3), interrupt IN 0x82 (5). */
+	p0 = USB32_DEPCFG_EP_TYPE(2) |
+	    USB32_DEPCFG_MAX_PACKET_SIZE(USB32_BULK_MAXPACKET);
+	if (usb32_dep_cmd(g, USB32_EP_BULK_OUT, USB32_DEPCMD_SETEPCONFIG,
+	    p0, USB32_DEPCFG_XFER_COMPLETE_EN |
+	    USB32_DEPCFG_XFER_IN_PROGRESS_EN |
+	    USB32_DEPCFG_EP_NUMBER(USB32_EP_BULK_OUT), 0, 0) < 0) {
+		return -1;
+	}
+	p0 |= USB32_DEPCFG_FIFO_NUMBER(USB32_EP_BULK_IN >> 1);
+	if (usb32_dep_cmd(g, USB32_EP_BULK_IN, USB32_DEPCMD_SETEPCONFIG,
+	    p0, USB32_DEPCFG_XFER_COMPLETE_EN |
+	    USB32_DEPCFG_XFER_IN_PROGRESS_EN |
+	    USB32_DEPCFG_EP_NUMBER(USB32_EP_BULK_IN), 0, 0) < 0) {
+		return -1;
+	}
+	p0 = USB32_DEPCFG_EP_TYPE(3) |
+	    USB32_DEPCFG_MAX_PACKET_SIZE(USB32_INTR_MAXPACKET) |
+	    USB32_DEPCFG_FIFO_NUMBER(USB32_EP_INTR_IN >> 1);
+	if (usb32_dep_cmd(g, USB32_EP_INTR_IN, USB32_DEPCMD_SETEPCONFIG,
+	    p0, USB32_DEPCFG_XFER_COMPLETE_EN |
+	    USB32_DEPCFG_XFER_IN_PROGRESS_EN |
+	    USB32_DEPCFG_BINTERVAL_M1(USB32_DEPCFG_BINTERVAL_M1_16) |
+	    USB32_DEPCFG_EP_NUMBER(USB32_EP_INTR_IN), 0, 0) < 0) {
+		return -1;
+	}
 	reg = g->bus->read32(g->bus->ctx, USB32_DWC3_DALEPENA);
-	g->bus->write32(g->bus->ctx, USB32_DWC3_DALEPENA, reg | 3u);
+	g->bus->write32(g->bus->ctx, USB32_DWC3_DALEPENA,
+	    reg | (1u << 0) | (1u << 1) | (1u << USB32_EP_BULK_OUT) |
+	    (1u << USB32_EP_BULK_IN) | (1u << USB32_EP_INTR_IN));
 	g->bus->write32(g->bus->ctx, USB32_DWC3_DEVTEN,
 	    USB32_DWC3_DEVTEN_VALUE);
 	if (usb32_arm_setup(g) < 0) {

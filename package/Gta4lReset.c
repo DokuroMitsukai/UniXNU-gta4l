@@ -95,6 +95,7 @@ static struct r1_ctx r1;
 static struct gta4l_reset_sm r1_sm;
 static volatile int r1_armed;
 static volatile int r1_started;
+static volatile int r1_ready;
 
 void gta4l_reset_start(void);
 static void r1_thread(void *, wait_result_t) __attribute__((noreturn));
@@ -336,6 +337,35 @@ r1_halt_restart(unsigned int type)
 	r1_psci_reset();
 }
 
+static void
+r1_fire_recovery(void)
+{
+	__atomic_store_n(&r1_armed, 1, __ATOMIC_RELEASE);
+	kprintf("GTA4L-R1 armed\n");
+	gta4l_log_flush_now();
+	/* RB_QUICK: sync, then host_reboot -> PE_halt_restart directly.
+	 * Regular reboot_kernel would SIGTERM launchd and panic on
+	 * this port because initproc_spawned never becomes true. */
+	(void)reboot_kernel(RB_AUTOBOOT | RB_QUICK, "recovery");
+	kprintf("GTA4L-R1 reboot-returned\n");
+	gta4l_log_flush_now();
+	__atomic_store_n(&r1_armed, 0, __ATOMIC_RELEASE);
+}
+
+int
+gta4l_reset_recovery(void)
+{
+	if (!__atomic_load_n(&r1_ready, __ATOMIC_ACQUIRE)) {
+		kprintf("GTA4L-R1 usb unavailable\n");
+		gta4l_log_flush_now();
+		return 0;
+	}
+	kprintf("GTA4L-R1 usb-command\n");
+	gta4l_log_flush_now();
+	r1_fire_recovery();
+	return 1;
+}
+
 static void __attribute__((noreturn))
 r1_thread(void *arg, wait_result_t wait_result)
 {
@@ -357,16 +387,7 @@ r1_thread(void *arg, wait_result_t wait_result)
 			keys |= GTA4L_RESET_KEY_VOLUP;
 		}
 		if (gta4l_reset_step(&r1_sm, keys, now_ns)) {
-			__atomic_store_n(&r1_armed, 1, __ATOMIC_RELEASE);
-			kprintf("GTA4L-R1 armed\n");
-			gta4l_log_flush_now();
-			/* RB_QUICK: sync, then host_reboot -> PE_halt_restart directly.
-			 * Regular reboot_kernel would SIGTERM launchd and panic on
-			 * this port because initproc_spawned never becomes true. */
-			(void)reboot_kernel(RB_AUTOBOOT | RB_QUICK, "recovery");
-			kprintf("GTA4L-R1 reboot-returned\n");
-			gta4l_log_flush_now();
-			__atomic_store_n(&r1_armed, 0, __ATOMIC_RELEASE);
+			r1_fire_recovery();
 		}
 		IOSleep(GTA4L_RESET_POLL_MS);
 	}
@@ -409,4 +430,5 @@ gta4l_reset_start(void)
 		return;
 	}
 	thread_deallocate(thread);
+	__atomic_store_n(&r1_ready, 1, __ATOMIC_RELEASE);
 }
