@@ -92,7 +92,6 @@ gta4l_usb_dsts_is_hs(uint32_t dsts)
 #define USB32_TRB_CTRL_HWO (1u << 0)
 #define USB32_TRB_CTRL_LST (1u << 1)
 #define USB32_TRB_CTRL_CHN (1u << 2)
-#define USB32_TRB_CTRL_CSP (1u << 3)
 #define USB32_TRB_CTRL_ISP_IMI (1u << 10)
 #define USB32_TRB_CTRL_IOC (1u << 11)
 #define USB32_TRB_CTRL_TYPE(n) (((uint32_t)(n) & 0x3fu) << 4)
@@ -103,10 +102,13 @@ gta4l_usb_dsts_is_hs(uint32_t dsts)
 #define USB32_TRBCTL_DATA 5u
 #define USB32_TRB_FLAGS (USB32_TRB_CTRL_HWO | USB32_TRB_CTRL_ISP_IMI | \
 	USB32_TRB_CTRL_IOC | USB32_TRB_CTRL_LST)
+/* One-shot NORMAL TRBs for a single-TRB driver: LST ends the transfer on
+ * completion (XferComplete, XferRscIdx released) and CSP stays off so the
+ * TRB never walks to a neighbour. */
 #define USB32_TRB_BULK_OUT (USB32_TRB_CTRL_TYPE(USB32_TRBCTL_NORMAL) | \
-	USB32_TRB_CTRL_CSP | USB32_TRB_CTRL_IOC | USB32_TRB_CTRL_HWO)
+	USB32_TRB_CTRL_LST | USB32_TRB_CTRL_IOC | USB32_TRB_CTRL_HWO)
 #define USB32_TRB_BULK_IN (USB32_TRB_CTRL_TYPE(USB32_TRBCTL_NORMAL) | \
-	USB32_TRB_CTRL_IOC | USB32_TRB_CTRL_HWO)
+	USB32_TRB_CTRL_LST | USB32_TRB_CTRL_IOC | USB32_TRB_CTRL_HWO)
 #define USB32_TRB_STATUS_SETUP_PENDING 2u
 
 #define USB32_EP0_MAXPACKET 64u
@@ -119,7 +121,7 @@ gta4l_usb_dsts_is_hs(uint32_t dsts)
 #define USB32_DATA_OUT_OFF 0u
 #define USB32_DATA_IN_OFF 512u
 #define USB32_DATA_OUT_TRB_OFF 1024u
-#define USB32_DATA_IN_TRB_OFF 1040u
+#define USB32_DATA_IN_TRB_OFF 1088u /* separate 64-byte cache line */
 #define USB32_DATA_IN_MAX 64u
 
 #define USB32_EVT_DISCONNECT 0u

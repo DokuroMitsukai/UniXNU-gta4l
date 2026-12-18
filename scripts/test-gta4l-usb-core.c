@@ -498,7 +498,7 @@ main(void)
 	assert(g.bulk_armed == 1u);
 	assert(f.last_start_ep == 2u);
 	assert(trb_at_get32(g.data, 1024u + 8u) == 512u);
-	assert(trb_at_get32(g.data, 1024u + 12u) == 0x0819u);
+	assert(trb_at_get32(g.data, 1024u + 12u) == 0x0813u);
 	assert(trb_at_get32(g.data, 1024u + 0u) ==
 	    (uint32_t)data_phys);
 	assert(trb_at_get32(g.data, 1024u + 4u) ==
@@ -535,9 +535,9 @@ main(void)
 	assert(g.bulk_in_busy == 1u);
 	assert(g.tx_done == 0u);
 	assert(memcmp(g.data + 512u, "pong\n", 5) == 0);
-	assert(trb_at_get32(g.data, 1040u + 8u) == 5u);
-	assert(trb_at_get32(g.data, 1040u + 12u) == 0x0811u);
-	assert(trb_at_get32(g.data, 1040u + 0u) ==
+	assert(trb_at_get32(g.data, 1088u + 8u) == 5u);
+	assert(trb_at_get32(g.data, 1088u + 12u) == 0x0813u);
+	assert(trb_at_get32(g.data, 1088u + 0u) ==
 	    (uint32_t)(data_phys + 512u));
 	bulk_in_read(&f, &g);
 	assert(g.tx_done == 1u);
@@ -547,7 +547,7 @@ main(void)
 	assert(g.reboot_requested == 0u);
 	assert(g.bulk_in_busy == 1u);
 	assert(memcmp(g.data + 512u, "unknown\n", 8) == 0);
-	assert(trb_at_get32(g.data, 1040u + 8u) == 8u);
+	assert(trb_at_get32(g.data, 1088u + 8u) == 8u);
 	bulk_in_read(&f, &g);
 	assert(g.tx_done == 2u);
 

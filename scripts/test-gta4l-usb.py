@@ -79,7 +79,7 @@ def main():
                    'usb32_arm_status', 'usb32_stall_restart', 'usb32_inspect_setup',
                    'usb32_event_word', 'USB32_DEPCMD_SETEPCONFIG',
                    'USB32_DEPCMD_SETTRANSFRESOURCE', 'USB32_TRB_CTRL_CHN',
-                   'USB32_TRB_STATUS_SETUP_PENDING', 'USB32_TRBCTL_NORMAL', 'USB32_TRB_CTRL_CSP', 'USB32_TRB_BULK_OUT',
+                   'USB32_TRB_STATUS_SETUP_PENDING', 'USB32_TRBCTL_NORMAL', 'USB32_TRB_CTRL_LST', 'USB32_TRB_BULK_OUT',
                    'USB32_TRB_BULK_IN', 'bulk out armed', 'usb32_bulk_on',
                    'usb32_bulk_off', 'reset bulk off', 'tty line state',
                    'USB32_EP_BULK_OUT 2u', 'USB32_EP_BULK_IN 3u',
