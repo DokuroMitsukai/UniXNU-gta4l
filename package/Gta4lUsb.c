@@ -25,6 +25,7 @@ extern void IODelay(unsigned int microseconds);
 extern void IOSleep(unsigned int milliseconds);
 extern void thread_terminate(thread_t thread);
 extern void gta4l_log_flush_now(void);
+extern void FlushPoC_DcacheRegion(vm_offset_t, size_t);
 extern void *IOMallocContiguous(vm_size_t size, vm_size_t alignment,
     uint64_t *physicalAddress);
 
@@ -232,6 +233,12 @@ struct usb_ctx {
 	struct usb_spmi spmi;
 	void *evbuf;
 	uint64_t evphys;
+	void *ctrlbuf;
+	uint64_t ctrlphys;
+	void *trbbuf;
+	uint64_t trbphys;
+	struct gta4l_usb_gadget gadget;
+	int gadget_ready;
 };
 
 static struct usb_ctx usb;
@@ -263,6 +270,50 @@ usb_rmw(uintptr_t base, uint32_t offset, uint32_t clear_mask,
 	usb_write32(base, offset, value);
 	return value;
 }
+
+static uint32_t
+usb_bus_read32(void *ctx, uint32_t offset)
+{
+	(void)ctx;
+	return usb_read32(usb.dwc3, offset);
+}
+
+static void
+usb_bus_write32(void *ctx, uint32_t offset, uint32_t value)
+{
+	(void)ctx;
+	usb_write32(usb.dwc3, offset, value);
+}
+
+static void
+usb_bus_flush(void *ctx, void *addr, uint32_t length)
+{
+	(void)ctx;
+	FlushPoC_DcacheRegion((vm_offset_t)(uintptr_t)addr, length);
+}
+
+static void
+usb_bus_delay(void *ctx)
+{
+	(void)ctx;
+	IODelay(1);
+}
+
+static void
+usb_bus_log(void *ctx, const char *msg, uint32_t a, uint32_t b)
+{
+	(void)ctx;
+	USB_LOG("enum %s a=%08x b=%08x", msg, a, b);
+}
+
+static const struct gta4l_usb_bus usb_bus = {
+	.read32 = usb_bus_read32,
+	.write32 = usb_bus_write32,
+	.flush = usb_bus_flush,
+	.delay = usb_bus_delay,
+	.log = usb_bus_log,
+	.ctx = 0,
+};
 
 static uintptr_t
 usb_map(uintptr_t *slot, uint32_t phys, uint32_t size, const char *name)
@@ -780,7 +831,47 @@ usb_stage_gcc_phy(void)
 }
 
 static int
-usb_stage_dwc3(void)
+usb_gadget_prepare(void)
+{
+	uint32_t i;
+
+	if (usb.gadget_ready) {
+		return 1;
+	}
+	if (usb.ctrlbuf == 0) {
+		usb.ctrlbuf = IOMallocContiguous(GTA4L_USB_CTRL_BUF_SIZE,
+		    4096u, &usb.ctrlphys);
+		usb.trbbuf = IOMallocContiguous(GTA4L_USB_TRB_NUM *
+		    GTA4L_USB_TRB_STRIDE, 4096u, &usb.trbphys);
+		if (usb.ctrlbuf == 0 || usb.trbbuf == 0 ||
+		    usb.ctrlphys == 0 || usb.trbphys == 0) {
+			USB_LOG("enum abort buffer alloc");
+			return 0;
+		}
+		for (i = 0; i < GTA4L_USB_CTRL_BUF_SIZE; i++) {
+			((volatile uint8_t *)usb.ctrlbuf)[i] = 0;
+		}
+		for (i = 0; i < GTA4L_USB_TRB_NUM * GTA4L_USB_TRB_STRIDE;
+		    i++) {
+			((volatile uint8_t *)usb.trbbuf)[i] = 0;
+		}
+	}
+	gta4l_usb_gadget_init(&usb.gadget, &usb_bus, usb.evbuf,
+	    usb.evphys, USB_DWC3_EVENT_SIZE, usb.ctrlbuf, usb.ctrlphys,
+	    usb.trbbuf, usb.trbphys);
+	if (gta4l_usb_gadget_start(&usb.gadget) < 0) {
+		USB_LOG("enum abort start");
+		return 0;
+	}
+	usb.gadget_ready = 1;
+	USB_LOG("enum armed ctrl=%08x/%08x trb=%08x/%08x",
+	    (unsigned)(usb.ctrlphys >> 32), (unsigned)usb.ctrlphys,
+	    (unsigned)(usb.trbphys >> 32), (unsigned)usb.trbphys);
+	return 1;
+}
+
+static int
+usb_stage_dwc3(unsigned int mask)
 {
 	uint32_t reg;
 	uint32_t dsts;
@@ -788,6 +879,7 @@ usb_stage_dwc3(void)
 	uint32_t i;
 	uint32_t seen_hs = 0;
 	uint32_t loop;
+	int enum_ok = 0;
 
 	USB_LOG("dwc3 start");
 	/* QSCRATCH: use the UTMI clock as PIPE clock (dwc3_qcom_select_utmi_clk). */
@@ -900,6 +992,9 @@ usb_stage_dwc3(void)
 	    usb_read32(usb.dwc3, USB_DWC3_GEVNTADRLO),
 	    usb_read32(usb.dwc3, USB_DWC3_GEVNTADRHI),
 	    usb_read32(usb.dwc3, USB_DWC3_GEVNTSIZ));
+	if ((mask & GTA4L_USB_STAGE_ENUM) != 0u) {
+		enum_ok = usb_gadget_prepare();
+	}
 	/* Start the device controller (DCTL.RunStop=1). */
 	reg = usb_read32(usb.dwc3, USB_DWC3_DCTL);
 	reg &= ~USB_DWC3_DCTL_KEEP_CONNECT;
@@ -942,6 +1037,16 @@ usb_stage_dwc3(void)
 		    ev[2], ev[3]);
 		usb_dump_smmu_fault(1u);
 	}
+	if (enum_ok) {
+		USB_LOG("enum poll start state=%u", usb.gadget.state);
+		for (i = 0; i < 120000u; i++) {
+			(void)gta4l_usb_gadget_poll(&usb.gadget);
+			IOSleep(1);
+		}
+		USB_LOG("enum poll done events=%u setups=%u stalls=%u "
+		    "state=%u config=%u", usb.gadget.events, usb.gadget.setups,
+		    usb.gadget.stalls, usb.gadget.state, usb.gadget.config);
+	}
 	return seen_hs;
 }
 
@@ -976,7 +1081,7 @@ usb_thread(void *arg, wait_result_t wait_result)
 		if ((mask & GTA4L_USB_STAGE_PHY) && !phy_ok) {
 			USB_LOG("dwc3 skip phy-fail");
 		} else {
-			(void)usb_stage_dwc3();
+			(void)usb_stage_dwc3(mask);
 		}
 	}
 	USB_LOG("done mask=0x%x", mask);

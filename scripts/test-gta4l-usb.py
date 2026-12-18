@@ -64,11 +64,23 @@ def main():
     assert '#define GTA4L_USB_STAGE_AUDIT 0x1u' in header
     assert '#define GTA4L_USB_STAGE_PHY 0x2u' in header
     assert '#define GTA4L_USB_STAGE_DWC3 0x4u' in header
-    assert '#define GTA4L_USB_STAGE_ALL 0x7u' in header
+    assert '#define GTA4L_USB_STAGE_ENUM 0x8u' in header
+    assert '#define GTA4L_USB_STAGE_ALL 0xfu' in header
     assert 'gta4l_usb_qusb2_tune2' in header and 'gta4l_usb_dsts_is_hs' in header
+    assert 'gta4l_usb_gadget_start' in header and 'struct gta4l_usb_bus' in header
     assert '#include "Gta4lUsbCore.h"' in core and 'IOKit' not in core
     assert 'panic(' not in core
     assert '0x0fu' in core and 'correction < -10' in core
+    assert 'GTA4L_USB_VENDOR_ID 0x1209u' in header
+    assert 'GTA4L_USB_PRODUCT_ID 0x0001u' in header
+    for needle in ('"gta4l-u2"', '"gta4l CDC ACM"', 'usb32_device_desc',
+                   'usb32_config_desc', 'usb32_line_coding', 'usb32_dep_cmd',
+                   'usb32_arm_setup', 'usb32_arm_data_in', 'usb32_arm_data_out',
+                   'usb32_arm_status', 'usb32_stall_restart', 'usb32_inspect_setup',
+                   'usb32_event_word', 'USB32_DEPCMD_SETEPCONFIG',
+                   'USB32_DEPCMD_SETTRANSFRESOURCE', 'USB32_TRB_CTRL_CHN',
+                   'USB32_TRB_STATUS_SETUP_PENDING'):
+        assert needle in core, needle
 
     assert 'PE_parse_boot_argn(GTA4L_USB_ARG, &mask, sizeof(mask))' in code
     assert 'mask &= (int)GTA4L_USB_STAGE_ALL' in code
@@ -81,7 +93,7 @@ def main():
                    'if (mask & GTA4L_USB_STAGE_PHY)',
                    'phy_ok = usb_stage_gcc_phy();',
                    'if (mask & GTA4L_USB_STAGE_DWC3)',
-                   'usb_stage_dwc3();'):
+                   'usb_stage_dwc3(mask);'):
         assert needle in thread, needle
     # Audit is read-only apart from the SPMI observer read command word.
     audit = body(code, 'usb_audit(void)\n{')
@@ -127,7 +139,10 @@ def main():
                    'usb_qusb2_init_seq', 'gta4l_usb_qusb2_tune2',
                    'USB_QUSB2_PLL_LOCK', 'phy done'):
         assert needle in phy, needle
-    dwc3 = body(code, 'usb_stage_dwc3(void)\n{')
+    assert 'GTA4L_USB_STAGE_ENUM' in code and 'gta4l_usb_gadget_poll' in code
+    assert 'FlushPoC_DcacheRegion' in code and 'usb_bus_flush' in code
+    assert 'usb_gadget_prepare' in main_c and 'enum poll done' in main_c
+    dwc3 = body(code, 'usb_stage_dwc3(unsigned int mask)\n{')
     for needle in ('USB_QSCRATCH_GENERAL_CFG', 'PIPE_UTMI_CLK_SEL',
                    'PIPE3_PHYSTATUS_SW', 'PIPE_UTMI_CLK_DIS', 'vbus_ok',
                    'IOMallocContiguous', 'USB_DWC3_DCTL_CSFTRST',
@@ -136,7 +151,9 @@ def main():
                    'USB_DWC3_DCTL_RUN_STOP', 'gta4l_usb_dsts_is_hs',
                    'dwc3 done hs=', 'usb_dump_smmu_banks',
                    'usb_dump_smmu_fault(1u)', 'dwc3 evcnt=%08x',
-                   'dwc3 ev0=%08x %08x %08x %08x'):
+                   'dwc3 ev0=%08x %08x %08x %08x', 'GTA4L_USB_STAGE_ENUM',
+                   'usb_gadget_prepare', 'gta4l_usb_gadget_poll',
+                   'enum poll start', 'enum poll done'):
         assert needle in dwc3, needle
     # Only usb_write32 stores; allowlist every call site.
     raw = re.findall(r'\*\(volatile uint32_t \*\)\([^;]+\)\s*=\s*([^;]+);', code)
@@ -149,7 +166,7 @@ def main():
         'USB_QUSB2_PORT_POWERDOWN', 'usb_qusb2_init_seq[i]',
         'USB_QUSB2_PORT_TUNE2', 'USB_QUSB2_PLL_TEST',
         'USB_DWC3_GEVNTADRLO', 'USB_DWC3_GEVNTADRHI', 'USB_DWC3_GEVNTSIZ',
-        'USB_DWC3_GEVNTCOUNT', 'USB_DWC3_DCTL',
+        'USB_DWC3_GEVNTCOUNT', 'USB_DWC3_DCTL', 'usb.dwc3, offset, value',
     )
     assert len(writes) >= 14, writes
     for call in writes:
@@ -195,8 +212,8 @@ def main():
                                 stdout=subprocess.PIPE)
         assert result.stdout.startswith('PASS gta4l usb core')
 
-    print('PASS gta4l U1 USB bring-up: read-only audit stage, PMI-gated PHY init, '
-          'DWC3 HS start, opt-in gta4l-usb and 18-only wiring')
+    print('PASS gta4l U2a USB: read-only audit, PMI-gated PHY, DWC3 HS start, '
+          'EP0 CDC-ACM enumeration (1209:0001), opt-in gta4l-usb and 18-only wiring')
 
 
 if __name__ == '__main__':
