@@ -275,7 +275,8 @@ kernel_args = [
 ]
 
 [payload.adt]
-chip_id = "444"
+# 17.7.11 (21H461) iPad7,1 chip-id; the 18.7.12 profile overrides this with 0x8010 (iPad7,11).
+chip_id = "8011"
 # The live 3 GiB map has no single 3 GiB free run. After the live reserved
 # regions and the Mu-Silicium DDR reservations, the largest contiguous free
 # run is 0x80000000..0x100000000. DarwinBoot offsets the allocation by the
@@ -336,6 +337,8 @@ objects = [
 [os_overrides."ipados-18.7.12-22H390".payload.adt]
 # 22H390 OS volume on the rebuilt userdata; the board-wide value is the 17.7.11 volume.
 root_match_volume_uuid = "C14D385C-1CEA-4BB7-A6CB-67A37F310C92"
+# iPad7,11 (j171ap) chip-id measured from the 22H390 DeviceTree.
+chip_id = "8010"
 
 [os_overrides."ipados-18.7.12-22H390".components]
 include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "AppleKeyStoreState", "RamBlock", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "QcomGeniSpi"]
@@ -383,6 +386,12 @@ archives = [
 [adt.defaults.u32]
 sleep-disabled = 1
 
+# 17.7.11 (21H461) iPad7,1 / j120ap identity for host lockdown pairing; the 18
+# profile overrides board-id to 28 for iPad7,11 / j171ap.
+[adt.chosen.u32]
+board-id = 12
+security-domain = 1
+
 [adt.buttons]
 
 [adt.buttons.string]
@@ -394,3 +403,48 @@ button-names = ["hold", "voldown", "volup"]
 
 [adt.buttons.u32]
 home-button-type = 2
+
+# iPad7,11 (j171ap) pairing identity for iOS 18.7.12.
+[os_overrides."ipados-18.7.12-22H390".adt.chosen.u32]
+board-id = 28
+security-domain = 1
+
+# 22H390 kernel prelink roots: the profile's list plus Apple's native USB device
+# stack (IOUSBDeviceFamily, its AppleUSBCommon dependency and AppleUSBDeviceMux)
+# so a 22H390 IOUSBDeviceController subclass can attach to the system usbmux.
+[os_overrides."ipados-18.7.12-22H390".kernel.prelink]
+roots = [
+  "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib",
+  "com.apple.driver.AppleARMPlatform",
+  "com.apple.driver.AppleARMWatchdogTimer",
+  "com.apple.driver.AppleAudioClockLibs",
+  "com.apple.driver.AppleEffaceableStorage",
+  "com.apple.driver.AppleIISController",
+  "com.apple.driver.AppleM2ScalerCSCDriver",
+  "com.apple.driver.AppleMobileFileIntegrity",
+  "com.apple.driver.ApplePMGR",
+  "com.apple.driver.IODARTFamily",
+  "com.apple.filesystems.apfs",
+  "com.apple.iokit.CoreAnalyticsFamily",
+  "com.apple.iokit.IOAVFamily",
+  "com.apple.iokit.IOAudio2Family",
+  "com.apple.iokit.IOCECFamily",
+  "com.apple.iokit.IOCryptoAcceleratorFamily",
+  "com.apple.iokit.IOGPUFamily",
+  "com.apple.iokit.IOHDCPFamily",
+  "com.apple.iokit.IOMobileGraphicsFamily",
+  "com.apple.iokit.IOReportFamily",
+  "com.apple.iokit.IOSlowAdaptiveClockingFamily",
+  "com.apple.iokit.IOStorageFamily",
+  "com.apple.iokit.IOSurface",
+  "com.apple.kec.Libm",
+  "com.apple.kec.corecrypto",
+  "com.apple.kext.AppleMatch",
+  "com.apple.kext.CoreTrust",
+  "com.apple.security.AppleImage4",
+  "com.apple.security.sandbox",
+  "com.apple.iokit.IOHIDFamily",
+  "com.apple.iokit.IOHIDEventDriver",
+  "com.apple.iokit.IOUSBDeviceFamily",
+  "com.apple.driver.AppleUSBDeviceMux",
+]

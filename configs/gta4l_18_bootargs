@@ -8,6 +8,7 @@ disable-jobs=com.apple.locationd,com.apple.identityservicesd
 sheng-pmgr=2
 offline-key-events=1
 aks=1
+aks-sls=3
 armcpu-timer-intid=19
 sheng-smp=1
 armcpu-self-ipi=1

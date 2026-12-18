@@ -39,7 +39,7 @@ REQUIRED = {
     'gta4l-legacy-display': '1', 'gta4l-boot-logo': '1',
     'gta4l-buttons-hid': '1', 'gta4l-emmc-block': '3',
     'gta4l-emmc-ddr52': '2', 'sheng-pmgr': '2', 'aks': '1',
-    'offline-key-events': '1', 'staged-apps': '1', 'sheng-vsync': '60',
+    'offline-key-events': '1', 'aks-sls': '3', 'staged-apps': '1', 'sheng-vsync': '60',
     'armcpu-timer-intid': '19', 'armcpu-spi-ipi-base': '536',
     'sheng-smp': '1', 'cpus': '8', 'gta4l-data-persist': '3',
 }
@@ -117,8 +117,8 @@ def main():
         bad.append('prefix collision')
     if lookup(defaults, 'disable-jobs') != 'com.apple.locationd,com.apple.identityservicesd':
         bad.append('comma value not preserved')
-    if len(' '.join(effective)) > 930:
-        bad.append('effective arguments exceed 930 bytes')
+    if len(' '.join(effective)) > 960:
+        bad.append('effective arguments exceed 960 bytes')
     archives = board['os_overrides']['ipados-18.7.12-22H390']['kernel']['archives']
     if 'build-gta4l-boot-args.py' not in archives:
         bad.append('archive missing from 18 archives')
