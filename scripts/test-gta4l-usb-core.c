@@ -389,12 +389,13 @@ main(void)
 	assert(gta4l_usb_gadget_start(&g) == 0);
 	assert(g.state == GTA4L_USB_STATE_SETUP);
 	assert(f.devten == 0x00000e0fu);
-	assert(f.dalepena == 0x2fu);
+	assert(f.dalepena == 0x03u);
 	assert((f.dcfg & (0x7fu << 3)) == 0u);
 
 	/* Command sequence: DEPSTARTCFG ep0, 32 x SETTRANSFRESOURCE,
-	 * SETEPCONFIG ep0/ep1/ep2/ep3/ep5, STARTTRANSFER ep0 setup TRB. */
-	assert(f.ncmds == 39u);
+	 * SETEPCONFIG ep0/ep1, STARTTRANSFER ep0 setup TRB. Bulk endpoints
+	 * are configured later at SET_CONFIGURATION. */
+	assert(f.ncmds == 36u);
 	assert(f.cmds[0].ep == 0 && f.cmds[0].cmd == 0x09u);
 	for (i = 0; i < 32u; i++) {
 		assert(f.cmds[1u + i].ep == i);
@@ -407,18 +408,9 @@ main(void)
 	assert(f.cmds[34].ep == 1 && f.cmds[34].cmd == 0x01u);
 	assert(f.cmds[34].p0 == 0x200u);
 	assert(f.cmds[34].p1 == 0x02000500u);
-	assert(f.cmds[35].ep == 2 && f.cmds[35].cmd == 0x01u);
-	assert(f.cmds[35].p0 == 0x1004u); /* bulk OUT, maxpacket 512 */
-	assert(f.cmds[35].p1 == 0x04000300u);
-	assert(f.cmds[36].ep == 3 && f.cmds[36].cmd == 0x01u);
-	assert(f.cmds[36].p0 == 0x21004u); /* bulk IN, fifo 1 */
-	assert(f.cmds[36].p1 == 0x06000300u);
-	assert(f.cmds[37].ep == 5 && f.cmds[37].cmd == 0x01u);
-	assert(f.cmds[37].p0 == 0x40086u); /* intr IN 16, fifo 2 */
-	assert(f.cmds[37].p1 == 0x0a0d0300u);
-	assert(f.cmds[38].ep == 0 && f.cmds[38].cmd == 0x06u);
-	assert(f.cmds[38].p0 == (uint32_t)(trb_phys >> 32));
-	assert(f.cmds[38].p1 == (uint32_t)trb_phys);
+	assert(f.cmds[35].ep == 0 && f.cmds[35].cmd == 0x06u);
+	assert(f.cmds[35].p0 == (uint32_t)(trb_phys >> 32));
+	assert(f.cmds[35].p1 == (uint32_t)trb_phys);
 	assert(trb_size(&g, 0) == 8u);
 	assert(trb_bpl(&g, 0) == (uint32_t)ctrl_phys);
 	assert(trb_bph(&g, 0) == (uint32_t)(ctrl_phys >> 32));
@@ -486,9 +478,23 @@ main(void)
 	assert(len == 18u);
 
 	/* SET_CONFIGURATION 1, then GET_CONFIGURATION returns 1. */
+	len = f.ncmds;
 	host_setup(&f, &g, 0x00, 0x09, 1, 0, 0);
 	assert(g.state == GTA4L_USB_STATE_WAIT_STATUS);
-	/* SET_CONFIGURATION armed the bulk OUT TRB on physical ep2. */
+	/* SET_CONFIGURATION reconfigures ep2/ep3/ep5, enables them in
+	 * DALEPENA and arms the bulk OUT TRB on physical ep2. */
+	assert(f.dalepena == 0x2fu);
+	assert(f.ncmds == len + 4u);
+	assert(f.cmds[len + 0].ep == 2 && f.cmds[len + 0].cmd == 0x01u);
+	assert(f.cmds[len + 0].p0 == 0x1004u); /* bulk OUT, maxpacket 512 */
+	assert(f.cmds[len + 0].p1 == 0x04000700u); /* + XFER_NOT_READY_EN */
+	assert(f.cmds[len + 1].ep == 3 && f.cmds[len + 1].cmd == 0x01u);
+	assert(f.cmds[len + 1].p0 == 0x21004u); /* bulk IN, fifo 1 */
+	assert(f.cmds[len + 1].p1 == 0x06000300u);
+	assert(f.cmds[len + 2].ep == 5 && f.cmds[len + 2].cmd == 0x01u);
+	assert(f.cmds[len + 2].p0 == 0x40086u); /* intr IN 16, fifo 2 */
+	assert(f.cmds[len + 2].p1 == 0x0a0d0300u);
+	assert(f.cmds[len + 3].ep == 2 && f.cmds[len + 3].cmd == 0x06u);
 	assert(g.bulk_armed == 1u);
 	assert(f.last_start_ep == 2u);
 	assert(trb_at_get32(g.data, 1024u + 8u) == 512u);
@@ -609,14 +615,34 @@ main(void)
 	assert(g.state == GTA4L_USB_STATE_WAIT_STATUS);
 	host_status_in(&f, &g, 1u);
 
-	/* USB reset clears configuration/bulk state; SET_CONFIGURATION
-	 * re-arms the bulk OUT TRB. */
+	/* Bulk XFER_NOT_READY events are logged and capped, never acted on. */
+	assert(g.state == GTA4L_USB_STATE_SETUP);
+	poll_event(&f, &g, ep_event(2u, 3u, 0u));
+	assert(g.state == GTA4L_USB_STATE_SETUP);
+	assert(g.bulk_armed == 1u && g.bulk_logs == 1u);
+
+	/* SET_CONFIGURATION 0 disables the bulk endpoints in DALEPENA. */
+	host_setup(&f, &g, 0x00, 0x09, 0, 0, 0);
+	host_status_in(&f, &g, 0u);
+	assert(g.config == 0u && f.dalepena == 0x03u);
+	assert(g.bulk_armed == 0u);
+
+	/* USB reset also clears configuration/bulk state and DALEPENA;
+	 * SET_CONFIGURATION 1 reconfigures and re-arms the bulk OUT TRB. */
+	host_setup(&f, &g, 0x00, 0x09, 1, 0, 0);
+	host_status_in(&f, &g, 0u);
+	assert(f.dalepena == 0x2fu && g.bulk_armed == 1u);
 	poll_event(&f, &g, dev_event(1, 0));
 	assert(g.state == GTA4L_USB_STATE_SETUP);
 	assert(g.config == 0u && g.bulk_armed == 0u && g.line_len == 0u);
+	assert(f.dalepena == 0x03u);
 	host_setup(&f, &g, 0x00, 0x09, 1, 0, 0);
-	assert(g.config == 1u && g.bulk_armed == 1u);
+	assert(g.config == 1u && g.bulk_armed == 1u && f.dalepena == 0x2fu);
 	host_status_in(&f, &g, 0u);
+	/* Bulk RX still works after the reset/reconfigure cycle. */
+	bulk_out_write(&f, &g, "ping\n", 5);
+	assert(g.bulk_in_busy == 1u);
+	bulk_in_read(&f, &g);
 
 	/* Event ring wrap-around: 4 bytes at 4092 then 4 bytes at 0. */
 	f.wpos = GTA4L_USB_EVENT_SIZE - 4u;
