@@ -77,12 +77,14 @@ command line because they cannot be disabled from the defaults. The kernel
 logs the effective defaults once as `GTA4L-BOOTARGS <args>` after the handoff
 audit runs.
 
-The 17 list now carries the U4/EnterRecovery switches (952 bytes; 964 with
-the diagnostic `gta4l-log=1`), `aks-sls=3`, the fairplayd.A2 `disable-jobs`,
-and no dead framebuffer/diagnostic arguments; `gta4l-cpufreq=1` stays in both
-lists. The 18 profile defaults to `gta4l-data-persist=3` (the exact-max
-5.34 GiB store on SM-T505N); the opt-in `gta4l-emmc-trace=SECONDS` diagnostic
-is not in the list and is passed only for a trace boot.
+The 17 list now carries the U4/EnterRecovery switches plus
+`gta4l-chg-persist=1` (972 bytes; 984 with the diagnostic `gta4l-log=1`,
+below the 1,024-byte effective limit), `aks-sls=3`, the fairplayd.A2
+`disable-jobs`, and no dead framebuffer/diagnostic arguments;
+`gta4l-cpufreq=1` stays in both lists. The 18 profile defaults to
+`gta4l-data-persist=3` (the exact-max 5.34 GiB store on SM-T505N); the
+opt-in `gta4l-emmc-trace=SECONDS` diagnostic is not in the list and is
+passed only for a trace boot.
 
 ## Persistence modes
 
@@ -98,8 +100,8 @@ is not in the list and is passed only for a trace boot.
 | Argument | Effect |
 | --- | --- |
 | `gta4l-deadline=SECONDS` | Panic with the compact diagnostic screen after SECONDS. Omit it for normal use |
-| `gta4l-battery=0` | 18.7.12 only: disable the PMI632 QGauge `IOPMPowerSource` service (enabled by default in `Gta4lBattery.c`; `=0` opts out) |
-| `gta4l-chg-persist=1` | 18.7.12 only: Rung B3a PMI632 charging keeper. Pets the armed watchdog (`0x1643` = 1 every 15 s) and recovers a watchdog-disabled charge (`0x1042` 0 to 1) only at stage 7 with USBIN present and JEITA/BAT_OV/OTG faults clear; rate-limited to one recovery per 60 s, max 4 per plug. Default 0 in code, `=1` in `configs/gta4l_18_bootargs`; `=0` restores read-only; `=2` (B3b ICL) is rejected/unapproved |
+| `gta4l-battery=0` | 17.7.11 and 18.7.12: disable the PMI632 QGauge `IOPMPowerSource` service (enabled by default in `Gta4lBattery.c`; `=0` opts out) |
+| `gta4l-chg-persist=1` | 17.7.11 and 18.7.12: Rung B3a PMI632 charging keeper. Pets the armed watchdog (`0x1643` = 1 every 15 s) and recovers a watchdog-disabled charge (`0x1042` 0 to 1) only at stage 7 with USBIN present and JEITA/BAT_OV/OTG faults clear; rate-limited to one recovery per 60 s, max 4 per plug. Default 0 in code, `=1` in `configs/gta4l_18_bootargs` (18) and the 17 board command line; `=0` restores read-only; `=2` (B3b ICL) is rejected/unapproved |
 | `gta4l-touch-panel=N` | Override the touch panel default |
 | `gta4l-emmc-probe=N`, `gta4l-emmc-partobs`, `-partcmp`, `-partread`, `-deblock`, `-breakup`, `-sweep`, `-consume`, `-width`, `-widthhold`, `-widthpub`, `-speed`, `-bulk`, `-live`, `-vread`, `-slow`, `-mb` | Historical eMMC measurement rungs, kept for regression diagnosis; see [storage.md](storage.md) |
 | `gta4l-sdhci-snapshot`, `gta4l-sdhci-audit`, `gta4l-sdhci-host-init` | SDHCI register snapshot, handoff audit and host-init diagnostics |

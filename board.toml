@@ -42,6 +42,8 @@ archives = [
   "build-gta4l-himax-touch.py",
   "build-gta4l-novatek.py",
   "build-gta4l-boot-splash.py",
+  # PMI632 QGauge battery/charging service (17-context bsd_init hook).
+  "build-gta4l-battery.py",
   # U4 native Apple USB + EnterRecovery reset path (allocated 21H461 ABI).
   "build-gta4l-reset.py",
   "build-gta4l-usb.py",
@@ -301,6 +303,9 @@ kernel_args = [
     "gta4l-backlight=1",
     "gta4l-buttons-hid=1",
     "gta4l-panel-power=1",
+    # PMI632 QGauge battery service defaults on in Gta4lBattery.c; the 17
+    # explicit list carries the B3a charger watchdog keeper switch.
+    "gta4l-chg-persist=1",
     # U4 native Apple USB + EnterRecovery (21H461 ABI fixture).
     # gta4l-log=1 stays a per-payload diagnostic switch (log-window gate).
     "gta4l-usb=31",

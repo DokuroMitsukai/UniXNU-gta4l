@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BOARD = ROOT / 'board.toml'
 DEFAULTS = ROOT / 'configs' / 'gta4l_18_bootargs'
 DEFCONFIG = ROOT / 'configs' / 'gta4l_18_defconfig'
+DEFCONFIG17 = ROOT / 'configs' / 'gta4l_defconfig'
 HEADER = ROOT / 'package' / 'Gta4lBattery.h'
 CORE = ROOT / 'package' / 'Gta4lBatteryCore.c'
 MAIN = ROOT / 'package' / 'Gta4lBattery.c'
@@ -27,8 +28,10 @@ BUILD = ROOT / 'scripts' / 'build-gta4l-battery.py'
 TEST_C = ROOT / 'scripts' / 'test-gta4l-battery-core.c'
 TEST_SERVICE = ROOT / 'scripts' / 'test-gta4l-battery-service.cpp'
 PATCH = ROOT / 'patches' / 'xnu' / 'gta4l-battery.patch'
+PATCH17 = ROOT / 'patches' / 'xnu-10063' / 'gta4l-battery.patch'
 SERIES = [ROOT / 'patches' / 'xnu' / 'series-18',
           ROOT / 'patches' / 'xnu' / 'series-18-core']
+SERIES17 = [ROOT / 'patches' / 'xnu' / 'series']
 
 
 SERVICE_STUB = r"""
@@ -233,8 +236,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--require', action='store_true')
     args = parser.parse_args()
-    paths = [BOARD, DEFAULTS, DEFCONFIG, HEADER, CORE, MAIN, SERVICE,
-             BUILD, TEST_C, TEST_SERVICE, PATCH, *SERIES]
+    paths = [BOARD, DEFAULTS, DEFCONFIG, DEFCONFIG17, HEADER, CORE, MAIN,
+             SERVICE, BUILD, TEST_C, TEST_SERVICE, PATCH, PATCH17, *SERIES,
+             *SERIES17]
     for path in paths:
         if not path.is_file():
             if args.require:
@@ -317,19 +321,48 @@ def main():
     board = tomllib.loads(BOARD.read_text())
     archives18 = board['os_overrides']['ipados-18.7.12-22H390']['kernel']['archives']
     assert 'build-gta4l-battery.py' in archives18
-    assert 'build-gta4l-battery.py' not in board['kernel']['archives']
+    assert 'build-gta4l-battery.py' in board['kernel']['archives']
     defconfig = DEFCONFIG.read_text()
     assert 'build/gta4l-battery/libGta4lBattery.a' in defconfig
-    assert 'libGta4lBattery.a' not in (ROOT / 'configs' / 'gta4l_defconfig').read_text()
+    assert 'build/gta4l-battery/libGta4lBattery.a' in DEFCONFIG17.read_text()
     defaults = [line.split('#', 1)[0].strip()
                 for line in DEFAULTS.read_text().splitlines()]
     assert 'gta4l-chg-persist=1' in defaults
     assert 'gta4l-battery=0' not in defaults
+    cmd17 = board['payload']['kernel_args']
+    assert 'gta4l-chg-persist=1' in cmd17
+    assert 'gta4l-battery=0' not in cmd17
+    line17 = ' '.join(cmd17)
+    assert len(line17) <= 1000, f'17 command line {len(line17)} B exceeds 1000'
+    diagnostic17 = ' '.join(cmd17 + ['gta4l-log=1'])
+    assert len(diagnostic17) < 1024, f'17 diagnostic line {len(diagnostic17)} B exceeds 1024'
     for series in SERIES:
         assert 'gta4l-battery.patch' in series.read_text(), series.name
+    for series in SERIES17:
+        lines = [line for line in series.read_text().splitlines()
+                 if line.strip() and not line.startswith('#')]
+        assert 'device:patches/xnu-10063/gta4l-battery.patch' in lines, series.name
+        assert 'device:patches/xnu-10063/gta4l-reset.patch' in lines, series.name
+        assert 'device:patches/xnu-10063/gta4l-usb.patch' in lines, series.name
+        assert (lines.index('device:patches/xnu-10063/gta4l-battery.patch') <
+                lines.index('device:patches/xnu-10063/gta4l-reset.patch') <
+                lines.index('device:patches/xnu-10063/gta4l-usb.patch')), series.name
     patch = PATCH.read_text()
     assert 'gta4l_battery_start();' in patch
-    assert 'gta4l-battery.patch' not in (ROOT / 'patches/xnu/series').read_text()
+    assert 'gta4l_boot_args_log();' in patch
+    patch17 = PATCH17.read_text()
+    for needle in ('--- a/bsd/kern/bsd_init.c', '+++ b/bsd/kern/bsd_init.c',
+                   '@@ -815,6 +815,10 @@',
+                   'extern void gta4l_handoff_audit_run(void);',
+                   'gta4l_handoff_audit_run();',
+                   'extern void gta4l_battery_start(void);',
+                   'gta4l_battery_start();'):
+        assert needle in patch17, needle
+    assert 'gta4l_boot_args_log();' not in patch17
+    reset17 = (ROOT / 'patches' / 'xnu-10063' / 'gta4l-reset.patch').read_text()
+    usb17 = (ROOT / 'patches' / 'xnu-10063' / 'gta4l-usb.patch').read_text()
+    assert '@@ -819,6 +819,10 @@' in reset17 and 'gta4l_battery_start();' in reset17
+    assert '@@ -823,6 +823,10 @@' in usb17 and 'gta4l_reset_start();' in usb17
     assert not (ROOT / 'package' / 'Gta4lBatteryProbe.c').exists()
 
     compiler = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
@@ -371,7 +404,7 @@ def main():
                                  stdout=subprocess.PIPE)
         assert sresult.stdout.startswith('PASS gta4l battery service host')
     print('PASS gta4l battery service: read-only SPMI, QGauge model, '
-          'IOPMPowerSource publication, defaults and 18-only wiring')
+          'IOPMPowerSource publication, defaults and 17/18 wiring')
 
 
 if __name__ == '__main__':

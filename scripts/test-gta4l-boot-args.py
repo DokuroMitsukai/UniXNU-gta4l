@@ -162,6 +162,9 @@ def main():
     cmd17 = board['payload']['kernel_args']
     if len(' '.join(cmd17)) > 1000:
         bad.append('17 command line exceeds 1000 bytes')
+    diagnostic17 = ' '.join(cmd17 + ['gta4l-log=1'])
+    if len(diagnostic17) >= 1024:
+        bad.append(f'17 diagnostic arguments {len(diagnostic17)} B exceed 1024')
     keys17 = [arg.partition('=')[0] for arg in cmd17]
     if len(set(keys17)) != len(keys17):
         bad.append('duplicate 17 command-line keys')
@@ -172,6 +175,7 @@ def main():
         'gta4l-data-persist': '3', 'gta4l-usb': '31',
         'gta4l-usb-stack': '1', 'gta4l-usb-delay': '150',
         'gta4l-usb-return': '600', 'gta4l-r1': '1',
+        'gta4l-chg-persist': '1',
         'gta4l-touch': '1', 'gta4l-touch-hid': '1', 'dk': '0',
         'offline-legacy-gop': '1', 'sheng-vsync': '60',
     }.items():
@@ -209,7 +213,8 @@ def main():
         raise SystemExit('boot-args gate failed: ' + '; '.join(bad))
     print(f'PASS gta4l 18/17 boot args: 18 cmdline {len(cmdline)} args '
           f'{len(" ".join(cmdline))} B, defaults {len(defaults)} args '
-          f'{len(" ".join(defaults))} B')
+          f'{len(" ".join(defaults))} B; 17 cmdline {len(cmd17)} args '
+          f'{len(" ".join(cmd17))} B, diagnostic {len(diagnostic17)} B')
 
 
 if __name__ == '__main__':

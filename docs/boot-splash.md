@@ -21,8 +21,7 @@ already 3) and `offline-legacy-register=1` (the display probe runs through
 `gta4l-legacy-display=1` plus `offline-mobile-graphics-load=1`), keeping the
 full diagnostic effective line at 1,008 bytes (1,009 with NUL), so trailing
 defaults such as `gta4l-buttons-hid=1` and `gta4l-chg-persist=1` are never
-truncated. The
-21H461 (`17.7.11`) profile remains opt-in: its default payload args are
+truncated. The 21H461 (`17.7.11`) profile remains opt-in: its default payload args are
 unchanged and it still needs the companion GopFramebuffer startup-swap pin
 for a full splash handoff.
 

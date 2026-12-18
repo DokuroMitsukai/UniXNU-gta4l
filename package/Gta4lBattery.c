@@ -392,8 +392,10 @@ batt_log_u8(void)
 
 	kprintf("GTA4L-BATT u8 wd=%02x/%02x st2=%02x st7=%02x en=%02x "
 	    "usbin=%02x apsd=%02x/%02x aicl=%02x icl=%02x tc=%02x/%02x\n",
-	    wd_cfg, bite_cfg, st2, st7, en_cmd, usbin, apsd, apsd_res,
-	    aicl, icl, tc_cfg, tc_misc);
+	    (unsigned)wd_cfg, (unsigned)bite_cfg, (unsigned)st2,
+	    (unsigned)st7, (unsigned)en_cmd, (unsigned)usbin,
+	    (unsigned)apsd, (unsigned)apsd_res, (unsigned)aicl,
+	    (unsigned)icl, (unsigned)tc_cfg, (unsigned)tc_misc);
 }
 
 static int

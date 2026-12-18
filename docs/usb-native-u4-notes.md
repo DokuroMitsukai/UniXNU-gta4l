@@ -167,10 +167,13 @@ the 17-context `patches/xnu-10063/gta4l-{reset,usb}.patch`, and the 17
 command line (952 B; 964 B with the diagnostic `gta4l-log=1`) carries
 `aks-sls=3`, the fairplayd.A2 `disable-jobs`, and the U4/EnterRecovery
 switches. The 17 kernel keeps explicit arguments only (no compiled defaults
-or boot splash); `gta4l-cpufreq=1` is retained. Built outputs: 17 kernel
+or boot splash); `gta4l-cpufreq=1` is retained. Initial pre-battery build outputs: 17 kernel
 `2e3f55a5…` (pass 1 = pass 2 = pass 3), payload kernel `75571075…`, payload
 `ad47d3f1…`, BOOT `f9610497…` (85,696,512 B, baseline firmware `c98c92b1…`
-kept); not flashed or booted.
+kept). After the static battery/B3a backport (`gta4l-chg-persist=1`, 972 B;
+984 B with `gta4l-log=1`), the 17 build was repeated with two identical
+kernel passes: kernel `85603d95…`, payload kernel `6776b1a0…`, payload
+`8efdefc1…`, BOOT `e0d2e852…` (85,696,512 B); not flashed or booted.
 
 ## Hardware verification
 
