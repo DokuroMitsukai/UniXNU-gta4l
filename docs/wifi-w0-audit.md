@@ -1,9 +1,9 @@
-# gta4l WCN3990 Wi-Fi W0 audit (partial, host-only)
+# gta4l WCN3990 Wi-Fi W0 audit
 
-Status: W0 host inventory and protocol core are implemented and host-tested;
-the read-only device pass and the SM-T500 delta remain pending. The tablet was
-not available. No device, boot image, firmware, partition or build configuration
-was modified.
+Status: W0 host inventory, protocol core and the SM-T505N read-only device
+inventory are complete; the SM-T500 delta and runtime 22H390 ABI checks remain
+pending. The tablet was left in TWRP. No device, boot image, firmware, partition
+or build configuration was modified; no flash, write or reboot was performed.
 
 Sources: the SM-T505N `NON-HLOS` firmware extract, the pinned local read-only
 partition dumps, the 22H390 `com.apple.wifid.plist`, the 22H390 dyld shared
@@ -17,9 +17,8 @@ home paths, MAC addresses, SSIDs or credentials are recorded here.
 The extracted `NON-HLOS` image contains 245 files. The WLAN-relevant entries
 are `wlanmdsp.mbn`, 37 `bdwlan*` files (all 26,328 bytes; 32 distinct hashes
 because several names share content; note the count includes the stem
-`bdwlan.bin`) and `modemuw.jsn`. There is no `modem.mdt` or `modem.b*` in this
-extract; those are expected in the `modem` partition and remain `[U]` until a
-read-only device dump.
+`bdwlan.bin`) and `modemuw.jsn`. This extract has no `modem.mdt` or `modem.b*`;
+the device read-only pass found those in the `modem` partition (section 2.2).
 
 Pinned in `package/Gta4lWifiCore.h`:
 
@@ -57,10 +56,125 @@ Read-only local SM-T505N dumps were hashed and left untouched:
 
 `persist` is ext4. Its top-level directories (`coresight`, `sensors`, `data`,
 `time`, `secnvm`, `iar_db`, `display`, `vpp`, `hvdcp_opti`, `rfs`,
-`hlos_rfs`) contain no Wi-Fi, BDF or modem files at the top level. A recursive
-inventory is still part of the device read-only pass if needed.
+`hlos_rfs`) and the full 331-entry recursive walk (section 2.4) contain no
+Wi-Fi, BDF or modem files.
 
-## 2. Firmware source and packing evidence
+## 2. SM-T505N read-only device inventory (TWRP)
+
+Read-only access used TWRP `adb shell` against `/dev/block/by-name/...` and
+the TWRP-mounted `apnhlos` vfat view. Only directory listings, `dd` reads of
+partition data, `sha256sum` and host-side `mtools`/`debugfs`/LP parsing were
+used. The tablet stayed in TWRP.
+
+| Partition / image | GPT | Format | Bytes | SHA-256 |
+| --- | --- | --- | ---: | --- |
+| `apnhlos` | `p42` | FAT16 | 100,663,296 | `272af3e4c24bfe100c43ba2c1038e604147ab3df71ae78de8e8ecd37cece1314` |
+| `modem` | `p36` | FAT16 | 189,661,184 | `26c5c0f7e278a8ebeb6ed3109058459280b14ae05b6498179563cc346a722898` |
+| `super` | `p73` | Android LP metadata | 5,754,585,088 | `39ed121f81aa0f69b809b3d658d2a98cbb429d2842bf32372dfc6ff6bf673ce6` |
+| `persist` | `p37` | ext4 | 33,554,432 | `8a79aa3f1b9b2441fd4dcb1b424da79866a30a9332163d76e9371ae2e14b20bb` |
+
+The device `fsg`, `fsc`, `modemst1` and `modemst2` hashes equal the local dump
+hashes in section 1.1.
+
+### 2.1 `apnhlos` (p42)
+
+FAT16 contains `/image` (245 files) and `/verinfo` (two directory entries,
+both shown as `ver_info.txt` by TWRP, 1,060 and 1,064 B). All 245 `/image`
+hashes match the SM-T505N `NON-HLOS` extract byte for byte. The WLAN firmware
+is under `/image`: all 37 `bdwlan*` variants, `wlanmdsp.mbn` (3,834,560 B) and
+`modemuw.jsn` (713 B). The 37 `bdwlan*` hashes also match the core pin table.
+There is no `modem.mdt` or `modem.b*` here.
+
+### 2.2 `modem` (p36)
+
+FAT16 `/image` holds `modem.mdt`, 27 `modem.b*` segments, `modemr.jsn` and
+`qdsp6m.qdb` (30 files), plus the `modem_pr/mcfg` configuration tree (8 small
+files); it has no WLAN or `bdwlan` files. `modemr.jsn` names `root_pd` with providers
+`tms/servreg` and `gps/gps_service`; `modemuw.jsn` in `apnhlos` names
+`wlan_pd`. The MPSS firmware segment hashes are:
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `modem.mdt` | 9100 | `b757752d74b2e4ec01e3c9044b26b69706b1814fe114b08ba365f7c508bfde00` |
+| `modem.b00` | 1044 | `ebb476fa43d4a59653ae6d70d83ac9cdfb184ea9025cd4c1eab11ad4f507d3a5` |
+| `modem.b01` | 8056 | `f8f900dd22841565ebe9af03d007eb88d91a5c62d218f613953fd6dbea8fad97` |
+| `modem.b02` | 10544 | `f25fd3ec6935abd20d61de998332ae12df488cbc4fd600772695d1d92875e472` |
+| `modem.b03` | 8456 | `6a413640a01b2bffcd53336424cc9cf7069aad982412a6a667b02b5c2574def1` |
+| `modem.b04` | 302860 | `2c8d7ad2d0c38c284460e70c0bdeb11df451a42f87843e96d0fc26810057ed72` |
+| `modem.b05` | 72120 | `a15819bb3109c785b8f014c193ad15c91074ea207bc5032e45903d69a1a9da8e` |
+| `modem.b06` | 4108 | `91066980bddf616fc71b14316bda9e820308daa289755f3b979e354b8d7acd03` |
+| `modem.b07` | 37012 | `7d8e93ed9dc2a2d58e0cb81d44dc88c2932261627808de34d461e3a9b2647ebe` |
+| `modem.b08` | 323668 | `836129840089610f98c11f08c69ac7326c4cfbbe5061fe40919bad4d561d3b93` |
+| `modem.b09` | 1603956 | `59109fc3a48fe6ca4dbb7b0b14d371438879d6c6b38d19d6968ae0f318f480fd` |
+| `modem.b10` | 655360 | `c220ce05dd36be11dfbc027094875dc434fa8d322113ea1ce2bd83584e226b9d` |
+| `modem.b11` | 1344 | `03606489c50d80f6027190f288f168970012ebc41fedffdea50cd7bb4fee5427` |
+| `modem.b12` | 1916752 | `c9b60664934754b59c46f57d98adbf51776757b86274670e94764a88e6e89334` |
+| `modem.b14` | 284 | `287f90f8a37b61c01c15f4440ab7b9470191769e5fb921fcb37a2eed95848bc7` |
+| `modem.b15` | 639424 | `7df87553c368735bd3b7a1964426fabaabc5ab8892b963335be99282b9c8bf0f` |
+| `modem.b16` | 397584 | `1eb8ecd1a7a73f72187d84b24416012087b821072c42f529d684b44622b87766` |
+| `modem.b17` | 2932665 | `e1289fd6b224b1da70b8a289a8b9381ebc4dc48909e134edb4bb31382468b4cc` |
+| `modem.b18` | 2951468 | `4d85bccfe0934597160d62bc8698e997c6dedf7f1de22f9ae8c4e7d23bdef295` |
+| `modem.b21` | 82688 | `3c206591550fc17cbb561071fcb8fe13dbd5b198edf6a286b328c9660eed0d34` |
+| `modem.b22` | 28991552 | `c16ec3c8ae10f8b1fe29de6283e7103c1367925969da799395d96a0294351ad0` |
+| `modem.b23` | 10653632 | `dc2fa93916d1080a90fdcd9561a933a6df8b16f56326283c9730f19dc81c7119` |
+| `modem.b24` | 568751 | `5f74a0c8411641788dff157d97aee88188038a95e5ea7362f35bb6320a085629` |
+| `modem.b25` | 45 | `c7438e584f36ef4acd33e1806373ebee5cf123a0785dafb5ef466aa384445169` |
+| `modem.b26` | 472392 | `ed19d9dcf918afe93588ad8e017e9d9221df6531a6d90de5bc6c3e0edc5838b7` |
+| `modem.b27` | 72932 | `4825afabe564f95f72755b75774ee3ecf9fec45ad552a4a1340df5efda735407` |
+| `modem.b28` | 4984 | `1fa22fbce7045cdd6716fe596f768eadd2b239f20112ffb601c477edefd37874` |
+| `modem.b29` | 176 | `235f8c7fbac89aa44a4472b333880c7c8d791f800731f8ab2c019cad8e432575` |
+| `modemr.jsn` | 562 | `d9fb1cfc1804923699b971d0e04d858103ec71ff528d9fd151e4725e0f354eb7` |
+| `qdsp6m.qdb` | 5207192 | `6bc00d5eafea430215d51810a8e8efbb892d8fde2c94990f330bd5e3fa3ced5e` |
+
+### 2.3 `super` (p73) and `vendor`
+
+The linear-layout metadata has geometry magic `0x616c4467`, header magic
+`0x414c5030`, 65,536-byte metadata slots (2 slots), 4,096-byte logical blocks
+and four logical partitions with 512-byte sectors:
+
+| Logical partition | Start sector | Sectors | Bytes |
+| --- | ---: | ---: | ---: |
+| `system` | 2048 | 6,974,552 | 3,570,970,624 |
+| `vendor` | 7,163,904 | 1,507,976 | 772,083,712 |
+| `product` | 8,755,200 | 2,094,096 | 1,072,177,152 |
+| `odm` | 11,016,192 | 8,496 | 4,349,952 |
+
+The `vendor` ext4 image has SHA-256
+`130cd4ab02424297ebcf1bad16f1477bf09a53c3ddd07a650d26e8c511466607`.
+Its `/firmware` tree contains a second copy of the WLAN firmware and config;
+`/firmware-modem`, `/firmware_mnt` and `/bt_firmware` are empty:
+
+| Path in `vendor` | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `/firmware/wlanmdsp.mbn` | 3,831,852 | `0dcc81e896960c316fd4e2181f80eef92aafb35ac36b88b48df58ddcd0a0725f` | differs from `apnhlos`/extract `wlanmdsp.mbn`; not yet pinned or selected |
+| `/firmware/wlan/qca_cld/bdwlan.bin` | 26,328 | `2cd01a6d5972049868fc89ce5032bb5c1cfeec2c6cea1cecc282e387c71b1a66` | differs from `apnhlos` `bdwlan.bin`; not yet pinned or selected |
+| `/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini` | 13,337 | `fc4c11cea35fb4e437d4ac774166d83079f7014bc96c5b3daac67d13f970f549` | stock WLAN ini; not copied into the repository |
+| `/firmware/wlan/qca_cld/regdb.bin` | 19,348 | `964c361efc96db7b251d3f6355f5a933d969e71dd7a7565a685fbbfdafb8f83f` | regulatory database |
+| `/firmware/wlan/qca_cld/grippower.info` | 415 | `5bac7d86b09db4801fa829870de7b0548112e5be16023a7aa41cfe9ab648054c` | grip power table |
+
+Two vendor symlinks resolve outside `vendor`:
+`/firmware/wlanmdsp.otaupdate` -> `/data/vendor/firmware/wlanmdsp.mbn` and
+`/firmware/wlan/qca_cld/wlan_mac.bin` -> `/mnt/vendor/persist/wlan_mac.bin`
+(the target was absent from the current `persist` contents). The two different
+`wlanmdsp.mbn`/`bdwlan.bin` copies make runtime selection a W2/W3 check; the
+initial W3 candidate remains the `apnhlos` set already pinned against the
+`NON-HLOS` extract.
+
+### 2.4 `persist` (p37) and stock service evidence
+
+`persist` is ext4 and matches the earlier local dump hash. A host `debugfs`
+walk of all 331 entries in the matching local dump found no path containing
+`wifi`, `wlan`, `bdf`, `modem`, `jsn` or `calib`; no contents are recorded.
+
+Stock `vendor` includes `/bin/pd-mapper` (25,320 B), `/bin/tftp_server`
+(110,384 B) and `/bin/rmt_storage` (46,840 B). Its init files declare
+`vendor.rmt_storage` and `vendor.tftp_server`, and the vendor image contains
+`service vendor.pd_mapper /vendor/bin/pd-mapper`. `pd-mapper`,
+`tftp_server` and `rmt_storage` are therefore part of the stock Android MPSS
+support set; W3 should plan to provide equivalent servreg/PD mapping and
+TFTP/rmtfs services unless W2 logs prove MPSS does not wait for them.
+
+## 3. Firmware source and packing evidence
 
 The pmaports `device-samsung-gta4l/gta4l-firmware-import` script reads the FAT
 `apnhlos` and `modem` partitions through mtools without mounting them, and
@@ -68,10 +182,11 @@ copies `wlanmdsp`, `bdwlan` and `modem*.jsn` files. The
 `firmware-samsung-gta4l` `radio` package installs `modem*.jsn` and
 `wlanmdsp.mbn` under `/lib/firmware/qcom/sm6115/Samsung/gta4l/`. This matches
 the W0 extraction and supports a read-only FAT/GPT reader for the kernel path.
-It does not yet establish which of `apnhlos`, `modem` or `super/vendor` holds
-each file on the actual SM-T505N and SM-T500 units `[U]`.
+Section 2 establishes the SM-T505N layout (`apnhlos` WLAN firmware, `modem`
+MPSS firmware, `super/vendor` duplicate WLAN files); the SM-T500 delta remains
+`[U]`.
 
-## 3. 22H390 `wifid` and `IO80211` ABI evidence
+## 4. 22H390 `wifid` and `IO80211` ABI evidence
 
 `com.apple.wifid.plist` has `Program=/usr/sbin/wifid`, `RunAtLoad=1`,
 `KeepAlive=1`, `Disabled=0`, `POSIXSpawnType=Interactive`, and
@@ -89,7 +204,7 @@ cache found:
   `assoc_result`/`link_event` checks are not yet confirmed in 22H390 `[U]`;
   they need a `wifid`/ioctl trace on the device before W5.
 
-## 4. Power/protocol corrections from W0
+## 5. Power/protocol corrections from W0
 
 - **RPM XO proxy:** mainline SM6115 maps `RPM_SMD_XO_CLK_SRC` to `bi_tcxo`,
   which is `QCOM_SMD_RPM_MISC_CLK` (`0x306b6c63`), id `0`, key
@@ -111,7 +226,7 @@ cache found:
   strings have a 1-byte length prefix for the WCN3990 sizes. This matches the
   Linux `qmi_wlfw_v01` element tables and `qmi_encdec.c` encoding.
 
-## 5. Implemented host core and pending W0 items
+## 6. Implemented host core and pending W0 items
 
 `package/Gta4lWifiCore.{h,c}` is a pure-C, no-allocation, no-kernel-header
 model of SMEM v12 restricted partition/item parsing, SMP2P inbound parsing,
@@ -123,17 +238,17 @@ byte-exact wire tests, malformed-input checks and a deterministic fuzz sweep.
 manifest against this audit. `scripts/inventory-gta4l-wifi-firmware.py` is the
 read-only host inventory helper for later SM-T500 or device dumps.
 
-Pending W0 completion items (all need the tablet or a larger local dump):
+Pending W0 completion items:
 
-1. Read-only `modem`, `apnhlos`, `super/vendor` and recursive `persist`
-   inventory on SM-T505N and SM-T500; pin `modem.mdt`/`modem.b*`, the selected
-   `bdwlan*` variant and any SM-T500 delta.
-2. Confirm whether the SM-T505N/SM-T500 MPSS path needs `pd-mapper`/servreg
-   in addition to `rmtfs` + `tqftpserv`.
-3. Runtime 22H390 `IO80211` struct sizes (`assoc_request`, `assoc_result`,
+1. SM-T500 (`gta4lwifi`) delta: no SM-T500 device or dump was available; its
+   `apnhlos`/`modem`/`super`/`persist` pins and any BDF difference remain `[U]`.
+2. Runtime 22H390 `IO80211` struct sizes (`assoc_request`, `assoc_result`,
    `link_event`) and `wifid` launch evidence with a `/arm-io/wlan` node.
-4. W1 read-only SMEM/SMMU/TZ-PAS probe output on hardware; no writes or
-   flashes were performed here.
+3. Confirm the selected `bdwlan*` variant and whether the runtime path uses
+   the `apnhlos` firmware set or the different `vendor` `wlanmdsp.mbn`/
+   `bdwlan.bin` copies (W2/W3 logs).
+4. W1 read-only SMEM/SMMU/TZ-PAS probe output on hardware; no probe image was
+   flashed, no reboot was issued and no device write was performed.
 
 ## Appendix: `bdwlan*` hashes in the SM-T505N extract
 

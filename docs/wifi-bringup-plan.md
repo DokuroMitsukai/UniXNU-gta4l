@@ -165,7 +165,7 @@ Still to add for W1+:
 - `package/Gta4lWifiNet.cpp`: `IO80211Controller` / `IONetworkController` / Apple80211 / `en0` / BPF adapter (`22H390` ABI).
 
 ### Stage W0 — Read-Only Firmware, Partition & `22H390` ABI Inventory (Host + 1 TWRP RO Pass)
-- **Status:** Host portion partially complete and recorded in [wifi-w0-audit.md](wifi-w0-audit.md): SM-T505N `NON-HLOS` pins, `modemuw.jsn`, partition dump hashes, `wifid` plist, partial 22H390 `IO80211` evidence, RPM XO correction, and host-tested `Gta4lWifiCore`. Device-only partition inventory and exact 22H390 struct sizes remain pending.
+- **Status:** Host portion and the SM-T505N read-only TWRP pass are complete and recorded in [wifi-w0-audit.md](wifi-w0-audit.md): SM-T505N `NON-HLOS` pins, exact `apnhlos`/`modem`/`super`/`persist` hashes and file inventories (including `modem.mdt`/`modem.b*`, MPSS `modemr.jsn`, the duplicate but differing `vendor` WLAN files, empty `persist` WLAN search, and stock `pd-mapper`/`tftp_server`/`rmt_storage` services), `modemuw.jsn`, partition dump hashes, `wifid` plist, partial 22H390 `IO80211` evidence, RPM XO correction, and host-tested `Gta4lWifiCore`. The SM-T500 delta and exact 22H390 struct sizes remain pending; no flash, write or reboot was performed.
 - **Actions:**
   1. Read-only inspect `modem` (`p36`), `apnhlos` (`p42`), `persist` (`p37`), and `super/vendor` (`p73`) on `SM-T505N` (and `SM-T500` if available) to catalog exact paths, formats (FAT16/FAT32 vs ext4), and SHA-256 hashes of `modem.mdt`, `modem.b*`, and `bdwlan*` / `board-2.bin`.
   2. Check whether Samsung's SM6115 modem/vendor carries `modemuw.jsn` / `wlan_pd` service-registry JSON files or TFTP read files (`archlinux-on-gta4l` enables `rmtfs` + `tqftpserv`, not `pd-mapper` — verify which QMI services MPSS actually requests on SM6115 before writing `pd-mapper` or `tftp`).
@@ -224,9 +224,9 @@ Still to add for W1+:
 
 ## 8. Unresolved Questions (`[U]`) to Close in W0–W2
 
-1. Exact filenames/formats of `modem.mdt`/`modem.b*` and `bdwlan*` inside stock `SM-T505N` and `SM-T500` partitions (`modem`, `apnhlos`, `super/vendor`), and whether `SM-T500` (Wi-Fi-only SKU) differs in BDF selection or `modem` contents.
+1. SM-T500 (`gta4lwifi`) delta: `SM-T505N` is resolved (`apnhlos` holds `bdwlan*`/`wlanmdsp.mbn`/`modemuw.jsn`; `modem` holds `modem.mdt`/`modem.b*`/`modemr.jsn`; `vendor` carries a different `wlanmdsp.mbn`/`bdwlan.bin` copy), while whether `SM-T500` differs in BDF selection or firmware remains `[U]`.
 2. Whether Samsung's SM6115 TrustZone accepts `pas_init_image(4)` and `hyp_assign` from XNU EL1 without extra SHMBridge setup (recall Clang/DXE `ShmBridgeDxeLA` in Mu-Silicium `[S]`).
-3. Whether SM6115 MPSS requires `pd-mapper` and/or `tqftpserv` alongside `rmtfs` to reach WLFW mission mode.
+3. Whether SM6115 MPSS requires `pd-mapper` and/or `tqftpserv` alongside `rmtfs` to reach WLFW mission mode; stock `vendor` ships all three services (`pd-mapper`, `tftp_server`, `rmt_storage`), so runtime W2/W3 logs must confirm which ones MPSS waits on.
 4. Whether XBL/ABL leaves any of `L8`/`L16`/`L17`/`L23` already enabled/configured at XNU entry, and exact `uv`/`ma` vote tolerances accepted by RPM.
 5. Exact `22H390` `IO80211.framework` ioctl struct sizes (`assoc_request`, `scan_result`) and `com.apple.wifid.plist` launch/matching keys.
 6. Final `BOOT` image and `owned_memory_size` budget once `com.apple.iokit.IONetworkingFamily` and the Wi-Fi module are prelinked alongside USB/display/touch.
