@@ -165,8 +165,13 @@ Implemented in W1 (host-verified, 18-only diagnostic):
 - `package/Gta4lWifiMpss.c` (`scripts/build-gta4l-wifi.py`, `libGta4lWifi.a`, `gta4l-wifi-probe.patch`, `gta4l-wifi=1`) maps SMEM `0x46000000+0x200000` and apps SMMU `0x0c600000+0x80000`, parses only the global and APPS-MODEM partitions, logs SMP2P item 435 and GLINK items 478..480, scans SMMU registers, and queries TZ availability/PAS support. It performs zero MMIO stores, no RPM/SMMU writes, no MPSS load and no reset, and is default-off (absent from the 18 command line/defaults and the 17 profile).
 - `scripts/test-gta4l-wifi.py` covers the new core helpers and static read-only/18-only wiring; `scripts/test-gta4l-{apps,pairing,reset,usb}.py` accept the W1 patch after the USB patch in both 18 series.
 
-Still to add for W2+:
-- `package/Gta4lWifiMpss.c`: read-only FAT/GPT firmware reader (`modem`/`apnhlos`/`fsg`/`modemst*`), TZ PAS init/auth calls, RPM-GLINK, `qsmmu-v500` stage-1 context bank setup, WCN3990 CE/HTC/WMI/HTT worker (`nw_wifi_*`).
+Implemented in W2 (host-verified, 18-only diagnostic):
+- `package/Gta4lWifiCore.{h,c}` adds GPT/FAT16+FAT32 read-only parsing, MDT ELF32 parsing and segment placement, RPM-GLINK TOC/GLINK/response handling, SMEM uncached allocation, SMP2P outbound item 428, PAS SMCCC encoders, double-buffer SHA-256-pinned modem segment loading and all 28 SM-T505N modem pins.
+- `package/Gta4lEmmcBlock.cpp` exports a read-only `gta4l_emmc_wifi_ready()` / `gta4l_emmc_wifi_read(firstSector, sectors, dst)` firmware reader used only by the W2 path; no write export exists.
+- `package/Gta4lWifiMpss.c` (`gta4l-wifi=2`) maps SMEM and the 105 MiB `0x4ab00000..0x51400000` modem window, issues RPM-GLINK XO/CX/LDOA votes, initializes SMP2P outbound item 428, loads all 29 ELF segments (25 file-backed verified against pinned SHA-256, 4 BSS-only zeroed), cleans the D-cache and calls TZ PAS `init_image(4)`, `mem_setup(4, 0x4ab00000, 0x6900000)` and `auth_and_reset(4)`, then polls SMP2P inbound item 435 for MPSS ready.
+
+Still to add for W3+:
+- `package/Gta4lWifiMpss.c`: MLINK/QRTR/QMI transport with `rmtfs` RAM buffer, WLFW handshake, `qsmmu-v500` stage-1 context bank setup, WCN3990 CE/HTC/WMI/HTT worker (`nw_wifi_*`).
 - `package/Gta4lWifiNet.cpp`: `IO80211Controller` / `IONetworkController` / Apple80211 / `en0` / BPF adapter (`22H390` ABI).
 
 ### Stage W0 — Read-Only Firmware, Partition & `22H390` ABI Inventory (Host + 1 TWRP RO Pass)
@@ -190,10 +195,17 @@ Still to add for W2+:
 - **Exit criterion:** SMEM `$TOC` is valid with a clean cold APPS<->MODEM state and free SMMU SMR/CB slots are identified. Before W2 `pas_auth_and_reset(4)`, resolve why `PAS_IS_SUPPORTED(4)` returns 0 on this TZ (confirm the query's resource-id/secure-call behavior or whether Samsung TZ leaves the query unimplemented while `PAS_AUTH_AND_RESET` works).
 
 ### Stage W2 — RPM-GLINK Power Votes + MPSS PAS Cold Boot (`gta4l-wifi=2`)
+- **Status:** Implemented, host-verified (`python3 scripts/test-gta4l-wifi.py --require`) and exercised on SM-T505N with the 18 diagnostic image (BOOT `db1b5f02…`, kernel `38b32a61…`, payload `2f36e413…`, log generation 164, 235 blocks/68,675 B). The exit criterion is met: MPSS reported ready and handover.
 - **Actions:**
   1. Implement `rpm-glink` (`0x045f0000`, `apcs_glb` ch `0`, SPI `194`) to issue active-state proxy votes (`XO` + `SM6115_VDDCX`) and the four WCN3990 PM6125 LDOA rails (`L8`, `L16`, `L17`, `L23`) if needed (check whether XBL retains `L23` cleanly).
   2. Implement read-only FAT/GPT reader (`Gta4lEmmcBlock` export, reusing touch firmware pattern) to load `modem.mdt` and `modem.b*` segments into `0x4ab00000..0x51400000` with pinned SHA-256 verification.
   3. Execute TZ PAS `init_image(4)` -> `mem_setup(4, 0x4ab00000, 0x6900000)` -> `auth_and_reset(4)` and initialize APPS outbound SMP2P item `428`.
+- **Hardware result:**
+  1. RPM-GLINK opened (`version=1/1 open-ack=1 remote-open=1 rcid=3`) and all 9 votes (`xo` active/sleep, `cx` SWEN+LEVEL416 active/sleep, LDOA `L8/L16/L17/L23` active) returned `result=1`. SMP2P outbound item `428` allocated at `0xe1070` with a 340-byte payload.
+  2. The GPT found `modem` (`p36`, first sector 523008, last 893439, 189,661,184 B); FAT16 mounted; `modem.mdt` parsed as 29 loadable segments, 31 program headers, relocatable, span `0x6900000`, metadata 9,100 B. All 25 file-backed segments were read and pinned-SHA-256 verified; the 4 BSS-only segments were zeroed and the extra `modem.b00`/`modem.b01` pins matched.
+  3. `pas-init(4)`, `pas-mem-setup(4, 0x4ab00000, 0x6900000)` and `pas-auth(4)` all returned SMC status 0 / result 0. The initial `pas-auth` attempt failed because the port capped SMCCC interrupted-session resumes at 16; raising the cap to 200,000 let the ~270 ms authentication finish. `PAS_IS_SUPPORTED(4)` still returns 0 but is not a gate in mainline PAS.
+  4. SMP2P inbound item `435` changed from absent to `version=1 features=0x1 valid=2 slave=1 state=0x6` within ~100 ms, reporting both `ready=1` and `handover=1` with `fatal=0`. Final log: `done mode=2 rpm=1 smp2p=1 fw=1 pas=1 mpss=1`.
+  5. W2 uses a cacheable `ml_io_map_unmappable(..., 2)` mapping for the 105 MiB modem window (the 8 MiB `io_submap` cannot hold it), double-buffered 64 KiB PIO reads so the ~50.3 MiB load completes in ~17 s, and a full D-cache clean before PAS. No protected partition, manifest or vroot changed; each boot returned to TWRP and staging was removed.
 - **Exit criterion:** `smp2p-mpss` inbound (`435`) raises `ready` and `handover` without `err-fatal` or watchdog expiry (`SPI 307`).
 
 ### Stage W3 — GLINK + QRTR + RAM-Backed `rmtfs` + WLFW QMI (`gta4l-wifi=3`)

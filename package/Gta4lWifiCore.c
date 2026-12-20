@@ -1888,3 +1888,2171 @@ gta4l_wifi_firmware_verify(const uint8_t *data, size_t length,
 	}
 	return difference == 0u ? GTA4L_WIFI_OK : GTA4L_WIFI_MISMATCH;
 }
+
+/* ---- W2 GPT / FAT16 / FAT32 read-only firmware transport -------------- */
+static uint32_t
+wifi_crc32_update(uint32_t crc, const uint8_t *data, size_t length)
+{
+	size_t i;
+	unsigned int bit;
+
+	for (i = 0; i < length; i++) {
+		crc ^= data[i];
+		for (bit = 0; bit < 8u; bit++) {
+			crc = (crc & 1u) ?
+			    ((crc >> 1) ^ 0xedb88320u) : (crc >> 1);
+		}
+	}
+	return crc;
+}
+
+static int
+wifi_block_read(const struct gta4l_wifi_block_io *io, uint64_t offset,
+    void *destination, uint32_t bytes)
+{
+	if (io == NULL || io->read == NULL ||
+	    (destination == NULL && bytes != 0u)) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	if (io->bytes != 0u &&
+	    (offset > io->bytes || bytes > io->bytes - offset)) {
+		return GTA4L_WIFI_BOUNDS;
+	}
+	return io->read(io->context, offset, destination, bytes) ?
+	    GTA4L_WIFI_IO : GTA4L_WIFI_OK;
+}
+
+int
+gta4l_wifi_gpt_find(const struct gta4l_wifi_block_io *io, const char *name,
+    struct gta4l_wifi_gpt_partition *partition)
+{
+	uint8_t header[512];
+	uint8_t entry[512];
+	uint32_t header_size;
+	uint32_t stored_crc;
+	uint32_t crc;
+	uint64_t entries_lba;
+	uint32_t entry_count;
+	uint32_t entry_size;
+	uint32_t stored_entries_crc;
+	uint32_t i;
+	int status;
+
+	if (io == NULL || name == NULL || partition == NULL) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memset(partition, 0, sizeof(*partition));
+	status = wifi_block_read(io, GTA4L_WIFI_SECTOR_BYTES, header,
+	    sizeof(header));
+	if (status != GTA4L_WIFI_OK) {
+		return status;
+	}
+	if (memcmp(header, "EFI PART", 8u) != 0 ||
+	    wifi_get32(header + 8) != 0x00010000u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	header_size = wifi_get32(header + 12);
+	if (header_size < 92u || header_size > sizeof(header)) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	stored_crc = wifi_get32(header + 16);
+	header[16] = 0u;
+	header[17] = 0u;
+	header[18] = 0u;
+	header[19] = 0u;
+	crc = wifi_crc32_update(0xffffffffu, header, header_size) ^
+	    0xffffffffu;
+	if (crc != stored_crc) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	entries_lba = (uint64_t)wifi_get32(header + 72) |
+	    ((uint64_t)wifi_get32(header + 76) << 32);
+	entry_count = wifi_get32(header + 80);
+	entry_size = wifi_get32(header + 84);
+	stored_entries_crc = wifi_get32(header + 88);
+	if (entry_count == 0u || entry_count > GTA4L_WIFI_GPT_MAX_ENTRIES ||
+	    entry_size < 128u || entry_size > sizeof(entry) ||
+	    (entry_size & 7u) != 0u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	if (entries_lba > UINT64_MAX / GTA4L_WIFI_SECTOR_BYTES) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	{
+		uint64_t bytes = (uint64_t)entry_count * entry_size;
+
+		if (entries_lba * GTA4L_WIFI_SECTOR_BYTES >
+		    UINT64_MAX - bytes) {
+			return GTA4L_WIFI_FORMAT;
+		}
+	}
+	crc = 0xffffffffu;
+	for (i = 0u; i < entry_count; i++) {
+		uint64_t offset = entries_lba * GTA4L_WIFI_SECTOR_BYTES +
+		    (uint64_t)i * entry_size;
+		char parsed[37];
+		uint32_t code;
+		uint32_t j;
+		uint32_t out = 0u;
+		uint64_t first;
+		uint64_t last;
+
+		status = wifi_block_read(io, offset, entry, entry_size);
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		crc = wifi_crc32_update(crc, entry, entry_size);
+		for (j = 0u; j < 16u; j++) {
+			if (entry[j] != 0u) {
+				break;
+			}
+		}
+		if (j == 16u) {
+			continue;
+		}
+		memset(parsed, 0, sizeof(parsed));
+		for (j = 0u; j < 36u; j++) {
+			code = (uint32_t)entry[56u + j * 2u] |
+			    ((uint32_t)entry[57u + j * 2u] << 8);
+			if (code == 0u) {
+				break;
+			}
+			if (code > 0x7eu) {
+				code = (uint32_t)'?';
+			}
+			parsed[out++] = (char)code;
+		}
+		if (parsed[0] == '\0' ||
+		    !wifi_name_equal(parsed, name)) {
+			continue;
+		}
+		first = (uint64_t)wifi_get32(entry + 32) |
+		    ((uint64_t)wifi_get32(entry + 36) << 32);
+		last = (uint64_t)wifi_get32(entry + 40) |
+		    ((uint64_t)wifi_get32(entry + 44) << 32);
+		if (first > last) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		if (io->bytes != 0u) {
+			uint64_t end = last + 1u;
+
+			if (last == UINT64_MAX ||
+			    end > io->bytes / GTA4L_WIFI_SECTOR_BYTES) {
+				return GTA4L_WIFI_BOUNDS;
+			}
+		}
+		partition->first_lba = first;
+		partition->last_lba = last;
+		partition->sector_size = GTA4L_WIFI_SECTOR_BYTES;
+		memcpy(partition->name, parsed, sizeof(partition->name));
+	}
+	crc ^= 0xffffffffu;
+	if (crc != stored_entries_crc) {
+		memset(partition, 0, sizeof(*partition));
+		return GTA4L_WIFI_FORMAT;
+	}
+	return partition->name[0] != '\0' ? GTA4L_WIFI_OK :
+	    GTA4L_WIFI_ABSENT;
+}
+
+static int
+wifi_fat_read(struct gta4l_wifi_fat_fs *fs, uint64_t offset,
+    void *destination, uint32_t bytes)
+{
+	uint8_t *out = destination;
+
+	if (fs == NULL || fs->io == NULL ||
+	    (destination == NULL && bytes != 0u) ||
+	    offset > fs->partition_bytes ||
+	    bytes > fs->partition_bytes - offset) {
+		return GTA4L_WIFI_BOUNDS;
+	}
+	while (bytes != 0u) {
+		uint64_t sector = offset / GTA4L_WIFI_FAT_CACHE_BYTES;
+		uint32_t within = (uint32_t)(offset %
+		    GTA4L_WIFI_FAT_CACHE_BYTES);
+		uint32_t chunk;
+		int status;
+
+		if (!fs->cache_valid || fs->cache_offset != sector) {
+			uint64_t at = fs->base_offset +
+			    sector * GTA4L_WIFI_FAT_CACHE_BYTES;
+
+			status = wifi_block_read(fs->io, at, fs->cache,
+			    GTA4L_WIFI_FAT_CACHE_BYTES);
+			if (status != GTA4L_WIFI_OK) {
+				fs->cache_valid = 0u;
+				return status;
+			}
+			fs->cache_offset = sector;
+			fs->cache_valid = 1u;
+		}
+		chunk = GTA4L_WIFI_FAT_CACHE_BYTES - within;
+		if (chunk > bytes) {
+			chunk = bytes;
+		}
+		memcpy(out, fs->cache + within, chunk);
+		out += chunk;
+		offset += chunk;
+		bytes -= chunk;
+	}
+	return GTA4L_WIFI_OK;
+}
+
+static int
+wifi_fat_valid_cluster(const struct gta4l_wifi_fat_fs *fs,
+    uint32_t cluster)
+{
+	return cluster >= 2u && cluster <= fs->max_cluster;
+}
+
+int
+gta4l_wifi_fat_mount(const struct gta4l_wifi_block_io *io,
+    uint64_t partition_offset, uint64_t partition_bytes,
+    struct gta4l_wifi_fat_fs *fs)
+{
+	uint8_t boot[GTA4L_WIFI_FAT_CACHE_BYTES];
+	uint32_t bytes_per_sector;
+	uint32_t sectors_per_cluster;
+	uint32_t reserved;
+	uint32_t fats;
+	uint32_t root_entries;
+	uint32_t total_sectors;
+	uint32_t fat_sectors;
+	uint32_t root_dir_sectors;
+	uint64_t data_start;
+	uint64_t clusters;
+	uint64_t fat_entries;
+	int status;
+
+	if (io == NULL || io->read == NULL || fs == NULL ||
+	    partition_offset > UINT64_MAX - partition_bytes) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memset(fs, 0, sizeof(*fs));
+	if (io->bytes != 0u && (partition_offset > io->bytes ||
+	    partition_bytes > io->bytes - partition_offset)) {
+		return GTA4L_WIFI_BOUNDS;
+	}
+	status = wifi_block_read(io, partition_offset, boot, sizeof(boot));
+	if (status != GTA4L_WIFI_OK) {
+		return status;
+	}
+	if (boot[510] != 0x55u || boot[511] != 0xaau) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	bytes_per_sector = wifi_get16(boot + 11);
+	sectors_per_cluster = boot[13];
+	reserved = wifi_get16(boot + 14);
+	fats = boot[16];
+	root_entries = wifi_get16(boot + 17);
+	total_sectors = wifi_get16(boot + 19);
+	if (total_sectors == 0u) {
+		total_sectors = wifi_get32(boot + 32);
+	}
+	fat_sectors = wifi_get16(boot + 22);
+	if (fat_sectors == 0u) {
+		fat_sectors = wifi_get32(boot + 36);
+	}
+	if (bytes_per_sector != GTA4L_WIFI_SECTOR_BYTES ||
+	    sectors_per_cluster == 0u || sectors_per_cluster > 128u ||
+	    (sectors_per_cluster & (sectors_per_cluster - 1u)) != 0u ||
+	    reserved == 0u || fats == 0u || fats > 2u ||
+	    fat_sectors == 0u || total_sectors == 0u) {
+		return GTA4L_WIFI_UNSUPPORTED;
+	}
+	root_dir_sectors = (root_entries * 32u + 511u) / 512u;
+	data_start = (uint64_t)reserved + (uint64_t)fats * fat_sectors +
+	    root_dir_sectors;
+	if (data_start >= total_sectors) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	clusters = (total_sectors - data_start) / sectors_per_cluster;
+	if ((uint64_t)total_sectors * GTA4L_WIFI_SECTOR_BYTES >
+	    partition_bytes) {
+		return GTA4L_WIFI_BOUNDS;
+	}
+	if (root_entries == 0u) {
+		uint32_t root_cluster = wifi_get32(boot + 44);
+
+		if (clusters < 65525u ||
+		    fat_sectors != wifi_get32(boot + 36) ||
+		    root_cluster < 2u ||
+		    root_cluster > (uint32_t)clusters + 1u) {
+			return GTA4L_WIFI_UNSUPPORTED;
+		}
+		fs->fat32 = 1u;
+		fs->root_cluster = root_cluster;
+		fat_entries = (uint64_t)fat_sectors *
+		    GTA4L_WIFI_SECTOR_BYTES / 4u;
+	} else {
+		if (clusters < 4085u || clusters >= 65525u ||
+		    fat_sectors != wifi_get16(boot + 22)) {
+			return GTA4L_WIFI_UNSUPPORTED;
+		}
+		fs->fat32 = 0u;
+		fs->root_cluster = 0u;
+		fat_entries = (uint64_t)fat_sectors *
+		    GTA4L_WIFI_SECTOR_BYTES / 2u;
+	}
+	if (fat_entries <= clusters + 1u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	fs->io = io;
+	fs->base_offset = partition_offset;
+	fs->partition_bytes = partition_bytes;
+	fs->bytes_per_sector = bytes_per_sector;
+	fs->sectors_per_cluster = sectors_per_cluster;
+	fs->cluster_bytes = bytes_per_sector * sectors_per_cluster;
+	fs->reserved_sectors = reserved;
+	fs->num_fats = fats;
+	fs->fat_sectors = fat_sectors;
+	fs->root_entries = root_entries;
+	fs->total_sectors = total_sectors;
+	fs->root_dir_sectors = root_dir_sectors;
+	fs->data_start_sector = (uint32_t)data_start;
+	fs->cluster_count = (uint32_t)clusters;
+	fs->max_cluster = (uint32_t)clusters + 1u;
+	fs->cache_valid = 0u;
+	fs->cache_offset = 0u;
+	return GTA4L_WIFI_OK;
+}
+
+static int
+wifi_fat_next(struct gta4l_wifi_fat_fs *fs, uint32_t cluster,
+    uint32_t *next_cluster)
+{
+	uint8_t raw[4];
+	uint64_t offset;
+	uint32_t value;
+	uint32_t limit;
+	uint32_t end;
+	int status;
+
+	if (!wifi_fat_valid_cluster(fs, cluster) ||
+	    next_cluster == NULL) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	if (fs->fat32) {
+		offset = (uint64_t)fs->reserved_sectors *
+		    GTA4L_WIFI_SECTOR_BYTES + (uint64_t)cluster * 4u;
+		status = wifi_fat_read(fs, offset, raw, 4u);
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		value = wifi_get32(raw) & 0x0fffffffu;
+		limit = 0x0ffffff7u;
+		end = 0x0ffffff8u;
+	} else {
+		offset = (uint64_t)fs->reserved_sectors *
+		    GTA4L_WIFI_SECTOR_BYTES + (uint64_t)cluster * 2u;
+		status = wifi_fat_read(fs, offset, raw, 2u);
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		value = wifi_get16(raw);
+		limit = 0xfff7u;
+		end = 0xfff8u;
+	}
+	if (value >= end) {
+		*next_cluster = 0u;
+		return GTA4L_WIFI_OK;
+	}
+	if (value == limit || !wifi_fat_valid_cluster(fs, value)) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	*next_cluster = value;
+	return GTA4L_WIFI_OK;
+}
+
+struct wifi_fat_dir_iter {
+	struct gta4l_wifi_fat_fs *fs;
+	uint32_t fixed_root;
+	uint32_t cluster;
+	uint32_t byte_in_cluster;
+	uint32_t root_index;
+	uint32_t steps;
+};
+
+static int
+wifi_fat_dir_begin(struct gta4l_wifi_fat_fs *fs, int root,
+    uint32_t cluster, struct wifi_fat_dir_iter *iter)
+{
+	memset(iter, 0, sizeof(*iter));
+	iter->fs = fs;
+	if (root && !fs->fat32) {
+		iter->fixed_root = 1u;
+		return GTA4L_WIFI_OK;
+	}
+	if (!wifi_fat_valid_cluster(fs, cluster)) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	iter->cluster = cluster;
+	return GTA4L_WIFI_OK;
+}
+
+static int
+wifi_fat_dir_next(struct wifi_fat_dir_iter *iter, uint8_t entry[32],
+    int *found)
+{
+	struct gta4l_wifi_fat_fs *fs = iter->fs;
+
+	*found = 0;
+	if (iter->fixed_root != 0u) {
+		uint64_t offset;
+		int status;
+
+		if (iter->root_index >= fs->root_entries) {
+			return GTA4L_WIFI_OK;
+		}
+		offset = (uint64_t)(fs->reserved_sectors +
+		    fs->num_fats * fs->fat_sectors) *
+		    GTA4L_WIFI_SECTOR_BYTES +
+		    (uint64_t)iter->root_index * 32u;
+		status = wifi_fat_read(fs, offset, entry, 32u);
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		iter->root_index++;
+		*found = 1;
+		return GTA4L_WIFI_OK;
+	}
+	while (iter->byte_in_cluster >= fs->cluster_bytes) {
+		uint32_t next;
+		int status = wifi_fat_next(fs, iter->cluster, &next);
+
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		if (next == 0u) {
+			return GTA4L_WIFI_OK;
+		}
+		iter->cluster = next;
+		iter->byte_in_cluster = 0u;
+		iter->steps++;
+		if (iter->steps > fs->cluster_count) {
+			return GTA4L_WIFI_FORMAT;
+		}
+	}
+	{
+		uint64_t offset = (uint64_t)(fs->data_start_sector +
+		    (iter->cluster - 2u) * fs->sectors_per_cluster) *
+		    GTA4L_WIFI_SECTOR_BYTES + iter->byte_in_cluster;
+		int status = wifi_fat_read(fs, offset, entry, 32u);
+
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		iter->byte_in_cluster += 32u;
+		*found = 1;
+	}
+	return GTA4L_WIFI_OK;
+}
+
+static int
+wifi_fat_component_name(const char *component, size_t length,
+    uint8_t out[11])
+{
+	size_t base = 0u;
+	size_t ext = 0u;
+	size_t i;
+	int dot = 0;
+
+	if (length == 0u || length > 12u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memset(out, ' ', 11u);
+	for (i = 0u; i < length; i++) {
+		char c = component[i];
+
+		if (c == '.') {
+			if (dot != 0 || base == 0u) {
+				return GTA4L_WIFI_FORMAT;
+			}
+			dot = 1;
+			continue;
+		}
+		if (c >= 'a' && c <= 'z') {
+			c = (char)(c - 'a' + 'A');
+		}
+		if (c < 0x20 || c > 0x7e || c == ' ' || c == '/' ||
+		    c == '\\') {
+			return GTA4L_WIFI_FORMAT;
+		}
+		if (dot == 0) {
+			if (base >= 8u) {
+				return GTA4L_WIFI_FORMAT;
+			}
+			out[base++] = (uint8_t)c;
+		} else {
+			if (ext >= 3u) {
+				return GTA4L_WIFI_FORMAT;
+			}
+			out[8u + ext++] = (uint8_t)c;
+		}
+	}
+	return base != 0u ? GTA4L_WIFI_OK : GTA4L_WIFI_FORMAT;
+}
+
+static int
+wifi_fat_lookup(struct gta4l_wifi_fat_fs *fs, int root,
+    uint32_t start_cluster, const char *component, size_t length,
+    int last, struct gta4l_wifi_fat_file *file, uint32_t *next_cluster)
+{
+	uint8_t wanted[11];
+	uint8_t entry[32];
+	struct wifi_fat_dir_iter iter;
+	int status;
+
+	status = wifi_fat_component_name(component, length, wanted);
+	if (status != GTA4L_WIFI_OK) {
+		return status;
+	}
+	status = wifi_fat_dir_begin(fs, root, start_cluster, &iter);
+	if (status != GTA4L_WIFI_OK) {
+		return status;
+	}
+	for (;;) {
+		int found = 0;
+		int directory;
+		uint32_t cluster;
+		uint32_t bytes;
+		uint8_t attr;
+
+		status = wifi_fat_dir_next(&iter, entry, &found);
+		if (status != GTA4L_WIFI_OK || found == 0) {
+			return status != GTA4L_WIFI_OK ? status :
+			    GTA4L_WIFI_ABSENT;
+		}
+		if (entry[0] == 0x00u) {
+			return GTA4L_WIFI_ABSENT;
+		}
+		if (entry[0] == 0xe5u) {
+			continue;
+		}
+		attr = entry[11];
+		if ((attr & 0x3fu) == 0x0fu || (attr & 0x08u) != 0u) {
+			continue;
+		}
+		if (memcmp(entry, wanted, 11u) != 0) {
+			continue;
+		}
+		directory = (attr & 0x10u) != 0u;
+		cluster = wifi_get16(entry + 26);
+		if (fs->fat32) {
+			cluster |= (uint32_t)wifi_get16(entry + 20) << 16;
+		}
+		bytes = wifi_get32(entry + 28);
+		if (!last) {
+			if (!directory ||
+			    !wifi_fat_valid_cluster(fs, cluster)) {
+				return GTA4L_WIFI_ABSENT;
+			}
+			*next_cluster = cluster;
+			return GTA4L_WIFI_OK;
+		}
+		if (directory) {
+			return GTA4L_WIFI_ABSENT;
+		}
+		file->first_cluster = cluster;
+		file->bytes = bytes;
+		file->attr = attr;
+		return GTA4L_WIFI_OK;
+	}
+}
+
+static int
+wifi_fat_open(struct gta4l_wifi_fat_fs *fs, const char *path,
+    struct gta4l_wifi_fat_file *file)
+{
+	char buffer[80];
+	size_t length;
+	size_t at = 0u;
+	int components = 0;
+	int root = 1;
+	uint32_t cluster = fs != NULL ? fs->root_cluster : 0u;
+	int status;
+
+	if (fs == NULL || path == NULL || file == NULL) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	length = strlen(path);
+	if (length == 0u || length >= sizeof(buffer)) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memcpy(buffer, path, length + 1u);
+	while (at < length) {
+		size_t start = at;
+		size_t component_length;
+		int next_root;
+		uint32_t next_cluster = 0u;
+		int last;
+
+		while (at < length && buffer[at] != '/') {
+			at++;
+		}
+		if (at == start) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		component_length = at - start;
+		last = (at == length) ? 1 : 0;
+		if (!last) {
+			buffer[at] = '\0';
+			/* component starts at start, length known */
+		}
+		if (components >=
+		    (int)GTA4L_WIFI_FAT_MAX_PATH_COMPONENTS) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		status = wifi_fat_lookup(fs, root, cluster,
+		    buffer + start, component_length, last, file,
+		    &next_cluster);
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		components++;
+		if (last) {
+			if (file->bytes != 0u &&
+			    !wifi_fat_valid_cluster(fs,
+			    file->first_cluster)) {
+				return GTA4L_WIFI_FORMAT;
+			}
+			return GTA4L_WIFI_OK;
+		}
+		if (at < length) {
+			at++;
+			if (at >= length) {
+				return GTA4L_WIFI_FORMAT;
+			}
+		}
+		next_root = 0;
+		root = next_root;
+		cluster = next_cluster;
+	}
+	return GTA4L_WIFI_FORMAT;
+}
+
+int
+gta4l_wifi_fat_find(struct gta4l_wifi_fat_fs *fs, const char *path,
+    struct gta4l_wifi_fat_file *file)
+{
+	return wifi_fat_open(fs, path, file);
+}
+
+int
+gta4l_wifi_fat_read_pinned(struct gta4l_wifi_fat_fs *fs, const char *path,
+    uint8_t *destination, uint32_t capacity,
+    const struct gta4l_wifi_firmware_pin *pin, uint32_t *bytes_out)
+{
+	struct gta4l_wifi_fat_file file;
+	struct gta4l_wifi_sha256_ctx hash;
+	uint8_t buffer[GTA4L_WIFI_FAT_CACHE_BYTES];
+	uint8_t digest[32];
+	uint32_t remaining;
+	uint32_t written = 0u;
+	uint32_t cluster;
+	uint32_t steps = 0u;
+	uint8_t difference = 0u;
+	size_t i;
+	int status;
+
+	if (fs == NULL || path == NULL || pin == NULL) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	if (destination != NULL && capacity < pin->bytes) {
+		return GTA4L_WIFI_BOUNDS;
+	}
+	status = wifi_fat_open(fs, path, &file);
+	if (status != GTA4L_WIFI_OK) {
+		return status;
+	}
+	if (file.bytes != pin->bytes) {
+		return GTA4L_WIFI_MISMATCH;
+	}
+	gta4l_wifi_sha256_init(&hash);
+	remaining = file.bytes;
+	cluster = file.first_cluster;
+	while (remaining != 0u) {
+		uint32_t in_cluster = 0u;
+		uint32_t cluster_left = remaining;
+
+		if (cluster_left > fs->cluster_bytes) {
+			cluster_left = fs->cluster_bytes;
+		}
+		if (!wifi_fat_valid_cluster(fs, cluster)) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		while (cluster_left != 0u) {
+			uint32_t chunk = cluster_left;
+			uint64_t offset;
+
+			if (chunk > sizeof(buffer)) {
+				chunk = sizeof(buffer);
+			}
+			offset = (uint64_t)(fs->data_start_sector +
+			    (cluster - 2u) * fs->sectors_per_cluster) *
+			    GTA4L_WIFI_SECTOR_BYTES + in_cluster;
+			status = wifi_fat_read(fs, offset, buffer, chunk);
+			if (status != GTA4L_WIFI_OK) {
+				return status;
+			}
+			gta4l_wifi_sha256_update(&hash, buffer, chunk);
+			if (destination != NULL) {
+				memcpy(destination + written, buffer, chunk);
+			}
+			written += chunk;
+			in_cluster += chunk;
+			cluster_left -= chunk;
+			remaining -= chunk;
+		}
+		if (remaining != 0u) {
+			uint32_t next;
+
+			status = wifi_fat_next(fs, cluster, &next);
+			if (status != GTA4L_WIFI_OK) {
+				return status;
+			}
+			if (next == 0u) {
+				return GTA4L_WIFI_BOUNDS;
+			}
+			cluster = next;
+			steps++;
+			if (steps > fs->cluster_count) {
+				return GTA4L_WIFI_FORMAT;
+			}
+		}
+	}
+	gta4l_wifi_sha256_final(&hash, digest);
+	for (i = 0u; i < sizeof(digest); i++) {
+		difference |= (uint8_t)(digest[i] ^ pin->sha256[i]);
+	}
+	if (difference != 0u) {
+		if (destination != NULL) {
+			memset(destination, 0, pin->bytes);
+		}
+		return GTA4L_WIFI_MISMATCH;
+	}
+	if (bytes_out != NULL) {
+		*bytes_out = file.bytes;
+	}
+	return GTA4L_WIFI_OK;
+}
+
+/* ---- W2 MDT ELF32 parser ---------------------------------------------- */
+int
+gta4l_wifi_mdt_parse(const uint8_t *data, size_t length,
+    struct gta4l_wifi_mdt_image *image)
+{
+	uint32_t phoff;
+	uint16_t phentsize;
+	uint16_t phnum;
+	uint32_t phdr0_filesz;
+	uint32_t hash_index = 0u;
+	uint32_t hash_size;
+	uint32_t metadata_bytes;
+	uint32_t i;
+
+	if (data == NULL || image == NULL || length < 52u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memset(image, 0, sizeof(*image));
+	if (data[0] != 0x7fu || data[1] != 'E' || data[2] != 'L' ||
+	    data[3] != 'F' || data[4] != 1u || data[5] != 1u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	phoff = wifi_get32(data + 28);
+	phentsize = wifi_get16(data + 42);
+	phnum = wifi_get16(data + 44);
+	if (phentsize != 32u || phnum < 2u ||
+	    phnum > GTA4L_WIFI_MDT_MAX_SEGMENTS ||
+	    (uint64_t)phoff + (uint64_t)phnum * 32u > length) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	if (wifi_get32(data + phoff) == 1u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	phdr0_filesz = wifi_get32(data + phoff + 16u);
+	if (phdr0_filesz < (uint32_t)phoff + (uint32_t)phnum * 32u ||
+	    phdr0_filesz > length) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	for (i = 1u; i < phnum; i++) {
+		const uint8_t *phdr = data + phoff + i * 32u;
+
+		if ((wifi_get32(phdr + 24u) &
+		    GTA4L_WIFI_MDT_TYPE_MASK) == GTA4L_WIFI_MDT_TYPE_HASH) {
+			hash_index = i;
+			break;
+		}
+	}
+	if (hash_index == 0u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	hash_size = wifi_get32(data + phoff + hash_index * 32u + 16u);
+	if (hash_size == 0u || hash_size > UINT32_MAX - phdr0_filesz) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	metadata_bytes = phdr0_filesz + hash_size;
+	if (metadata_bytes > length) {
+		return GTA4L_WIFI_BOUNDS;
+	}
+	image->hash_segment = hash_index;
+	image->metadata_bytes = metadata_bytes;
+	image->phdr_count = phnum;
+	image->min_paddr = UINT32_MAX;
+	for (i = 0u; i < phnum; i++) {
+		const uint8_t *phdr = data + phoff + i * 32u;
+		uint32_t type = wifi_get32(phdr);
+		uint32_t paddr = wifi_get32(phdr + 12u);
+		uint32_t filesz = wifi_get32(phdr + 16u);
+		uint32_t memsz = wifi_get32(phdr + 20u);
+		uint32_t flags = wifi_get32(phdr + 24u);
+		uint64_t end;
+		uint64_t aligned;
+		struct gta4l_wifi_mdt_segment *segment;
+
+		if (type != 1u ||
+		    (flags & GTA4L_WIFI_MDT_TYPE_MASK) ==
+		    GTA4L_WIFI_MDT_TYPE_HASH || memsz == 0u) {
+			continue;
+		}
+		if (filesz > memsz ||
+		    image->segment_count >= GTA4L_WIFI_MDT_MAX_SEGMENTS) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		end = (uint64_t)paddr + memsz;
+		aligned = (end + 4095u) & ~(uint64_t)4095u;
+		if (aligned > UINT32_MAX) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		if ((flags & GTA4L_WIFI_MDT_RELOCATABLE) != 0u) {
+			image->relocatable = 1u;
+		}
+		if (paddr < image->min_paddr) {
+			image->min_paddr = paddr;
+		}
+		if (aligned > image->max_paddr) {
+			image->max_paddr = (uint32_t)aligned;
+		}
+		segment = &image->segments[image->segment_count++];
+		segment->index = i;
+		segment->paddr = paddr;
+		segment->filesz = filesz;
+		segment->memsz = memsz;
+		segment->flags = flags;
+	}
+	if (image->segment_count == 0u ||
+	    image->min_paddr >= image->max_paddr) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	image->span = image->max_paddr - image->min_paddr;
+	if (image->span == 0u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	return GTA4L_WIFI_OK;
+}
+
+int
+gta4l_wifi_mdt_segment_place(const struct gta4l_wifi_mdt_image *image,
+    uint32_t index, uint64_t mem_phys, uint64_t mem_size, uint64_t *offset)
+{
+	uint64_t base;
+	uint64_t at;
+	uint32_t i;
+
+	if (image == NULL || offset == NULL || mem_size == 0u ||
+	    image->segment_count == 0u ||
+	    image->segment_count > GTA4L_WIFI_MDT_MAX_SEGMENTS) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	base = image->relocatable != 0u ? image->min_paddr : mem_phys;
+	for (i = 0u; i < image->segment_count; i++) {
+		const struct gta4l_wifi_mdt_segment *segment =
+		    &image->segments[i];
+
+		if (segment->index != index) {
+			continue;
+		}
+		if (segment->paddr < base) {
+			return GTA4L_WIFI_BOUNDS;
+		}
+		at = (uint64_t)segment->paddr - base;
+		if (at > mem_size || segment->memsz > mem_size - at) {
+			return GTA4L_WIFI_BOUNDS;
+		}
+		*offset = at;
+		return GTA4L_WIFI_OK;
+	}
+	return GTA4L_WIFI_ABSENT;
+}
+
+/* ---- W2 RPM-GLINK intentless channel ---------------------------------- */
+int
+gta4l_wifi_rpm_toc_parse(const uint8_t toc[GTA4L_WIFI_RPM_TOC_SIZE],
+    struct gta4l_wifi_rpm_toc *out)
+{
+	uint32_t count;
+	uint32_t i;
+	int have_tx = 0;
+	int have_rx = 0;
+
+	if (toc == NULL || out == NULL) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memset(out, 0, sizeof(*out));
+	if (wifi_get32(toc) != GTA4L_WIFI_RPM_TOC_MAGIC) {
+		return GTA4L_WIFI_UNSUPPORTED;
+	}
+	count = wifi_get32(toc + 4u);
+	if (count > (GTA4L_WIFI_RPM_TOC_SIZE - 8u) / 12u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	for (i = 0u; i < count; i++) {
+		const uint8_t *entry = toc + 8u + i * 12u;
+		uint32_t id = wifi_get32(entry);
+		uint32_t offset = wifi_get32(entry + 4u);
+		uint32_t size = wifi_get32(entry + 8u);
+
+		if (id != GTA4L_WIFI_RPM_TX_FIFO_ID &&
+		    id != GTA4L_WIFI_RPM_RX_FIFO_ID) {
+			continue;
+		}
+		if ((offset & 3u) != 0u || size < 16u || (size & 3u) != 0u ||
+		    (uint64_t)offset + 8u + size >
+		    GTA4L_WIFI_RPM_MSG_RAM_SIZE) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		if (id == GTA4L_WIFI_RPM_TX_FIFO_ID) {
+			if (have_tx) {
+				return GTA4L_WIFI_FORMAT;
+			}
+			out->tx_offset = offset;
+			out->tx_length = size;
+			have_tx = 1;
+		} else {
+			if (have_rx) {
+				return GTA4L_WIFI_FORMAT;
+			}
+			out->rx_offset = offset;
+			out->rx_length = size;
+			have_rx = 1;
+		}
+	}
+	return (have_tx && have_rx) ? GTA4L_WIFI_OK :
+	    GTA4L_WIFI_ABSENT;
+}
+
+static uint32_t
+wifi_rpm_read32(const struct gta4l_wifi_rpm_glink *glink, uint32_t offset)
+{
+	return glink->io->read32(glink->io->context, offset);
+}
+
+static void
+wifi_rpm_write32(const struct gta4l_wifi_rpm_glink *glink, uint32_t offset,
+    uint32_t value)
+{
+	glink->io->write32(glink->io->context, offset, value);
+}
+
+static void
+wifi_rpm_kick(struct gta4l_wifi_rpm_glink *glink)
+{
+	glink->kick_count++;
+	if (glink->io != NULL && glink->io->kick != NULL) {
+		glink->io->kick(glink->io->context);
+	}
+}
+
+static int
+wifi_rpm_tx_raw(struct gta4l_wifi_rpm_glink *glink, const uint8_t *header,
+    size_t header_length, const uint8_t *data, size_t data_length)
+{
+	uint8_t frame[GTA4L_WIFI_RPM_GLINK_MAX_PACKET + 32u];
+	uint32_t tail;
+	uint32_t head;
+	uint32_t available;
+	uint32_t length;
+	uint32_t total;
+	uint32_t wire;
+	uint32_t i;
+
+	if (glink == NULL || glink->io == NULL ||
+	    glink->io->read32 == NULL || glink->io->write32 == NULL ||
+	    header == NULL || (data == NULL && data_length != 0u) ||
+	    header_length == 0u || (header_length & 3u) != 0u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	total = (uint32_t)header_length + (uint32_t)data_length;
+	wire = (total + 7u) & ~7u;
+	if (total >= glink->toc.tx_length ||
+	    wire > sizeof(frame)) {
+		glink->tx_error = 1u;
+		glink->error_count++;
+		return GTA4L_WIFI_BOUNDS;
+	}
+	tail = wifi_rpm_read32(glink, glink->toc.tx_offset);
+	head = wifi_rpm_read32(glink, glink->toc.tx_offset + 4u);
+	length = glink->toc.tx_length;
+	if (tail >= length || head >= length) {
+		glink->tx_error = 1u;
+		glink->error_count++;
+		return GTA4L_WIFI_FORMAT;
+	}
+	available = (tail <= head) ? (length - head + tail) : (tail - head);
+	if (available < wire) {
+		return GTA4L_WIFI_IO;
+	}
+	memset(frame, 0, wire);
+	memcpy(frame, header, header_length);
+	if (data_length != 0u) {
+		memcpy(frame + header_length, data, data_length);
+	}
+	for (i = 0u; i < wire; i += 4u) {
+		uint32_t word = wifi_get32(frame + i);
+		uint32_t at = head + i;
+
+		if (at >= length) {
+			at -= length;
+		}
+		if ((at & 3u) != 0u) {
+			glink->tx_error = 1u;
+			glink->error_count++;
+			return GTA4L_WIFI_FORMAT;
+		}
+		wifi_rpm_write32(glink, glink->toc.tx_offset + 8u + at,
+		    word);
+	}
+	head += wire;
+	if (head >= length) {
+		head -= length;
+	}
+	wifi_rpm_write32(glink, glink->toc.tx_offset + 4u, head);
+	wifi_rpm_kick(glink);
+	return GTA4L_WIFI_OK;
+}
+
+static int
+wifi_rpm_tx_simple(struct gta4l_wifi_rpm_glink *glink, uint16_t command,
+    uint16_t param1, uint32_t param2)
+{
+	uint8_t header[GTA4L_WIFI_GLINK_HEADER_SIZE];
+
+	wifi_put16(header, command);
+	wifi_put16(header + 2u, param1);
+	wifi_put32(header + 4u, param2);
+	return wifi_rpm_tx_raw(glink, header, sizeof(header), NULL, 0u);
+}
+
+static int
+wifi_rpm_rx_avail(struct gta4l_wifi_rpm_glink *glink, uint32_t *available)
+{
+	uint32_t tail = wifi_rpm_read32(glink, glink->toc.rx_offset);
+	uint32_t head = wifi_rpm_read32(glink, glink->toc.rx_offset + 4u);
+	uint32_t length = glink->toc.rx_length;
+
+	if (tail >= length || head >= length) {
+		glink->rx_error = 1u;
+		glink->error_count++;
+		return GTA4L_WIFI_FORMAT;
+	}
+	*available = (head >= tail) ? (head - tail) :
+	    (length - tail + head);
+	return GTA4L_WIFI_OK;
+}
+
+static int
+wifi_rpm_rx_read(struct gta4l_wifi_rpm_glink *glink, uint32_t offset,
+    void *destination, uint32_t bytes)
+{
+	uint8_t *out = destination;
+	uint32_t tail = wifi_rpm_read32(glink, glink->toc.rx_offset);
+	uint32_t length = glink->toc.rx_length;
+	uint32_t i;
+
+	if (tail >= length || (destination == NULL && bytes != 0u)) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	for (i = 0u; i < bytes; i++) {
+		uint32_t position = tail + offset + i;
+		uint32_t word;
+
+		while (position >= length) {
+			position -= length;
+		}
+		word = wifi_rpm_read32(glink,
+		    glink->toc.rx_offset + 8u + (position & ~3u));
+		out[i] = (uint8_t)(word >> (8u * (position & 3u)));
+	}
+	return GTA4L_WIFI_OK;
+}
+
+static void
+wifi_rpm_rx_advance(struct gta4l_wifi_rpm_glink *glink, uint32_t count)
+{
+	uint32_t tail = wifi_rpm_read32(glink, glink->toc.rx_offset);
+	uint32_t length = glink->toc.rx_length;
+
+	tail += count;
+	while (tail >= length) {
+		tail -= length;
+	}
+	wifi_rpm_write32(glink, glink->toc.rx_offset, tail);
+}
+
+static void
+wifi_rpm_receive_version(struct gta4l_wifi_rpm_glink *glink,
+    uint32_t version, uint32_t features)
+{
+	if (version == 0u) {
+		return;
+	}
+	if (version == GTA4L_WIFI_GLINK_VERSION) {
+		glink->features &= features;
+		glink->remote_version_seen = 1u;
+	}
+	(void)wifi_rpm_tx_simple(glink, GTA4L_WIFI_GLINK_CMD_VERSION_ACK,
+	    GTA4L_WIFI_GLINK_VERSION, glink->features);
+}
+
+static void
+wifi_rpm_receive_version_ack(struct gta4l_wifi_rpm_glink *glink,
+    uint32_t version, uint32_t features)
+{
+	if (version == 0u) {
+		glink->error_count++;
+		return;
+	}
+	if (version == GTA4L_WIFI_GLINK_VERSION) {
+		glink->remote_version_seen = 1u;
+		if (features != glink->features) {
+			glink->features &= features;
+			(void)wifi_rpm_tx_simple(glink,
+			    GTA4L_WIFI_GLINK_CMD_VERSION,
+			    GTA4L_WIFI_GLINK_VERSION,
+			    glink->features);
+		} else {
+			glink->version_acked = 1u;
+		}
+		return;
+	}
+	(void)wifi_rpm_tx_simple(glink, GTA4L_WIFI_GLINK_CMD_VERSION,
+	    GTA4L_WIFI_GLINK_VERSION, glink->features);
+}
+
+int
+gta4l_wifi_rpm_glink_init(struct gta4l_wifi_rpm_glink *glink,
+    const struct gta4l_wifi_rpm_io *io,
+    const struct gta4l_wifi_rpm_toc *toc)
+{
+	if (glink == NULL || io == NULL || io->read32 == NULL ||
+	    io->write32 == NULL || toc == NULL ||
+	    toc->tx_length < 16u || toc->rx_length < 16u ||
+	    (toc->tx_length & 3u) != 0u ||
+	    (toc->rx_length & 3u) != 0u ||
+	    (uint64_t)toc->tx_offset + 8u + toc->tx_length >
+	    GTA4L_WIFI_RPM_MSG_RAM_SIZE ||
+	    (uint64_t)toc->rx_offset + 8u + toc->rx_length >
+	    GTA4L_WIFI_RPM_MSG_RAM_SIZE) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memset(glink, 0, sizeof(*glink));
+	glink->io = io;
+	glink->toc = *toc;
+	glink->features = 0u;
+	glink->lcid = 0u;
+	glink->rcid = 0u;
+	wifi_rpm_write32(glink, toc->tx_offset + 4u, 0u);
+	wifi_rpm_write32(glink, toc->rx_offset, 0u);
+	return GTA4L_WIFI_OK;
+}
+
+int
+gta4l_wifi_rpm_glink_start(struct gta4l_wifi_rpm_glink *glink)
+{
+	int status;
+
+	if (glink == NULL || glink->io == NULL) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	if (glink->version_sent != 0u) {
+		return GTA4L_WIFI_OK;
+	}
+	status = wifi_rpm_tx_simple(glink, GTA4L_WIFI_GLINK_CMD_VERSION,
+	    GTA4L_WIFI_GLINK_VERSION, glink->features);
+	if (status == GTA4L_WIFI_OK) {
+		glink->version_sent = 1u;
+	}
+	return status;
+}
+
+int
+gta4l_wifi_rpm_glink_open(struct gta4l_wifi_rpm_glink *glink,
+    uint16_t lcid, const char *name)
+{
+	uint8_t request[GTA4L_WIFI_GLINK_HEADER_SIZE + 64u];
+	size_t name_length;
+	size_t send_length;
+	int status;
+
+	if (glink == NULL || glink->io == NULL || name == NULL ||
+	    lcid == 0u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	name_length = strlen(name) + 1u;
+	if (name_length > 64u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	send_length = (GTA4L_WIFI_GLINK_HEADER_SIZE + name_length + 7u) &
+	    ~(size_t)7u;
+	memset(request, 0, sizeof(request));
+	wifi_put16(request, GTA4L_WIFI_GLINK_CMD_OPEN);
+	wifi_put16(request + 2u, lcid);
+	wifi_put32(request + 4u, (uint32_t)name_length);
+	memcpy(request + GTA4L_WIFI_GLINK_HEADER_SIZE, name, name_length);
+	status = wifi_rpm_tx_raw(glink, request, send_length, NULL, 0u);
+	if (status == GTA4L_WIFI_OK) {
+		glink->lcid = lcid;
+		glink->open_sent = 1u;
+	}
+	return status;
+}
+
+int
+gta4l_wifi_rpm_glink_send(struct gta4l_wifi_rpm_glink *glink,
+    const uint8_t *data, size_t length)
+{
+	uint8_t header[16];
+	int status;
+
+	if (glink == NULL || glink->io == NULL || data == NULL ||
+	    length == 0u || length > GTA4L_WIFI_RPM_MAX_PACKET ||
+	    glink->channel_up == 0u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	wifi_put16(header, GTA4L_WIFI_GLINK_CMD_TX_DATA);
+	wifi_put16(header + 2u, glink->lcid);
+	wifi_put32(header + 4u, 0u);
+	wifi_put32(header + 8u, (uint32_t)length);
+	wifi_put32(header + 12u, 0u);
+	status = wifi_rpm_tx_raw(glink, header, sizeof(header), data,
+	    length);
+	if (status == GTA4L_WIFI_OK) {
+		glink->tx_packets++;
+	}
+	return status;
+}
+
+int
+gta4l_wifi_rpm_glink_poll(struct gta4l_wifi_rpm_glink *glink)
+{
+	unsigned int guard;
+
+	if (glink == NULL || glink->io == NULL ||
+	    glink->io->read32 == NULL || glink->io->write32 == NULL) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	if (glink->rx_error != 0u || glink->tx_error != 0u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	for (guard = 0u; guard < 256u; guard++) {
+		uint8_t header[GTA4L_WIFI_GLINK_HEADER_SIZE];
+		uint32_t available = 0u;
+		uint32_t command;
+		uint32_t param1;
+		uint32_t param2;
+		uint32_t consume = 0u;
+		int status = wifi_rpm_rx_avail(glink, &available);
+
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		if (available < GTA4L_WIFI_GLINK_HEADER_SIZE) {
+			break;
+		}
+		status = wifi_rpm_rx_read(glink, 0u, header, sizeof(header));
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		command = wifi_get16(header);
+		param1 = wifi_get16(header + 2u);
+		param2 = wifi_get32(header + 4u);
+		switch (command) {
+		case GTA4L_WIFI_GLINK_CMD_VERSION:
+			consume = 8u;
+			if (available < consume) {
+				break;
+			}
+			wifi_rpm_receive_version(glink, param1, param2);
+			break;
+		case GTA4L_WIFI_GLINK_CMD_VERSION_ACK:
+			consume = 8u;
+			if (available < consume) {
+				break;
+			}
+			wifi_rpm_receive_version_ack(glink, param1, param2);
+			break;
+		case GTA4L_WIFI_GLINK_CMD_OPEN: {
+			uint8_t name[65];
+			uint32_t aligned;
+			size_t j;
+
+			if (param2 == 0u || param2 > 64u) {
+				glink->rx_error = 1u;
+				glink->error_count++;
+				return GTA4L_WIFI_FORMAT;
+			}
+			aligned = (param2 + 7u) & ~7u;
+			consume = 8u + aligned;
+			if (available < consume) {
+				break;
+			}
+			memset(name, 0, sizeof(name));
+			status = wifi_rpm_rx_read(glink, 8u, name, param2);
+			if (status != GTA4L_WIFI_OK) {
+				return status;
+			}
+			name[64] = '\0';
+			for (j = 0u; j < param2; j++) {
+				if (name[j] == '\0') {
+					break;
+				}
+			}
+			if (j == param2) {
+				name[param2 < 64u ? param2 : 64u] = '\0';
+			}
+			if (wifi_name_equal((const char *)name,
+			    "rpm_requests")) {
+				glink->rcid = (uint16_t)param1;
+				glink->remote_open_received = 1u;
+				status = wifi_rpm_tx_simple(glink,
+				    GTA4L_WIFI_GLINK_CMD_OPEN_ACK,
+				    glink->rcid, 0u);
+				if (status != GTA4L_WIFI_OK) {
+					return status;
+				}
+			}
+			break;
+		}
+		case GTA4L_WIFI_GLINK_CMD_OPEN_ACK:
+			consume = 8u;
+			if (available < consume) {
+				break;
+			}
+			if (glink->open_sent != 0u &&
+			    param1 == glink->lcid) {
+				glink->open_ack_received = 1u;
+			}
+			break;
+		case GTA4L_WIFI_GLINK_CMD_TX_DATA:
+		case GTA4L_WIFI_GLINK_CMD_TX_DATA_CONT: {
+			uint8_t data_header[16];
+			uint32_t chunk;
+			uint32_t left;
+
+			consume = 16u;
+			if (available < consume) {
+				break;
+			}
+			status = wifi_rpm_rx_read(glink, 0u, data_header,
+			    sizeof(data_header));
+			if (status != GTA4L_WIFI_OK) {
+				return status;
+			}
+			chunk = wifi_get32(data_header + 8u);
+			left = wifi_get32(data_header + 12u);
+			if (chunk > GTA4L_WIFI_RPM_GLINK_RX_MAX ||
+			    left > GTA4L_WIFI_RPM_GLINK_RX_MAX ||
+			    chunk + left > GTA4L_WIFI_RPM_GLINK_RX_MAX) {
+				glink->rx_error = 1u;
+				glink->error_count++;
+				return GTA4L_WIFI_BOUNDS;
+			}
+			consume = (16u + chunk + 7u) & ~7u;
+			if (available < consume) {
+				break;
+			}
+			if (glink->rx_active == 0u) {
+				if (command != GTA4L_WIFI_GLINK_CMD_TX_DATA ||
+				    chunk == 0u) {
+					glink->rx_error = 1u;
+					glink->error_count++;
+					return GTA4L_WIFI_FORMAT;
+				}
+				glink->rx_total = chunk + left;
+				glink->rx_received = 0u;
+				glink->rx_active = 1u;
+			}
+			if (glink->rx_received + chunk >
+			    glink->rx_total) {
+				glink->rx_error = 1u;
+				glink->error_count++;
+				return GTA4L_WIFI_FORMAT;
+			}
+			if (glink->rcid != 0u &&
+			    param1 == glink->rcid) {
+				status = wifi_rpm_rx_read(glink, 16u,
+				    glink->rx_packet +
+				    glink->rx_received, chunk);
+				if (status != GTA4L_WIFI_OK) {
+					return status;
+				}
+			}
+			glink->rx_received += chunk;
+			if (glink->rx_total - glink->rx_received !=
+			    left) {
+				glink->rx_error = 1u;
+				glink->error_count++;
+				return GTA4L_WIFI_FORMAT;
+			}
+			if (left == 0u) {
+				if (glink->rcid != 0u &&
+				    param1 == glink->rcid) {
+					if (glink->data_cb != NULL) {
+						glink->data_cb(
+						    glink->data_context,
+						    glink->rx_packet,
+						    glink->rx_total);
+					}
+					glink->rx_packets++;
+				}
+				glink->rx_active = 0u;
+				glink->rx_total = 0u;
+				glink->rx_received = 0u;
+			}
+			break;
+		}
+		case GTA4L_WIFI_GLINK_CMD_READ_NOTIF:
+			consume = 8u;
+			if (available < consume) {
+				break;
+			}
+			wifi_rpm_kick(glink);
+			break;
+		case GTA4L_WIFI_GLINK_CMD_INTENT: {
+			uint32_t aligned;
+
+			if (param2 > 64u) {
+				glink->rx_error = 1u;
+				glink->error_count++;
+				return GTA4L_WIFI_FORMAT;
+			}
+			aligned = (8u + param2 * 8u + 7u) & ~7u;
+			consume = aligned;
+			if (available < consume) {
+				break;
+			}
+			break;
+		}
+		case GTA4L_WIFI_GLINK_CMD_RX_DONE:
+		case GTA4L_WIFI_GLINK_CMD_RX_DONE_W_REUSE:
+		case GTA4L_WIFI_GLINK_CMD_RX_INTENT_REQ_ACK:
+		case GTA4L_WIFI_GLINK_CMD_SIGNALS:
+			consume = 8u;
+			if (available < consume) {
+				break;
+			}
+			break;
+		case GTA4L_WIFI_GLINK_CMD_CLOSE:
+			consume = 8u;
+			if (available < consume) {
+				break;
+			}
+			if (glink->rcid != 0u &&
+			    param1 == glink->rcid) {
+				(void)wifi_rpm_tx_simple(glink,
+				    GTA4L_WIFI_GLINK_CMD_CLOSE_ACK,
+				    glink->rcid, 0u);
+				glink->channel_closed = 1u;
+			}
+			break;
+		case GTA4L_WIFI_GLINK_CMD_CLOSE_ACK:
+			consume = 8u;
+			if (available < consume) {
+				break;
+			}
+			if (param1 == glink->lcid) {
+				glink->channel_closed = 1u;
+			}
+			break;
+		default:
+			glink->rx_error = 1u;
+			glink->error_count++;
+			return GTA4L_WIFI_UNSUPPORTED;
+		}
+		if (consume == 0u) {
+			break;
+		}
+		if (available < consume) {
+			break;
+		}
+		wifi_rpm_rx_advance(glink, consume);
+		glink->rx_commands++;
+		glink->channel_up =
+		    (glink->version_acked != 0u &&
+		    glink->open_sent != 0u &&
+		    glink->open_ack_received != 0u &&
+		    glink->remote_open_received != 0u &&
+		    glink->channel_closed == 0u) ? 1u : 0u;
+	}
+	return GTA4L_WIFI_OK;
+}
+
+int
+gta4l_wifi_rpm_parse_response(const uint8_t *data, size_t length,
+    struct gta4l_wifi_rpm_response *response)
+{
+	uint32_t header_length;
+	size_t offset;
+	size_t end;
+
+	if (data == NULL || response == NULL || length < 16u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memset(response, 0, sizeof(*response));
+	if (wifi_get32(data) != GTA4L_WIFI_RPM_SERVICE_REQUEST) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	header_length = wifi_get32(data + 4u);
+	if (header_length > length - 8u ||
+	    header_length < 8u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	response->header_length = header_length;
+	end = 8u + header_length;
+	offset = 8u;
+	while (offset < end) {
+		uint32_t message_type;
+		uint32_t message_length;
+		size_t next;
+
+		if (end - offset < 8u) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		message_type = wifi_get32(data + offset);
+		message_length = wifi_get32(data + offset + 4u);
+		if ((uint64_t)offset + 8u + message_length > end) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		response->messages++;
+		if (message_type == GTA4L_WIFI_RPM_MSG_TYPE_MSG_ID) {
+			response->success++;
+		} else if (message_type ==
+		    GTA4L_WIFI_RPM_MSG_TYPE_ERR) {
+			const uint8_t *payload = data + offset + 8u;
+			static const char absent_text[] =
+			    "resource does not exist";
+			size_t text_length = sizeof(absent_text) - 1u;
+			size_t i;
+			int absent = 0;
+
+			if (message_length >= text_length) {
+				for (i = 0u;
+				    i + text_length <= message_length;
+				    i++) {
+					if (memcmp(payload + i, absent_text,
+					    text_length) == 0) {
+						absent = 1;
+						break;
+					}
+				}
+			}
+			if (absent) {
+				response->absent++;
+			} else {
+				response->remote_errors++;
+			}
+		} else {
+			response->unknown++;
+		}
+		next = (offset + 8u + message_length + 3u) & ~(size_t)3u;
+		if (next <= offset) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		offset = next;
+	}
+	return response->messages != 0u ? GTA4L_WIFI_OK :
+	    GTA4L_WIFI_FORMAT;
+}
+
+/* ---- W2 PAS call encoders and SMEM / SMP2P helpers --------------------- */
+void
+gta4l_wifi_scm_pas_init_image(uint32_t pas_id, uint64_t metadata_pa,
+    struct gta4l_wifi_scm_call *call)
+{
+	if (call == NULL) {
+		return;
+	}
+	memset(call, 0, sizeof(*call));
+	call->function = gta4l_wifi_scm_function(GTA4L_WIFI_SCM_OWNER_SIP,
+	    GTA4L_WIFI_SCM_SVC_PIL, GTA4L_WIFI_SCM_PAS_INIT_IMAGE, 0);
+	call->arginfo = 0x82u;
+	call->args[0] = pas_id;
+	call->args[1] = metadata_pa;
+}
+
+void
+gta4l_wifi_scm_pas_mem_setup(uint32_t pas_id, uint64_t addr,
+    uint64_t size, struct gta4l_wifi_scm_call *call)
+{
+	if (call == NULL) {
+		return;
+	}
+	memset(call, 0, sizeof(*call));
+	call->function = gta4l_wifi_scm_function(GTA4L_WIFI_SCM_OWNER_SIP,
+	    GTA4L_WIFI_SCM_SVC_PIL, GTA4L_WIFI_SCM_PAS_MEM_SETUP, 0);
+	call->arginfo = 3u;
+	call->args[0] = pas_id;
+	call->args[1] = addr;
+	call->args[2] = size;
+}
+
+void
+gta4l_wifi_scm_pas_auth_and_reset(uint32_t pas_id,
+    struct gta4l_wifi_scm_call *call)
+{
+	if (call == NULL) {
+		return;
+	}
+	memset(call, 0, sizeof(*call));
+	call->function = gta4l_wifi_scm_function(GTA4L_WIFI_SCM_OWNER_SIP,
+	    GTA4L_WIFI_SCM_SVC_PIL, GTA4L_WIFI_SCM_PAS_AUTH_AND_RESET, 0);
+	call->arginfo = 1u;
+	call->args[0] = pas_id;
+}
+
+int
+gta4l_wifi_scm_call_ok(int64_t status, uint64_t result)
+{
+	return status == 0 && result == 0u;
+}
+
+static int
+wifi_smem_validate_partition(const struct gta4l_wifi_smem_reader *reader,
+    const struct gta4l_wifi_smem_partition *partition)
+{
+	if (partition->cacheline < 4u || partition->cacheline > 4096u ||
+	    (partition->cacheline & (partition->cacheline - 1u)) != 0u ||
+	    partition->uncached < 32u ||
+	    partition->uncached > partition->cached ||
+	    partition->cached > partition->bytes ||
+	    !wifi_span(reader->bytes, partition->offset,
+	    partition->bytes)) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	return GTA4L_WIFI_OK;
+}
+
+static int
+wifi_smem_write_check(const struct gta4l_wifi_smem_reader *reader,
+    const struct gta4l_wifi_smem_write_io *writer, uint32_t offset,
+    const void *source, uint32_t bytes)
+{
+	if (!wifi_span(reader->bytes, offset, bytes) ||
+	    (source == NULL && bytes != 0u)) {
+		return GTA4L_WIFI_BOUNDS;
+	}
+	if (writer->write(writer->context, offset, source, bytes) != 0) {
+		return GTA4L_WIFI_IO;
+	}
+	return GTA4L_WIFI_OK;
+}
+
+int
+gta4l_wifi_smem_alloc_uncached(const struct gta4l_wifi_smem_reader *reader,
+    const struct gta4l_wifi_smem_write_io *writer,
+    const struct gta4l_wifi_smem_layout *layout, uint16_t host0,
+    uint16_t host1, uint16_t item, const uint8_t *payload, uint32_t bytes,
+    struct gta4l_wifi_smem_item *allocated)
+{
+	const struct gta4l_wifi_smem_partition *partition;
+	struct gta4l_wifi_smem_item existing;
+	uint8_t header[16];
+	uint8_t zeros[64];
+	uint8_t word[4];
+	uint32_t offset;
+	uint32_t aligned;
+	uint32_t need;
+	uint32_t written;
+	uint32_t sample;
+	int status;
+
+	if (reader == NULL || writer == NULL || writer->write == NULL ||
+	    layout == NULL || allocated == NULL ||
+	    (payload == NULL && bytes != 0u) || item < 8u) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memset(allocated, 0, sizeof(*allocated));
+	status = wifi_smem_select_partition(layout, host0, host1,
+	    &partition);
+	if (status != GTA4L_WIFI_OK) {
+		return status;
+	}
+	status = wifi_smem_validate_partition(reader, partition);
+	if (status != GTA4L_WIFI_OK) {
+		return status;
+	}
+	/* Walk the uncached list and verify it ends at the free boundary. */
+	for (offset = 32u; offset < partition->uncached;) {
+		uint32_t entry_bytes;
+		uint16_t pad;
+		uint16_t gap;
+
+		if (!wifi_span(partition->uncached, offset, sizeof(header))) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		status = wifi_smem_read(reader, partition->offset + offset,
+		    header, sizeof(header));
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		entry_bytes = wifi_get32(header + 4u);
+		pad = wifi_get16(header + 8u);
+		gap = wifi_get16(header + 10u);
+		if (wifi_get16(header) != 0xa5a5u || pad > entry_bytes ||
+		    entry_bytes > UINT32_MAX - offset ||
+		    !wifi_span(partition->uncached, offset + 16u, gap) ||
+		    !wifi_span(partition->uncached, offset + 16u + gap,
+		    entry_bytes)) {
+			return GTA4L_WIFI_FORMAT;
+		}
+		if (wifi_get16(header + 2u) == item) {
+			if (wifi_get16(header + 2u) != 0u) {
+				uint32_t payload_offset = partition->offset +
+				    offset + 16u + gap;
+				uint32_t item_bytes = entry_bytes - pad;
+				uint32_t zero_bytes =
+				    (item_bytes + 7u) & ~7u;
+
+				if (item_bytes < bytes) {
+					return GTA4L_WIFI_MISMATCH;
+				}
+				memset(zeros, 0, sizeof(zeros));
+				for (written = 0u; written < zero_bytes;) {
+					uint32_t chunk = zero_bytes - written;
+
+					if (chunk > sizeof(zeros)) {
+						chunk = sizeof(zeros);
+					}
+					status = wifi_smem_write_check(
+					    reader, writer, payload_offset +
+					    written, zeros, chunk);
+					if (status != GTA4L_WIFI_OK) {
+						return status;
+					}
+					written += chunk;
+				}
+				if (bytes != 0u) {
+					status = wifi_smem_write_check(
+					    reader, writer, payload_offset,
+					    payload, bytes);
+					if (status != GTA4L_WIFI_OK) {
+						return status;
+					}
+				}
+				allocated->offset = payload_offset;
+				allocated->bytes = bytes;
+				return GTA4L_WIFI_OK;
+			}
+		}
+		offset += 16u + gap + entry_bytes;
+	}
+	if (offset != partition->uncached) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	status = gta4l_wifi_smem_find_item(reader, layout, host0, host1,
+	    item, &existing);
+	if (status == GTA4L_WIFI_OK) {
+		return GTA4L_WIFI_MISMATCH;
+	}
+	if (status != GTA4L_WIFI_ABSENT) {
+		return status;
+	}
+	if (bytes > UINT32_MAX - 7u) {
+		return GTA4L_WIFI_BOUNDS;
+	}
+	aligned = (bytes + 7u) & ~7u;
+	if (aligned > UINT32_MAX - 16u) {
+		return GTA4L_WIFI_BOUNDS;
+	}
+	need = 16u + aligned;
+	if (offset > partition->cached ||
+	    need > partition->cached - offset ||
+	    !wifi_span(partition->bytes, offset, need)) {
+		return GTA4L_WIFI_BOUNDS;
+	}
+	memset(header, 0, sizeof(header));
+	wifi_put16(header, 0xa5a5u);
+	wifi_put16(header + 2u, item);
+	wifi_put32(header + 4u, aligned);
+	wifi_put16(header + 8u, (uint16_t)(aligned - bytes));
+	wifi_put16(header + 10u, 0u);
+	status = wifi_smem_write_check(reader, writer,
+	    partition->offset + offset, header, sizeof(header));
+	if (status != GTA4L_WIFI_OK) {
+		return status;
+	}
+	memset(zeros, 0, sizeof(zeros));
+	for (written = 0u; written < aligned;) {
+		uint32_t chunk = aligned - written;
+
+		if (chunk > sizeof(zeros)) {
+			chunk = sizeof(zeros);
+		}
+		status = wifi_smem_write_check(reader, writer,
+		    partition->offset + offset + 16u + written, zeros,
+		    chunk);
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+		written += chunk;
+	}
+	if (bytes != 0u) {
+		status = wifi_smem_write_check(reader, writer,
+		    partition->offset + offset + 16u, payload, bytes);
+		if (status != GTA4L_WIFI_OK) {
+			return status;
+		}
+	}
+	sample = offset + need;
+	wifi_put32(word, sample);
+	status = wifi_smem_write_check(reader, writer,
+	    partition->offset + 12u, word, sizeof(word));
+	if (status != GTA4L_WIFI_OK) {
+		return status;
+	}
+	allocated->offset = partition->offset + offset + 16u;
+	allocated->bytes = bytes;
+	return GTA4L_WIFI_OK;
+}
+
+size_t
+gta4l_wifi_smp2p_build_outbound(uint8_t *out, size_t capacity,
+    uint16_t local_pid, uint16_t remote_pid, const char *entry,
+    uint8_t version, uint32_t features)
+{
+	size_t length;
+
+	if (out == NULL || capacity < GTA4L_WIFI_SMP2P_ITEM_BYTES ||
+	    entry == NULL || version < 1u || version > 2u ||
+	    features > 0x00ffffffu) {
+		return 0u;
+	}
+	length = strlen(entry);
+	if (length == 0u || length >= 16u) {
+		return 0u;
+	}
+	memset(out, 0, GTA4L_WIFI_SMP2P_ITEM_BYTES);
+	wifi_put32(out, 0x504d5324u);
+	wifi_put32(out + 4u, (uint32_t)version | (features << 8));
+	wifi_put32(out + 8u, (uint32_t)local_pid |
+	    ((uint32_t)remote_pid << 16));
+	wifi_put32(out + 12u, GTA4L_WIFI_SMP2P_MAX_ENTRIES |
+	    (1u << 16));
+	wifi_put32(out + 16u, 0u);
+	memcpy(out + 20u, entry, length);
+	wifi_put32(out + 36u, 0u);
+	return GTA4L_WIFI_SMP2P_ITEM_BYTES;
+}
+
+const struct gta4l_wifi_firmware_pin gta4l_wifi_modem_pins[] = {
+	{
+		.name = "modem.mdt",
+		.bytes = 9100u,
+		.sha256 = {
+			0xb7, 0x57, 0x75, 0x2d, 0x74, 0xb2, 0xe4, 0xec,
+			0x01, 0xe3, 0xc9, 0x04, 0x4b, 0x26, 0xb6, 0x97,
+			0x06, 0xb1, 0x81, 0x4f, 0xe1, 0x14, 0xb0, 0x8b,
+			0xa3, 0x65, 0xf7, 0xc5, 0x08, 0xbf, 0xde, 0x00
+		}
+	},
+	{
+		.name = "modem.b00",
+		.bytes = 1044u,
+		.sha256 = {
+			0xeb, 0xb4, 0x76, 0xfa, 0x43, 0xd4, 0xa5, 0x96,
+			0x53, 0xae, 0x6d, 0x70, 0xd8, 0x3a, 0xc9, 0xcd,
+			0xfb, 0x18, 0x4e, 0xa9, 0x02, 0x5c, 0xd4, 0xc1,
+			0xea, 0xb1, 0x1a, 0xd4, 0xf5, 0x07, 0xd3, 0xa5
+		}
+	},
+	{
+		.name = "modem.b01",
+		.bytes = 8056u,
+		.sha256 = {
+			0xf8, 0xf9, 0x00, 0xdd, 0x22, 0x84, 0x15, 0x65,
+			0xeb, 0xe9, 0xaf, 0x03, 0xd0, 0x07, 0xeb, 0x88,
+			0xd9, 0x1a, 0x5c, 0x62, 0xd2, 0x18, 0xf6, 0x13,
+			0x95, 0x3f, 0xd6, 0xdb, 0xea, 0x8f, 0xad, 0x97
+		}
+	},
+	{
+		.name = "modem.b02",
+		.bytes = 10544u,
+		.sha256 = {
+			0xf2, 0x5f, 0xd3, 0xec, 0x69, 0x35, 0xab, 0xd2,
+			0x0d, 0x61, 0xde, 0x99, 0x83, 0x32, 0xae, 0x12,
+			0xdf, 0x48, 0x8c, 0xbc, 0x4f, 0xd6, 0x00, 0x77,
+			0x26, 0x95, 0xd1, 0xd9, 0x28, 0x75, 0xe4, 0x72
+		}
+	},
+	{
+		.name = "modem.b03",
+		.bytes = 8456u,
+		.sha256 = {
+			0x6a, 0x41, 0x36, 0x40, 0xa0, 0x1b, 0x2b, 0xff,
+			0xcd, 0x53, 0x33, 0x64, 0x24, 0xcc, 0x9c, 0xf7,
+			0x06, 0x9a, 0xad, 0x98, 0x24, 0x12, 0xa6, 0xa6,
+			0x67, 0xb0, 0x2b, 0x5c, 0x25, 0x74, 0xde, 0xf1
+		}
+	},
+	{
+		.name = "modem.b04",
+		.bytes = 302860u,
+		.sha256 = {
+			0x2c, 0x8d, 0x7a, 0xd2, 0xd0, 0xc3, 0x8c, 0x28,
+			0x44, 0x60, 0xe7, 0x0c, 0x0b, 0xde, 0xb1, 0x1d,
+			0xf4, 0x51, 0xa4, 0x2f, 0x87, 0x84, 0x3e, 0x96,
+			0xd0, 0xfc, 0x26, 0x81, 0x00, 0x57, 0xed, 0x72
+		}
+	},
+	{
+		.name = "modem.b05",
+		.bytes = 72120u,
+		.sha256 = {
+			0xa1, 0x58, 0x19, 0xbb, 0x31, 0x09, 0xc7, 0x85,
+			0xb8, 0xf0, 0x14, 0xc1, 0x93, 0xad, 0x15, 0xc9,
+			0x10, 0x74, 0xea, 0x20, 0x7b, 0xc5, 0x03, 0x2e,
+			0x45, 0x90, 0x3d, 0x69, 0xa1, 0xa9, 0xda, 0x8e
+		}
+	},
+	{
+		.name = "modem.b06",
+		.bytes = 4108u,
+		.sha256 = {
+			0x91, 0x06, 0x69, 0x80, 0xbd, 0xdf, 0x61, 0x6f,
+			0xc7, 0x1b, 0x14, 0x31, 0x6b, 0xda, 0x9e, 0x82,
+			0x03, 0x08, 0xda, 0xa2, 0x89, 0x75, 0x5f, 0x3b,
+			0x97, 0x9e, 0x35, 0x4b, 0x8d, 0x7a, 0xcd, 0x03
+		}
+	},
+	{
+		.name = "modem.b07",
+		.bytes = 37012u,
+		.sha256 = {
+			0x7d, 0x8e, 0x93, 0xed, 0x9d, 0xc2, 0xa2, 0xd5,
+			0x8e, 0x0c, 0xb8, 0x1d, 0x44, 0xdc, 0x88, 0xc2,
+			0x93, 0x22, 0x61, 0x62, 0x78, 0x08, 0xde, 0x34,
+			0xd4, 0x61, 0xe3, 0xa9, 0xb2, 0x64, 0x7e, 0xbe
+		}
+	},
+	{
+		.name = "modem.b08",
+		.bytes = 323668u,
+		.sha256 = {
+			0x83, 0x61, 0x29, 0x84, 0x00, 0x89, 0x61, 0x0f,
+			0x98, 0xc1, 0x1f, 0x08, 0xc6, 0x9a, 0xc7, 0x32,
+			0x6c, 0x4c, 0xfb, 0xbe, 0x50, 0x61, 0xfe, 0x40,
+			0x91, 0x9b, 0xad, 0x4d, 0x56, 0x1d, 0x3b, 0x93
+		}
+	},
+	{
+		.name = "modem.b09",
+		.bytes = 1603956u,
+		.sha256 = {
+			0x59, 0x10, 0x9f, 0xc3, 0xa4, 0x8f, 0xe6, 0xca,
+			0x4d, 0xbb, 0x7b, 0x0b, 0x14, 0xd3, 0x71, 0x43,
+			0x88, 0x79, 0xd6, 0xc6, 0xb3, 0x8d, 0x19, 0xd6,
+			0x96, 0x8a, 0xe0, 0xf3, 0x18, 0xf4, 0x80, 0xfd
+		}
+	},
+	{
+		.name = "modem.b10",
+		.bytes = 655360u,
+		.sha256 = {
+			0xc2, 0x20, 0xce, 0x05, 0xdd, 0x36, 0xbe, 0x11,
+			0xdf, 0xbc, 0x02, 0x70, 0x94, 0x87, 0x5d, 0xc4,
+			0x34, 0xfa, 0x8d, 0x32, 0x21, 0x13, 0xea, 0x1c,
+			0xe2, 0xbd, 0x83, 0x58, 0x4e, 0x22, 0x6b, 0x9d
+		}
+	},
+	{
+		.name = "modem.b11",
+		.bytes = 1344u,
+		.sha256 = {
+			0x03, 0x60, 0x64, 0x89, 0xc5, 0x0d, 0x80, 0xf6,
+			0x02, 0x71, 0x90, 0xf2, 0x88, 0xf1, 0x68, 0x97,
+			0x00, 0x12, 0xeb, 0xc4, 0x1f, 0xed, 0xff, 0xde,
+			0xa5, 0x0c, 0xd7, 0xbb, 0x4f, 0xee, 0x54, 0x27
+		}
+	},
+	{
+		.name = "modem.b12",
+		.bytes = 1916752u,
+		.sha256 = {
+			0xc9, 0xb6, 0x06, 0x64, 0x93, 0x47, 0x54, 0xb5,
+			0x9c, 0x46, 0xf5, 0x7d, 0x98, 0xad, 0xbf, 0x51,
+			0x77, 0x67, 0x57, 0xb8, 0x62, 0x74, 0x67, 0x0e,
+			0x94, 0x76, 0x4a, 0x88, 0xe6, 0xe8, 0x93, 0x34
+		}
+	},
+	{
+		.name = "modem.b14",
+		.bytes = 284u,
+		.sha256 = {
+			0x28, 0x7f, 0x90, 0xf8, 0xa3, 0x7b, 0x61, 0xc0,
+			0x1c, 0x15, 0xf4, 0x44, 0x0a, 0xb7, 0xb9, 0x47,
+			0x01, 0x91, 0x76, 0x9e, 0x5f, 0xb9, 0x21, 0xfc,
+			0xb3, 0x7a, 0x2e, 0xed, 0x95, 0x84, 0x8b, 0xc7
+		}
+	},
+	{
+		.name = "modem.b15",
+		.bytes = 639424u,
+		.sha256 = {
+			0x7d, 0xf8, 0x75, 0x53, 0xc3, 0x68, 0x73, 0x5b,
+			0xd3, 0xb7, 0xa1, 0x96, 0x44, 0x26, 0xfa, 0xba,
+			0xab, 0xc5, 0xab, 0x88, 0x92, 0xb9, 0x63, 0x33,
+			0x5b, 0xe9, 0x92, 0x82, 0xb9, 0xc8, 0xbf, 0x0f
+		}
+	},
+	{
+		.name = "modem.b16",
+		.bytes = 397584u,
+		.sha256 = {
+			0x1e, 0xb8, 0xec, 0xd1, 0xa7, 0xa7, 0x3f, 0x72,
+			0x18, 0x7d, 0x84, 0xb2, 0x44, 0x16, 0x01, 0x20,
+			0x87, 0xb8, 0x21, 0x07, 0x2c, 0x42, 0xf5, 0x29,
+			0xd6, 0x84, 0xb4, 0x46, 0x22, 0xb8, 0x77, 0x66
+		}
+	},
+	{
+		.name = "modem.b17",
+		.bytes = 2932665u,
+		.sha256 = {
+			0xe1, 0x28, 0x9f, 0xd6, 0xb2, 0x24, 0xb1, 0xda,
+			0x70, 0xb8, 0xa2, 0x89, 0xa8, 0xb9, 0x38, 0x1e,
+			0xbc, 0x4d, 0xc4, 0x89, 0x09, 0xe1, 0x34, 0xed,
+			0xb4, 0xbb, 0x31, 0x38, 0x24, 0x68, 0xb4, 0xcc
+		}
+	},
+	{
+		.name = "modem.b18",
+		.bytes = 2951468u,
+		.sha256 = {
+			0x4d, 0x85, 0xbc, 0xcf, 0xe0, 0x93, 0x45, 0x97,
+			0x16, 0x0d, 0x62, 0xbc, 0x86, 0x98, 0xe9, 0x97,
+			0xc6, 0xde, 0xdf, 0x7f, 0x1d, 0xe2, 0x2f, 0x9a,
+			0xe8, 0xc4, 0xe7, 0xd2, 0x3b, 0xde, 0xf2, 0x95
+		}
+	},
+	{
+		.name = "modem.b21",
+		.bytes = 82688u,
+		.sha256 = {
+			0x3c, 0x20, 0x65, 0x91, 0x55, 0x0f, 0xc1, 0x7c,
+			0xbb, 0x56, 0x10, 0x71, 0xfc, 0xb8, 0xfe, 0x13,
+			0xdb, 0xd5, 0xb1, 0x98, 0xed, 0xf6, 0xa2, 0x86,
+			0xb3, 0x28, 0xc9, 0x66, 0x0e, 0xed, 0x0d, 0x34
+		}
+	},
+	{
+		.name = "modem.b22",
+		.bytes = 28991552u,
+		.sha256 = {
+			0xc1, 0x6e, 0xc3, 0xc8, 0xae, 0x10, 0xf8, 0xb1,
+			0xfe, 0x29, 0xde, 0x62, 0x83, 0xe7, 0x10, 0x3c,
+			0x13, 0x67, 0x92, 0x59, 0x69, 0xda, 0x79, 0x93,
+			0x95, 0xd9, 0x6a, 0x02, 0x94, 0x35, 0x1a, 0xd0
+		}
+	},
+	{
+		.name = "modem.b23",
+		.bytes = 10653632u,
+		.sha256 = {
+			0xdc, 0x2f, 0xa9, 0x39, 0x16, 0xd1, 0x08, 0x0a,
+			0x90, 0xfd, 0xcd, 0x95, 0x61, 0xa9, 0x33, 0xa6,
+			0xdf, 0x8b, 0x16, 0xf5, 0x63, 0x26, 0x28, 0x3c,
+			0x97, 0x30, 0xf1, 0x9d, 0xc8, 0x1c, 0x71, 0x19
+		}
+	},
+	{
+		.name = "modem.b24",
+		.bytes = 568751u,
+		.sha256 = {
+			0x5f, 0x74, 0xa0, 0xc8, 0x41, 0x16, 0x41, 0x78,
+			0x8d, 0xff, 0x15, 0x7d, 0x97, 0xae, 0xe8, 0x81,
+			0x88, 0x03, 0x8a, 0x95, 0xe5, 0xea, 0x73, 0x62,
+			0xf3, 0x5b, 0xb6, 0x32, 0x0a, 0x08, 0x56, 0x29
+		}
+	},
+	{
+		.name = "modem.b25",
+		.bytes = 45u,
+		.sha256 = {
+			0xc7, 0x43, 0x8e, 0x58, 0x4f, 0x36, 0xef, 0x4a,
+			0xcd, 0x33, 0xe1, 0x80, 0x63, 0x73, 0xeb, 0xee,
+			0x5c, 0xf1, 0x23, 0xa0, 0x78, 0x5d, 0xaf, 0xb5,
+			0xef, 0x46, 0x6a, 0xa3, 0x84, 0x44, 0x51, 0x69
+		}
+	},
+	{
+		.name = "modem.b26",
+		.bytes = 472392u,
+		.sha256 = {
+			0xed, 0x19, 0xd9, 0xdc, 0xf9, 0x18, 0xaf, 0xe9,
+			0x35, 0x88, 0xad, 0x8e, 0x01, 0x7e, 0x9d, 0x92,
+			0x21, 0xdf, 0x65, 0x31, 0xa6, 0xd9, 0x0d, 0xe5,
+			0xbc, 0x6c, 0x3e, 0x0e, 0xdc, 0x58, 0x38, 0xb7
+		}
+	},
+	{
+		.name = "modem.b27",
+		.bytes = 72932u,
+		.sha256 = {
+			0x48, 0x25, 0xaf, 0xab, 0xe5, 0x64, 0xf9, 0x5f,
+			0x72, 0x75, 0x5b, 0x75, 0x77, 0x4e, 0xe3, 0xec,
+			0xf9, 0xfe, 0xc4, 0x5a, 0xd5, 0x52, 0xa4, 0xa1,
+			0x34, 0x0d, 0xf5, 0xef, 0xda, 0x73, 0x54, 0x07
+		}
+	},
+	{
+		.name = "modem.b28",
+		.bytes = 4984u,
+		.sha256 = {
+			0x1f, 0xa2, 0x2f, 0xbc, 0xe7, 0x04, 0x5c, 0xdd,
+			0x67, 0x16, 0xfe, 0x59, 0x6f, 0x76, 0x8e, 0xad,
+			0xd2, 0xb2, 0x39, 0xf2, 0x01, 0x12, 0xff, 0xb6,
+			0x01, 0xc4, 0x77, 0xed, 0xef, 0xd3, 0x78, 0x74
+		}
+	},
+	{
+		.name = "modem.b29",
+		.bytes = 176u,
+		.sha256 = {
+			0x23, 0x5f, 0x8c, 0x7f, 0xba, 0xc8, 0x9a, 0xa4,
+			0x4a, 0x44, 0x72, 0xb3, 0x33, 0x88, 0x0c, 0x7c,
+			0x8d, 0x79, 0x1f, 0x80, 0x07, 0x31, 0xf8, 0xab,
+			0x2c, 0x01, 0x9c, 0xad, 0x8e, 0x43, 0x25, 0x75
+		}
+	}
+};
+const size_t gta4l_wifi_modem_pin_count =
+    sizeof(gta4l_wifi_modem_pins) / sizeof(gta4l_wifi_modem_pins[0]);
+
+/* ---- W2 modem firmware pin manifest ----------------------------------- */
+const struct gta4l_wifi_firmware_pin *
+gta4l_wifi_modem_pin_find(const char *name)
+{
+	size_t i;
+
+	if (name == NULL) {
+		return NULL;
+	}
+	for (i = 0; i < gta4l_wifi_modem_pin_count; i++) {
+		if (wifi_name_equal(gta4l_wifi_modem_pins[i].name, name)) {
+			return &gta4l_wifi_modem_pins[i];
+		}
+	}
+	return NULL;
+}

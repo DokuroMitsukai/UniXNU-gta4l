@@ -251,8 +251,10 @@ Pending W0 completion items:
    diagnostic image and is recorded in [wifi-bringup-plan.md](wifi-bringup-plan.md)
    stage W1: valid SMEM v12 `$TOC`, cold GLINK/SMP2P state, free SMMU SMR 5/CB 4
    with no SID `0x1a0` match, and working EL1 SMC with PIL auth/SHM-Bridge
-   availability. The direct `PAS_IS_SUPPORTED(4)` query returned 0 and remains
-   a W2 prerequisite to resolve.
+   availability. The direct `PAS_IS_SUPPORTED(4)` query still returns 0, but
+   W2 proved TZ accepts `pas_init_image(4)`, `pas_mem_setup(4, 0x4ab00000,
+   0x6900000)` and `pas_auth_and_reset(4)` (status 0/result 0), matching
+   mainline PAS which does not gate on `pas_supported`.
 
 ## Appendix: `bdwlan*` hashes in the SM-T505N extract
 

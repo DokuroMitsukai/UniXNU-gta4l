@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HEADER = ROOT / 'package' / 'Gta4lWifiCore.h'
 CORE = ROOT / 'package' / 'Gta4lWifiCore.c'
 MPSS = ROOT / 'package' / 'Gta4lWifiMpss.c'
+EMMC = ROOT / 'package' / 'Gta4lEmmcBlock.cpp'
 TEST_C = ROOT / 'scripts' / 'test-gta4l-wifi-core.c'
 BUILD = ROOT / 'scripts' / 'build-gta4l-wifi.py'
 PATCH = ROOT / 'patches' / 'xnu' / 'gta4l-wifi-probe.patch'
@@ -90,7 +91,27 @@ def check_static():
             'gta4l_wifi_smmu_scan_smr',
             'gta4l_wifi_smmu_scan_cb',
             'gta4l_wifi_smmu_scan_finish',
-            'gta4l_wifi_firmware_verify'):
+            'gta4l_wifi_firmware_verify',
+            'gta4l_wifi_gpt_find',
+            'gta4l_wifi_fat_mount',
+            'gta4l_wifi_fat_find',
+            'gta4l_wifi_fat_read_pinned',
+            'gta4l_wifi_mdt_parse',
+            'gta4l_wifi_mdt_segment_place',
+            'gta4l_wifi_rpm_toc_parse',
+            'gta4l_wifi_rpm_glink_init',
+            'gta4l_wifi_rpm_glink_start',
+            'gta4l_wifi_rpm_glink_open',
+            'gta4l_wifi_rpm_glink_poll',
+            'gta4l_wifi_rpm_glink_send',
+            'gta4l_wifi_rpm_parse_response',
+            'gta4l_wifi_scm_pas_init_image',
+            'gta4l_wifi_scm_pas_mem_setup',
+            'gta4l_wifi_scm_pas_auth_and_reset',
+            'gta4l_wifi_scm_call_ok',
+            'gta4l_wifi_smem_alloc_uncached',
+            'gta4l_wifi_smp2p_build_outbound',
+            'gta4l_wifi_modem_pin_find'):
         assert needle in header and needle in core + header, needle
     for needle in (
             '#define GTA4L_WIFI_SMMU_REG_SMR(index)',
@@ -100,7 +121,11 @@ def check_static():
             '#define GTA4L_WIFI_SCM_SVC_INFO 0x06u',
             '#define GTA4L_WIFI_SCM_SVC_PIL 0x02u',
             '#define GTA4L_WIFI_SCM_PAS_IS_SUPPORTED 0x07u',
-            '#define GTA4L_WIFI_SCM_INTERRUPTED 1'):
+            '#define GTA4L_WIFI_SCM_INTERRUPTED 1',
+            '#define GTA4L_WIFI_RPM_TOC_MAGIC 0x67727430u',
+            '#define GTA4L_WIFI_SMP2P_ITEM_BYTES',
+            '#define GTA4L_WIFI_SCM_PAS_INIT_IMAGE 0x01u',
+            '#define GTA4L_WIFI_SCM_PAS_MEM_SETUP 0x02u'):
         assert needle in header, needle
 
     # The core stays portable: no IOKit/XNU/Linux headers or allocation.
@@ -117,8 +142,11 @@ def check_static():
     assert 'GTA4L_WIFI_SMEM_HOST_MODEM' in core
     assert 'GTA4L_WIFI_UNSUPPORTED' in core
 
-    # W1 probe: opt-in via gta4l-wifi=1 only, 18-only, read-only.
+    # W1/W2 adapter: opt-in via gta4l-wifi=1 (read-only) or =2 (MPSS boot),
+    # 18-only. The W1 section stays read-only; W2 writes are confined to the
+    # RPM/SMP2P/module loader path below.
     mpss = MPSS.read_text()
+    emmc = EMMC.read_text()
     build = BUILD.read_text()
     patch = PATCH.read_text()
     board = BOARD.read_text()
@@ -148,21 +176,72 @@ def check_static():
             'GTA4L_WIFI_SCM_INTERRUPTED',
             'smem status=', 'smmu-hdr', 'smmu-scan',
             'tz info-pil-supported', 'tz pas-supported',
-            'mode != 1u', 'gta4l_wifi_probe_start'):
+            'mode != 1u && mode != 2u', 'mode == 2u',
+            'gta4l_wifi_probe_start'):
         assert needle in mpss, needle
-    code = re.sub(r'/\*.*?\*/', '', mpss, flags=re.S)
-    code = re.sub(r'//[^\n]*', '', code)
-    for banned in ('0x003d3000', '3d3000', 'TCSR', 'tcsr',
-                   '0x045f0000', '0x06080000', '0x4ab00000',
+    w2_marker = '/* ---- W2 MPSS boot: RPM votes, modem firmware and TZ PAS'
+    assert w2_marker in mpss
+    w1_code = mpss.split(w2_marker, 1)[0]
+    w2_code = mpss.split(w2_marker, 1)[1]
+    for label, code in (('W1', w1_code), ('W2', w2_code)):
+        code = re.sub(r'/\*.*?\*/', '', code, flags=re.S)
+        code = re.sub(r'//[^\n]*', '', code)
+        for banned in ('0x003d3000', '3d3000', 'TCSR', 'tcsr',
+                       'reboot', 'PE_halt',
+                       'ADSP', 'SLPI', 'CDSP', '/dev/pmem'):
+            assert banned not in code, (label, banned)
+    w1_clean = re.sub(r'/\*.*?\*/', '', w1_code, flags=re.S)
+    w1_clean = re.sub(r'//[^\n]*', '', w1_clean)
+    for banned in ('0x045f0000', '0x06080000', '0x4ab00000',
                    '0x51900000', 'PAS_INIT_IMAGE', 'PAS_MEM_SETUP',
                    'gta4l_wifi_rpm_build', 'gta4l_wifi_wlfw',
-                   'gta4l_wifi_qrtr', 'reboot', 'PE_halt',
-                   'ml_io_map_unmappable', 'ADSP', 'SLPI', 'CDSP'):
-        assert banned not in code, banned
+                   'gta4l_wifi_qrtr', 'ml_io_map_unmappable'):
+        assert banned not in w1_clean, banned
     # No MMIO store in the W1 adapter; only SMC reads and register reads.
-    assert not re.search(r'\*\s*\(\s*volatile[^)]*\)\s*=', code)
-    assert not re.search(r'\b(wp|gta4l)_write', code)
+    assert not re.search(r'\*\s*\(\s*volatile[^)]*\)\s*=', w1_clean)
+    assert not re.search(r'\b(wp|gta4l)_write', w1_clean)
     assert 'smc #0' in mpss
+    for needle in (
+            'GTA4L_WIFI_RPM_MSG_RAM_BASE',
+            'GTA4L_WIFI_APCS_GLB_BASE',
+            'GTA4L_WIFI_MODEM_REGION_BASE',
+            'gta4l_wifi_rpm_toc_parse',
+            'gta4l_wifi_rpm_glink_init',
+            'gta4l_wifi_rpm_glink_start',
+            'gta4l_wifi_rpm_glink_open',
+            'gta4l_wifi_rpm_glink_send',
+            'gta4l_wifi_rpm_glink_poll',
+            'gta4l_wifi_gpt_find',
+            'gta4l_wifi_fat_mount',
+            'gta4l_wifi_fat_read_pinned',
+            'gta4l_wifi_mdt_parse',
+            'gta4l_wifi_mdt_segment_place',
+            'gta4l_wifi_scm_pas_init_image',
+            'gta4l_wifi_scm_pas_mem_setup',
+            'gta4l_wifi_scm_pas_auth_and_reset',
+            'gta4l_wifi_scm_call_ok',
+            'gta4l_wifi_smem_alloc_uncached',
+            'gta4l_wifi_smp2p_build_outbound',
+            'gta4l_wifi_modem_pin_find',
+            'ml_io_map_unmappable',
+            'IOMallocContiguous',
+            'IOFreeContiguous',
+            'FlushPoC_DcacheRegion',
+            'gta4l_emmc_wifi_ready',
+            'gta4l_emmc_wifi_read',
+            'fw-gpt', 'fw-fat', 'fw-mdt', 'fw-seg',
+            'rpm-toc', 'rpm-vote', 'rpm-resp', 'pas-init',
+            'pas-mem-setup', 'pas-auth', 'mpss-state', 'mpss-ready',
+            'smp2p out'):
+        assert needle in w2_code, needle
+    for banned in ('"apnhlos"', '"fsg"', '"fsc"', '"modemst1"',
+                   '"modemst2"', '"persist"', '"RECOVERY"', '"EFS"'):
+        assert banned not in w2_code, banned
+    # Raw eMMC firmware export is read-only and aligned.
+    for needle in ('gta4l_emmc_wifi_ready', 'gta4l_emmc_wifi_read',
+                   'firmwareRead'):
+        assert needle in emmc, needle
+    assert 'gta4l_emmc_wifi_write' not in emmc
     # Build script compiles both objects into the one archive and stays
     # behind the normal bsd_init compile record.
     for needle in ('Gta4lWifiCore.c', 'Gta4lWifiMpss.c',
