@@ -4,7 +4,7 @@
 
 Covers the ADT identity a Mac looks up in MobileDevice's device map (chip-id
 from [payload.adt], board-id and security-domain from /chosen), the lock state
-default (aks-sls=3), the one-fsid statfs patch and the 18 prelink roots for
+default (aks-sls=3, hardcoded in Gta4lKeyStoreProbe.cpp), the one-fsid statfs patch and the 18 prelink roots for
 IOUSBDeviceFamily and AppleUSBDeviceMux. No kernel or device is touched.
 """
 import argparse
@@ -44,7 +44,11 @@ def main():
     o18chosen = o18['adt']['chosen']['u32']
     assert o18chosen['board-id'] == 28 and o18chosen['security-domain'] == 1, o18chosen
     defaults = [line.split('#', 1)[0].strip() for line in DEFAULTS.read_text().splitlines()]
-    assert 'aks-sls=3' in defaults and any(x.startswith('aks-sls=') for x in defaults)
+    assert not any(x.startswith(('aks=', 'aks-sls=', 'offline-key-events='))
+                   for x in defaults), 'keystore defaults are hardcoded in code'
+    keystore = (ROOT / 'package' / 'Gta4lKeyStoreProbe.cpp').read_text()
+    assert 'unsigned value = 1;' in keystore and 'unsigned value = 3;' in keystore
+    assert 'unsigned enabled = 1, state = 1, original = 0;' in keystore
     cmd17 = board['payload']['kernel_args']
     assert 'aks-sls=3' in cmd17
     assert any(x.startswith('disable-jobs=') and 'com.apple.fairplayd.A2' in x

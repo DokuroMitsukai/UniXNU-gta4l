@@ -86,7 +86,11 @@ and the host tests.
 `scripts/package.sh` is the verbatim UniXNU template. `board.toml` sets an
 80 MiB payload that fits the 100,663,296-byte BOOT partition; the 18.7.12
 profile keeps `gta4l-boot-logo=1` on its explicit command line and compiles
-40 defaults (824 B), while 17.7.11 keeps explicit arguments only. Gen 149
+10 shared system-routing defaults (246 B), while confirmed hardware services
+default on in their drivers and 17.7.11 keeps explicit arguments only. The
+default-on validation image (`boot-18-defaults.img`, log generation 157)
+resolves the 18.7.12 button regression and verifies the default-on hardware
+services; Gen 149
 (`d769ce5f…`; kernel `022da6e5…`, payload `135e1fe6…`) was the third and
 final planned BOOT-only flash with full readback (post full p69 `bdfc5b5e…`,
 all protected checks matched); the owner booted it twice and the seven Apple
