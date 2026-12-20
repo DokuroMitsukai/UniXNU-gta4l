@@ -414,6 +414,7 @@ archives = [
   "build-gta4l-boot-args.py",
   "build-gta4l-battery.py",
   "build-gta4l-reboot-probe.py",
+  "build-gta4l-wifi.py",
   "build-gta4l-reset.py",
   "build-gta4l-usb.py",
   "build-gta4l-usb-device.py",

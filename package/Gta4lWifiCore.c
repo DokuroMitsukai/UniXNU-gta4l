@@ -1389,6 +1389,235 @@ gta4l_wifi_smmu_translate(const struct gta4l_wifi_smmu_tables *tables,
 	return GTA4L_WIFI_OK;
 }
 
+/* ---- W1 read-only probe helpers --------------------------------------- */
+uint64_t
+gta4l_wifi_scm_function(uint32_t owner, uint32_t service, uint32_t command,
+    int fast)
+{
+	uint64_t value = GTA4L_WIFI_SCM_SMC64 |
+	    ((uint64_t)(owner & 0x3fu) << 24) |
+	    ((uint64_t)(service & 0xffu) << 8) | (command & 0xffu);
+
+	if (fast != 0) {
+		value |= GTA4L_WIFI_SCM_FAST_CALL;
+	}
+	return value;
+}
+
+void
+gta4l_wifi_scm_is_call_available(uint32_t service, uint32_t command,
+    struct gta4l_wifi_scm_call *call)
+{
+	if (call == NULL) {
+		return;
+	}
+	memset(call, 0, sizeof(*call));
+	call->function = gta4l_wifi_scm_function(GTA4L_WIFI_SCM_OWNER_SIP,
+	    GTA4L_WIFI_SCM_SVC_INFO, GTA4L_WIFI_SCM_INFO_IS_CALL_AVAIL, 1);
+	call->arginfo = 1u;
+	call->args[0] = ((uint64_t)GTA4L_WIFI_SCM_OWNER_SIP << 24) |
+	    ((uint64_t)(service & 0xffu) << 8) | (command & 0xffu);
+}
+
+void
+gta4l_wifi_scm_pas_supported(uint32_t pas_id,
+    struct gta4l_wifi_scm_call *call)
+{
+	if (call == NULL) {
+		return;
+	}
+	memset(call, 0, sizeof(*call));
+	call->function = gta4l_wifi_scm_function(GTA4L_WIFI_SCM_OWNER_SIP,
+	    GTA4L_WIFI_SCM_SVC_PIL, GTA4L_WIFI_SCM_PAS_IS_SUPPORTED, 0);
+	call->arginfo = 1u;
+	call->args[0] = pas_id;
+}
+
+int
+gta4l_wifi_scm_result_supported(int64_t status, uint64_t result)
+{
+	return status == 0 && result != 0u;
+}
+
+int
+gta4l_wifi_glink_descriptor_parse(const uint8_t *data, size_t length,
+    uint32_t tx_bytes, uint32_t rx_bytes,
+    struct gta4l_wifi_glink_descriptor *descriptor)
+{
+	if (data == NULL || descriptor == NULL ||
+	    length < GTA4L_WIFI_GLINK_DESC_BYTES) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memset(descriptor, 0, sizeof(*descriptor));
+	descriptor->tx_tail = wifi_get32(data + 0);
+	descriptor->tx_head = wifi_get32(data + 4);
+	descriptor->rx_tail = wifi_get32(data + 8);
+	descriptor->rx_head = wifi_get32(data + 12);
+	descriptor->bounded = (tx_bytes != 0u && rx_bytes != 0u &&
+	    descriptor->tx_tail < tx_bytes &&
+	    descriptor->tx_head < tx_bytes &&
+	    descriptor->rx_tail < rx_bytes &&
+	    descriptor->rx_head < rx_bytes) ? 1u : 0u;
+	return GTA4L_WIFI_OK;
+}
+
+int
+gta4l_wifi_smmu_smr_matches(uint32_t smr, uint16_t sid)
+{
+	uint32_t mask;
+
+	if ((smr & GTA4L_WIFI_SMMU_SMR_VALID) == 0u) {
+		return 0;
+	}
+	mask = (smr >> GTA4L_WIFI_SMMU_SMR_MASK_SHIFT) &
+	    GTA4L_WIFI_SMMU_SMR_ID_MASK;
+	return ((((uint32_t)sid ^ smr) & ~mask &
+	    GTA4L_WIFI_SMMU_SMR_ID_MASK) == 0u) ? 1 : 0;
+}
+
+int
+gta4l_wifi_smmu_scan_init(struct gta4l_wifi_smmu_scan *scan,
+    uint32_t scr0, uint32_t id0, uint32_t id1, uint32_t id2)
+{
+	uint32_t nsmrg;
+	uint32_t numcb;
+	uint32_t numpage;
+	uint32_t pgshift;
+	uint32_t gr1;
+	uint32_t last_base;
+
+	if (scan == NULL) {
+		return GTA4L_WIFI_FORMAT;
+	}
+	memset(scan, 0, sizeof(*scan));
+	scan->scr0 = scr0;
+	scan->id0 = id0;
+	scan->id1 = id1;
+	scan->id2 = id2;
+	scan->free_smr = -1;
+	scan->free_cb = -1;
+	scan->match_index = 0xffffffffu;
+	nsmrg = id0 & GTA4L_WIFI_SMMU_ID0_NUMSMRG_MASK;
+	if (nsmrg > GTA4L_WIFI_SMMU_MAX_STREAMS) {
+		nsmrg = GTA4L_WIFI_SMMU_MAX_STREAMS;
+	}
+	numcb = id1 & GTA4L_WIFI_SMMU_ID1_NUMCB_MASK;
+	pgshift = (id1 & GTA4L_WIFI_SMMU_ID1_PAGESIZE) != 0u ? 16u : 12u;
+	numpage = 1u << (((id1 >> GTA4L_WIFI_SMMU_ID1_NUMPAGENDXB_SHIFT) &
+	    GTA4L_WIFI_SMMU_ID1_NUMPAGENDXB_MASK) + 1u);
+	gr1 = 1u << pgshift;
+	scan->nsmrg = nsmrg;
+	scan->numcb = numcb;
+	scan->pgshift = pgshift;
+	scan->numpage = numpage;
+	scan->gr1_offset = gr1;
+	scan->layout_valid = 0u;
+	if (numcb == 0u || numcb > GTA4L_WIFI_SMMU_MAX_CB ||
+	    nsmrg == 0u) {
+		return GTA4L_WIFI_OK;
+	}
+	last_base = (numpage + numcb - 1u) << pgshift;
+	if (last_base < (numpage << pgshift) ||
+	    last_base + 0x100u > GTA4L_WIFI_SMMU_SIZE ||
+	    gr1 + GTA4L_WIFI_SMMU_GR1_CBA2R(numcb) > GTA4L_WIFI_SMMU_SIZE) {
+		return GTA4L_WIFI_OK;
+	}
+	scan->layout_valid = 1u;
+	return GTA4L_WIFI_OK;
+}
+
+void
+gta4l_wifi_smmu_scan_smr(struct gta4l_wifi_smmu_scan *scan,
+    uint32_t index, uint32_t smr, uint32_t s2cr)
+{
+	uint32_t type;
+	uint32_t cb;
+
+	if (scan == NULL || index >= scan->nsmrg) {
+		return;
+	}
+	if ((smr & GTA4L_WIFI_SMMU_SMR_VALID) == 0u) {
+		if (scan->free_smr < 0) {
+			scan->free_smr = (int32_t)index;
+			scan->free_smr_s2cr = s2cr;
+		}
+		return;
+	}
+	scan->valid_smrs++;
+	if (gta4l_wifi_smmu_smr_matches(smr,
+	    (uint16_t)GTA4L_WIFI_SMMU_SID)) {
+		if (scan->matching_smrs == 0u) {
+			scan->match_index = index;
+			scan->match_smr = smr;
+			scan->match_s2cr = s2cr;
+			scan->match_type = (s2cr >>
+			    GTA4L_WIFI_SMMU_S2CR_TYPE_SHIFT) &
+			    GTA4L_WIFI_SMMU_S2CR_TYPE_MASK;
+			scan->match_cb = s2cr &
+			    GTA4L_WIFI_SMMU_S2CR_CBNDX_MASK;
+		}
+		scan->matching_smrs++;
+	}
+	type = (s2cr >> GTA4L_WIFI_SMMU_S2CR_TYPE_SHIFT) &
+	    GTA4L_WIFI_SMMU_S2CR_TYPE_MASK;
+	if (type == GTA4L_WIFI_SMMU_TYPE_TRANSLATE) {
+		cb = s2cr & GTA4L_WIFI_SMMU_S2CR_CBNDX_MASK;
+		if (cb < GTA4L_WIFI_SMMU_MAX_CB) {
+			scan->cb_used[cb >> 5] |= 1u << (cb & 31u);
+		}
+	}
+}
+
+void
+gta4l_wifi_smmu_scan_cb(struct gta4l_wifi_smmu_scan *scan,
+    uint32_t cb, uint32_t cbar, uint32_t cba2r, uint32_t sctlr)
+{
+	(void)cba2r;
+	if (scan == NULL || cb >= scan->numcb ||
+	    cb >= GTA4L_WIFI_SMMU_MAX_CB) {
+		return;
+	}
+	scan->cb_scanned++;
+	if (cbar != 0u || (sctlr & GTA4L_WIFI_SMMU_SCTLR_M) != 0u) {
+		scan->cb_busy[cb >> 5] |= 1u << (cb & 31u);
+	}
+}
+
+uint32_t
+gta4l_wifi_smmu_scan_cb_base(const struct gta4l_wifi_smmu_scan *scan,
+    uint32_t cb)
+{
+	if (scan == NULL || scan->layout_valid == 0u ||
+	    cb >= scan->numcb) {
+		return 0u;
+	}
+	return (scan->numpage + cb) << scan->pgshift;
+}
+
+void
+gta4l_wifi_smmu_scan_finish(struct gta4l_wifi_smmu_scan *scan)
+{
+	uint32_t cb;
+
+	if (scan == NULL) {
+		return;
+	}
+	scan->free_cb = -1;
+	if (scan->layout_valid == 0u) {
+		return;
+	}
+	for (cb = 0; cb < scan->numcb; cb++) {
+		uint32_t word = cb >> 5;
+		uint32_t bit = 1u << (cb & 31u);
+
+		if ((scan->cb_used[word] & bit) == 0u &&
+		    (scan->cb_busy[word] & bit) == 0u) {
+			scan->free_cb = (int32_t)cb;
+			return;
+		}
+	}
+}
+
 /* ---- firmware SHA-256 and pinned manifest ----------------------------- */
 static const uint32_t wifi_sha256_k[64] = {
 	0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,

@@ -1006,6 +1006,215 @@ test_sha_and_pins(void)
 	    GTA4L_WIFI_FORMAT);
 }
 
+/* ---- W1 probe helpers ------------------------------------------------- */
+static void
+test_scm_pas(void)
+{
+	struct gta4l_wifi_scm_call call;
+
+	CHECK_EQ(gta4l_wifi_scm_function(GTA4L_WIFI_SCM_OWNER_SIP,
+	    GTA4L_WIFI_SCM_SVC_INFO, GTA4L_WIFI_SCM_INFO_IS_CALL_AVAIL, 1),
+	    0xc2000601ull);
+	CHECK_EQ(gta4l_wifi_scm_function(GTA4L_WIFI_SCM_OWNER_SIP,
+	    GTA4L_WIFI_SCM_SVC_PIL, GTA4L_WIFI_SCM_PAS_IS_SUPPORTED, 0),
+	    0x42000207ull);
+	CHECK_EQ(gta4l_wifi_scm_function(GTA4L_WIFI_SCM_OWNER_SIP,
+	    GTA4L_WIFI_SCM_SVC_PIL, GTA4L_WIFI_SCM_PAS_AUTH_AND_RESET, 0),
+	    0x42000205ull);
+	CHECK_EQ(gta4l_wifi_scm_function(GTA4L_WIFI_SCM_OWNER_SIP,
+	    GTA4L_WIFI_SCM_SVC_MP, GTA4L_WIFI_SCM_MP_SHM_BRIDGE_ENABLE, 0),
+	    0x42000c1cull);
+	CHECK_EQ(gta4l_wifi_scm_function(0x3fu, 0x1ffu, 0x1ffu, 0),
+	    0x7f00ffffull);
+
+	memset(&call, 0xaa, sizeof(call));
+	gta4l_wifi_scm_is_call_available(GTA4L_WIFI_SCM_SVC_PIL,
+	    GTA4L_WIFI_SCM_PAS_IS_SUPPORTED, &call);
+	CHECK_EQ(call.function, 0xc2000601ull);
+	CHECK_EQ(call.arginfo, 1u);
+	CHECK_EQ(call.args[0], 0x02000207ull);
+	CHECK_EQ(call.args[1], 0u);
+	CHECK_EQ(call.args[2], 0u);
+	CHECK_EQ(call.args[3], 0u);
+
+	memset(&call, 0xaa, sizeof(call));
+	gta4l_wifi_scm_pas_supported(GTA4L_WIFI_MPSS_PAS_ID, &call);
+	CHECK_EQ(call.function, 0x42000207ull);
+	CHECK_EQ(call.arginfo, 1u);
+	CHECK_EQ(call.args[0], 4u);
+	CHECK_EQ(call.args[1], 0u);
+	CHECK_EQ(call.args[2], 0u);
+	CHECK_EQ(call.args[3], 0u);
+
+	CHECK_EQ(gta4l_wifi_scm_result_supported(0, 1u), 1);
+	CHECK_EQ(gta4l_wifi_scm_result_supported(0, 0u), 0);
+	CHECK_EQ(gta4l_wifi_scm_result_supported(GTA4L_WIFI_SCM_BUSY, 1u), 0);
+	CHECK_EQ(gta4l_wifi_scm_result_supported(
+	    GTA4L_WIFI_SCM_INTERRUPTED, 1u), 0);
+	gta4l_wifi_scm_is_call_available(0u, 0u, NULL);
+	gta4l_wifi_scm_pas_supported(0u, NULL);
+}
+
+static void
+test_glink_descriptor(void)
+{
+	uint8_t raw[16];
+	struct gta4l_wifi_glink_descriptor descriptor;
+
+	put32(raw + 0, 0x10u);
+	put32(raw + 4, 0x20u);
+	put32(raw + 8, 0x30u);
+	put32(raw + 12, 0x40u);
+	CHECK_EQ(gta4l_wifi_glink_descriptor_parse(raw, sizeof(raw),
+	    0x100u, 0x200u, &descriptor), GTA4L_WIFI_OK);
+	CHECK_EQ(descriptor.tx_tail, 0x10u);
+	CHECK_EQ(descriptor.tx_head, 0x20u);
+	CHECK_EQ(descriptor.rx_tail, 0x30u);
+	CHECK_EQ(descriptor.rx_head, 0x40u);
+	CHECK_EQ(descriptor.bounded, 1u);
+	CHECK_EQ(gta4l_wifi_glink_descriptor_parse(raw, sizeof(raw),
+	    0x10u, 0x200u, &descriptor), GTA4L_WIFI_OK);
+	CHECK_EQ(descriptor.bounded, 0u);
+	CHECK_EQ(gta4l_wifi_glink_descriptor_parse(raw, sizeof(raw),
+	    0u, 0x200u, &descriptor), GTA4L_WIFI_OK);
+	CHECK_EQ(descriptor.bounded, 0u);
+	CHECK_EQ(gta4l_wifi_glink_descriptor_parse(raw, 15u,
+	    0x100u, 0x200u, &descriptor), GTA4L_WIFI_FORMAT);
+	CHECK_EQ(gta4l_wifi_glink_descriptor_parse(NULL, sizeof(raw),
+	    0x100u, 0x200u, &descriptor), GTA4L_WIFI_FORMAT);
+	CHECK_EQ(gta4l_wifi_glink_descriptor_parse(raw, sizeof(raw),
+	    0x100u, 0x200u, NULL), GTA4L_WIFI_FORMAT);
+	/* Reset with zero descriptor is readable but not bounded. */
+	memset(raw, 0, sizeof(raw));
+	CHECK_EQ(gta4l_wifi_glink_descriptor_parse(raw, sizeof(raw),
+	    0x100u, 0x200u, &descriptor), GTA4L_WIFI_OK);
+	CHECK_EQ(descriptor.bounded, 1u);
+}
+
+static void
+test_smmu_scan(void)
+{
+	uint32_t smr[50];
+	uint32_t s2cr[50];
+	struct gta4l_wifi_smmu_scan scan;
+	uint32_t i;
+
+	/* SM-T505N apps_smmu header captured by the USB audit. */
+	CHECK_EQ(gta4l_wifi_smmu_scan_init(&scan, 0x00250406u, 0x4c017e32u,
+	    0x50000030u, 0x00005111u), GTA4L_WIFI_OK);
+	CHECK_EQ(scan.nsmrg, 50u);
+	CHECK_EQ(scan.numcb, 48u);
+	CHECK_EQ(scan.pgshift, 12u);
+	CHECK_EQ(scan.numpage, 64u);
+	CHECK_EQ(scan.gr1_offset, 0x1000u);
+	CHECK_EQ(scan.layout_valid, 1u);
+	CHECK_EQ(gta4l_wifi_smmu_scan_cb_base(&scan, 1u), 0x41000u);
+	CHECK_EQ(gta4l_wifi_smmu_scan_cb_base(&scan, 47u), 0x6f000u);
+	CHECK_EQ(gta4l_wifi_smmu_scan_cb_base(&scan, 48u), 0u);
+
+	CHECK_EQ(gta4l_wifi_smmu_smr_matches(0x80000120u, 0x0120u), 1);
+	CHECK_EQ(gta4l_wifi_smmu_smr_matches(0x80000120u, 0x0121u), 0);
+	CHECK_EQ(gta4l_wifi_smmu_smr_matches(0x800101a0u, 0x01a0u), 1);
+	CHECK_EQ(gta4l_wifi_smmu_smr_matches(0x800101a0u, 0x01a1u), 1);
+	CHECK_EQ(gta4l_wifi_smmu_smr_matches(0x800101a0u, 0x01a2u), 0);
+	CHECK_EQ(gta4l_wifi_smmu_smr_matches(0x000001a0u, 0x01a0u), 0);
+
+	for (i = 0; i < 50u; i++) {
+		smr[i] = 0u;
+		s2cr[i] = 0u;
+	}
+	smr[0] = 0x80000120u; /* pre-existing USB stream -> CB1 */
+	s2cr[0] = 0x00000001u;
+	smr[1] = 0x80000240u;
+	s2cr[1] = 0x00000002u;
+	smr[2] = 0x800101a0u; /* pre-existing WLAN SID/mask -> CB5 bypass */
+	s2cr[2] = 0x00010005u;
+	for (i = 0; i < 50u; i++) {
+		gta4l_wifi_smmu_scan_smr(&scan, i, smr[i], s2cr[i]);
+	}
+	gta4l_wifi_smmu_scan_cb(&scan, 0u, 0x00010000u, 0u,
+	    GTA4L_WIFI_SMMU_SCTLR_M);
+	gta4l_wifi_smmu_scan_cb(&scan, 2u, 0x00000000u, 0u, 0u);
+	gta4l_wifi_smmu_scan_cb(&scan, 3u, 0x00010000u, 0u, 0u);
+	gta4l_wifi_smmu_scan_cb(&scan, 4u, 0x00000000u, 0u,
+	    GTA4L_WIFI_SMMU_SCTLR_M);
+	gta4l_wifi_smmu_scan_finish(&scan);
+	CHECK_EQ(scan.valid_smrs, 3u);
+	CHECK_EQ(scan.matching_smrs, 1u);
+	CHECK_EQ(scan.match_index, 2u);
+	CHECK_EQ(scan.match_smr, 0x800101a0u);
+	CHECK_EQ(scan.match_s2cr, 0x00010005u);
+	CHECK_EQ(scan.match_type, GTA4L_WIFI_SMMU_TYPE_BYPASS);
+	CHECK_EQ(scan.match_cb, 5u);
+	CHECK_EQ(scan.free_smr, 3);
+	CHECK_EQ(scan.free_smr_s2cr, 0u);
+	CHECK(scan.cb_used[0] & (1u << 1));
+	CHECK(scan.cb_used[0] & (1u << 2));
+	CHECK(!(scan.cb_used[0] & (1u << 0)));
+	CHECK(scan.cb_busy[0] & (1u << 0));
+	CHECK(scan.cb_busy[0] & (1u << 3));
+	CHECK(scan.cb_busy[0] & (1u << 4));
+	CHECK(!(scan.cb_busy[0] & (1u << 2)));
+	/* CB0 busy, CB1 used, CB2 used, CB3 busy, CB4 busy -> CB5 free
+	 * (the matching S2CR is bypass so it does not reserve CB5). */
+	CHECK_EQ(scan.free_cb, 5);
+	CHECK_EQ(scan.cb_scanned, 4u);
+
+	/* No existing match: CB0 free, first unused SMR is index 0. */
+	CHECK_EQ(gta4l_wifi_smmu_scan_init(&scan, 0u, 0x00000002u, 0x50000002u,
+	    0u), GTA4L_WIFI_OK);
+	CHECK_EQ(scan.nsmrg, 2u);
+	CHECK_EQ(scan.numcb, 2u);
+	gta4l_wifi_smmu_scan_smr(&scan, 0u, 0u, 0u);
+	gta4l_wifi_smmu_scan_smr(&scan, 1u, 0x80000120u, 0x00010000u);
+	gta4l_wifi_smmu_scan_cb(&scan, 0u, 0u, 0u, 0u);
+	gta4l_wifi_smmu_scan_cb(&scan, 1u, 0u, 0u,
+	    GTA4L_WIFI_SMMU_SCTLR_M);
+	gta4l_wifi_smmu_scan_finish(&scan);
+	CHECK_EQ(scan.valid_smrs, 1u);
+	CHECK_EQ(scan.matching_smrs, 0u);
+	CHECK_EQ(scan.free_smr, 0);
+	CHECK_EQ(scan.free_cb, 0);
+
+	/* All SMRs valid and all CBs busy leaves no free slot. */
+	CHECK_EQ(gta4l_wifi_smmu_scan_init(&scan, 0u, 0x00000001u, 0x50000001u,
+	    0u), GTA4L_WIFI_OK);
+	gta4l_wifi_smmu_scan_smr(&scan, 0u, 0x80000120u, 0u);
+	gta4l_wifi_smmu_scan_cb(&scan, 0u, 0x00010000u, 0u, 0u);
+	gta4l_wifi_smmu_scan_finish(&scan);
+	CHECK_EQ(scan.free_smr, -1);
+	CHECK_EQ(scan.free_cb, -1);
+
+	/* Out-of-range numcb or context-bank layout is rejected. */
+	CHECK_EQ(gta4l_wifi_smmu_scan_init(&scan, 0u, 0x4c017e32u, 0x500000ffu,
+	    0u), GTA4L_WIFI_OK);
+	CHECK_EQ(scan.layout_valid, 0u);
+	CHECK_EQ(scan.free_cb, -1);
+	CHECK_EQ(gta4l_wifi_smmu_scan_init(&scan, 0u, 0x4c017e32u, 0x50000030u,
+	    0u), GTA4L_WIFI_OK);
+	CHECK_EQ(scan.layout_valid, 1u);
+	CHECK_EQ(gta4l_wifi_smmu_scan_init(&scan, 0u, 0x4c017e32u, 0x70000030u,
+	    0u), GTA4L_WIFI_OK);
+	CHECK_EQ(scan.layout_valid, 0u);
+	CHECK_EQ(gta4l_wifi_smmu_scan_init(&scan, 0u, 0x4c017e32u, 0x80000030u,
+	    0u), GTA4L_WIFI_OK);
+	CHECK_EQ(scan.pgshift, 16u);
+	CHECK_EQ(scan.layout_valid, 0u);
+	CHECK_EQ(gta4l_wifi_smmu_scan_init(NULL, 0u, 0u, 0u, 0u),
+	    GTA4L_WIFI_FORMAT);
+	/* Index bounds and null scans do not write. */
+	CHECK_EQ(gta4l_wifi_smmu_scan_init(&scan, 0u, 1u, 0x50000001u, 0u),
+	    GTA4L_WIFI_OK);
+	gta4l_wifi_smmu_scan_smr(&scan, 1u, 0x80000120u, 0u);
+	gta4l_wifi_smmu_scan_cb(&scan, 1u, 0u, 0u, 0u);
+	CHECK_EQ(scan.valid_smrs, 0u);
+	CHECK_EQ(scan.cb_scanned, 0u);
+	gta4l_wifi_smmu_scan_smr(NULL, 0u, 0u, 0u);
+	gta4l_wifi_smmu_scan_cb(NULL, 0u, 0u, 0u, 0u);
+	gta4l_wifi_smmu_scan_finish(NULL);
+	CHECK_EQ(gta4l_wifi_smmu_scan_cb_base(NULL, 0u), 0u);
+}
+
 static uint32_t
 fuzz_next(uint32_t *state)
 {
@@ -1126,6 +1335,9 @@ main(int argc, char **argv)
 	test_qmi_wlfw();
 	test_wlfw_state();
 	test_smmu();
+	test_scm_pas();
+	test_glink_descriptor();
+	test_smmu_scan();
 	test_sha_and_pins();
 	test_fuzz();
 	printf("PASS gta4l wifi core (%u checks)\n", checks);

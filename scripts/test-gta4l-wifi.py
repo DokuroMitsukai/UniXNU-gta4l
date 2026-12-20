@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Static and host tests for the gta4l WCN3990 Wi-Fi core (W0).
+"""Static and host tests for the gta4l WCN3990 Wi-Fi core and W1 probe.
 
 Compiles package/Gta4lWifiCore.c with scripts/test-gta4l-wifi-core.c under
 ASan/UBSan (clang), runs byte-level SMEM/SMP2P/RPM/GLINK/QRTR/QMI/WLFW/SMMU/
-SHA-256 and fuzz tests, and checks the firmware pin manifest and W0 audit
-document. No kernel, image or device is touched.
+SHA-256/SCM/PAS and fuzz tests, checks the firmware pin manifest and W0 audit
+document, and verifies the read-only W1 MPSS probe wiring. No kernel, image or
+device is touched.
 """
 import argparse
 import re
@@ -17,11 +18,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = ROOT / 'package' / 'Gta4lWifiCore.h'
 CORE = ROOT / 'package' / 'Gta4lWifiCore.c'
+MPSS = ROOT / 'package' / 'Gta4lWifiMpss.c'
 TEST_C = ROOT / 'scripts' / 'test-gta4l-wifi-core.c'
+BUILD = ROOT / 'scripts' / 'build-gta4l-wifi.py'
+PATCH = ROOT / 'patches' / 'xnu' / 'gta4l-wifi-probe.patch'
 INVENTORY = ROOT / 'scripts' / 'inventory-gta4l-wifi-firmware.py'
 AUDIT = ROOT / 'docs' / 'wifi-w0-audit.md'
 PLAN = ROOT / 'docs' / 'wifi-bringup-plan.md'
 BOARD = ROOT / 'board.toml'
+DEFCONFIG = ROOT / 'configs' / 'gta4l_18_defconfig'
+SERIES18 = [ROOT / 'patches' / 'xnu' / 'series-18',
+            ROOT / 'patches' / 'xnu' / 'series-18-core']
+SERIES17 = [ROOT / 'patches' / 'xnu' / 'series']
 DEFAULTS = ROOT / 'configs' / 'gta4l_18_bootargs'
 
 PINS = {
@@ -72,8 +80,28 @@ def check_static():
             'gta4l_wifi_wlfw_wlan_cfg',
             'gta4l_wifi_wlfw_state_init',
             'gta4l_wifi_smmu_map',
+            'gta4l_wifi_scm_function',
+            'gta4l_wifi_scm_is_call_available',
+            'gta4l_wifi_scm_pas_supported',
+            'gta4l_wifi_scm_result_supported',
+            'gta4l_wifi_glink_descriptor_parse',
+            'gta4l_wifi_smmu_smr_matches',
+            'gta4l_wifi_smmu_scan_init',
+            'gta4l_wifi_smmu_scan_smr',
+            'gta4l_wifi_smmu_scan_cb',
+            'gta4l_wifi_smmu_scan_finish',
             'gta4l_wifi_firmware_verify'):
         assert needle in header and needle in core + header, needle
+    for needle in (
+            '#define GTA4L_WIFI_SMMU_REG_SMR(index)',
+            '#define GTA4L_WIFI_SMMU_REG_S2CR(index)',
+            '#define GTA4L_WIFI_SMMU_SMR_VALID (1u << 31)',
+            '#define GTA4L_WIFI_SCM_OWNER_SIP 2u',
+            '#define GTA4L_WIFI_SCM_SVC_INFO 0x06u',
+            '#define GTA4L_WIFI_SCM_SVC_PIL 0x02u',
+            '#define GTA4L_WIFI_SCM_PAS_IS_SUPPORTED 0x07u',
+            '#define GTA4L_WIFI_SCM_INTERRUPTED 1'):
+        assert needle in header, needle
 
     # The core stays portable: no IOKit/XNU/Linux headers or allocation.
     assert core.count('#include') == 2, 'core must include only its header and string.h'
@@ -89,9 +117,71 @@ def check_static():
     assert 'GTA4L_WIFI_SMEM_HOST_MODEM' in core
     assert 'GTA4L_WIFI_UNSUPPORTED' in core
 
-    # No boot/gate changes in W0; W1 must add its own default-off argument.
-    assert 'gta4l-wifi' not in BOARD.read_text()
+    # W1 probe: opt-in via gta4l-wifi=1 only, 18-only, read-only.
+    mpss = MPSS.read_text()
+    build = BUILD.read_text()
+    patch = PATCH.read_text()
+    board = BOARD.read_text()
+    defconfig = DEFCONFIG.read_text()
+    for needle in (
+            'GTA4L_WIFI_ARG "gta4l-wifi"',
+            'GTA4L-WIFI',
+            'PE_parse_boot_argn',
+            'kernel_thread_start',
+            'IOSleep(8000)',
+            'gta4l_log_flush_now',
+            'ml_io_map',
+            'GTA4L_WIFI_SMEM_BASE',
+            'GTA4L_WIFI_SMMU_BASE',
+            'gta4l_wifi_smem_parse_layout',
+            'gta4l_wifi_smem_find_item',
+            'GTA4L_WIFI_SMP2P_ITEM_IN',
+            'GTA4L_WIFI_GLINK_ITEM_DESC',
+            'gta4l_wifi_smmu_scan_init',
+            'gta4l_wifi_smmu_scan_smr',
+            'gta4l_wifi_smmu_scan_cb',
+            'gta4l_wifi_smmu_scan_finish',
+            'gta4l_wifi_scm_is_call_available',
+            'gta4l_wifi_scm_pas_supported',
+            'gta4l_wifi_scm_result_supported',
+            'GTA4L_WIFI_MPSS_PAS_ID',
+            'GTA4L_WIFI_SCM_INTERRUPTED',
+            'smem status=', 'smmu-hdr', 'smmu-scan',
+            'tz info-pil-supported', 'tz pas-supported',
+            'mode != 1u', 'gta4l_wifi_probe_start'):
+        assert needle in mpss, needle
+    code = re.sub(r'/\*.*?\*/', '', mpss, flags=re.S)
+    code = re.sub(r'//[^\n]*', '', code)
+    for banned in ('0x003d3000', '3d3000', 'TCSR', 'tcsr',
+                   '0x045f0000', '0x06080000', '0x4ab00000',
+                   '0x51900000', 'PAS_INIT_IMAGE', 'PAS_MEM_SETUP',
+                   'gta4l_wifi_rpm_build', 'gta4l_wifi_wlfw',
+                   'gta4l_wifi_qrtr', 'reboot', 'PE_halt',
+                   'ml_io_map_unmappable', 'ADSP', 'SLPI', 'CDSP'):
+        assert banned not in code, banned
+    # No MMIO store in the W1 adapter; only SMC reads and register reads.
+    assert not re.search(r'\*\s*\(\s*volatile[^)]*\)\s*=', code)
+    assert not re.search(r'\b(wp|gta4l)_write', code)
+    assert 'smc #0' in mpss
+    # Build script compiles both objects into the one archive and stays
+    # behind the normal bsd_init compile record.
+    for needle in ('Gta4lWifiCore.c', 'Gta4lWifiMpss.c',
+                   'libGta4lWifi.a', 'bsd_init.o.json',
+                   'gta4l_wifi_probe_start'):
+        assert needle in build, needle
+    # 18-only wiring; absent from 17 and from the default boot line.
+    assert 'build-gta4l-wifi.py' in board
+    assert '"gta4l-wifi' not in board
+    assert 'gta4l-wifi/libGta4lWifi.a' in defconfig
+    assert 'gta4l-wifi/libGta4lWifi.a' not in (
+        ROOT / 'configs' / 'gta4l_defconfig').read_text()
     assert 'gta4l-wifi' not in DEFAULTS.read_text()
+    for series in SERIES18:
+        assert 'gta4l-wifi-probe.patch' in series.read_text(), series.name
+    for series in SERIES17:
+        assert 'gta4l-wifi-probe.patch' not in series.read_text(), series.name
+    assert 'gta4l_wifi_probe_start();' in patch
+    assert 'gta4l_wifi_probe_start' in mpss
     # Build-arg buffer invariant must remain untouched.
     assert '1024u' in (ROOT / 'package' / 'Gta4lBootArgs.c').read_text()
 
@@ -120,7 +210,7 @@ def check_binary(binary):
         raise SystemExit(result.stdout + result.stderr)
     match = re.search(r'^PASS gta4l wifi core \((\d+) checks\)$',
                       result.stdout, flags=re.M)
-    if not match or int(match.group(1)) < 250:
+    if not match or int(match.group(1)) < 300:
         raise SystemExit('unexpected core test output: ' + result.stdout)
     pins = run([binary, '--pin-hex'])
     if pins.returncode != 0:
@@ -158,7 +248,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--require', action='store_true')
     args = parser.parse_args()
-    inputs = [HEADER, CORE, TEST_C, INVENTORY, AUDIT, PLAN, BOARD, DEFAULTS]
+    inputs = [HEADER, CORE, MPSS, TEST_C, BUILD, PATCH, INVENTORY, AUDIT,
+              PLAN, BOARD, DEFCONFIG, DEFAULTS, *SERIES18, *SERIES17]
     for path in inputs:
         if not path.is_file():
             if args.require:
@@ -179,8 +270,8 @@ def main():
             raise SystemExit('compile failed:\n' + result.stdout + result.stderr)
         check_binary(binary)
         check_inventory(scratch)
-    print('PASS gta4l wifi host core (static, ASan/UBSan wire tests, fuzz, '
-          'pins, audit, inventory)')
+    print('PASS gta4l wifi host core + W1 probe wiring (static, ASan/UBSan '
+          'wire tests, fuzz, pins, audit, inventory)')
 
 
 if __name__ == '__main__':

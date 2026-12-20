@@ -35,6 +35,7 @@ enum gta4l_wifi_status {
 #define GTA4L_WIFI_CE_COUNT 12u
 #define GTA4L_WIFI_CE_WRAPPER_OFFSET 0x0024c000u
 #define GTA4L_WIFI_SMMU_BASE 0x0c600000u
+#define GTA4L_WIFI_SMMU_SIZE 0x00080000u
 #define GTA4L_WIFI_SMMU_TCU_BASE 0x0c782000u
 #define GTA4L_WIFI_SMMU_SID 0x01a0u
 #define GTA4L_WIFI_SMMU_SID_MASK 0x0001u
@@ -43,6 +44,67 @@ enum gta4l_wifi_status {
 #define GTA4L_WIFI_SMMU_DMA_MAX_BYTES 0x00800000u
 #define GTA4L_WIFI_SMMU_PAGE_SIZE 4096u
 #define GTA4L_WIFI_SMMU_L3_PAGES 4u
+
+/* qsmmu-v500 global/context-bank registers used by the read-only scan. */
+#define GTA4L_WIFI_SMMU_REG_SCR0 0x0000u
+#define GTA4L_WIFI_SMMU_REG_ID0 0x0020u
+#define GTA4L_WIFI_SMMU_REG_ID1 0x0024u
+#define GTA4L_WIFI_SMMU_REG_ID2 0x0028u
+#define GTA4L_WIFI_SMMU_REG_GFSR 0x0048u
+#define GTA4L_WIFI_SMMU_REG_GFSYNR0 0x0050u
+#define GTA4L_WIFI_SMMU_REG_SMR(index) (0x0800u + ((index) << 2))
+#define GTA4L_WIFI_SMMU_REG_S2CR(index) (0x0c00u + ((index) << 2))
+#define GTA4L_WIFI_SMMU_SCR0_CLIENTPD (1u << 0)
+#define GTA4L_WIFI_SMMU_SCR0_USFCFG (1u << 10)
+#define GTA4L_WIFI_SMMU_ID0_NUMSMRG_MASK 0xffu
+#define GTA4L_WIFI_SMMU_ID1_PAGESIZE (1u << 31)
+#define GTA4L_WIFI_SMMU_ID1_NUMPAGENDXB_SHIFT 28
+#define GTA4L_WIFI_SMMU_ID1_NUMPAGENDXB_MASK 0x7u
+#define GTA4L_WIFI_SMMU_ID1_NUMCB_MASK 0xffu
+#define GTA4L_WIFI_SMMU_SMR_VALID (1u << 31)
+#define GTA4L_WIFI_SMMU_SMR_ID_MASK 0xffffu
+#define GTA4L_WIFI_SMMU_SMR_MASK_SHIFT 16
+#define GTA4L_WIFI_SMMU_S2CR_CBNDX_MASK 0xffu
+#define GTA4L_WIFI_SMMU_S2CR_TYPE_SHIFT 16
+#define GTA4L_WIFI_SMMU_S2CR_TYPE_MASK 0x3u
+#define GTA4L_WIFI_SMMU_TYPE_TRANSLATE 0u
+#define GTA4L_WIFI_SMMU_TYPE_BYPASS 1u
+#define GTA4L_WIFI_SMMU_TYPE_FAULT 2u
+#define GTA4L_WIFI_SMMU_MAX_STREAMS 128u
+#define GTA4L_WIFI_SMMU_MAX_CB 128u
+#define GTA4L_WIFI_SMMU_GR1_CBAR(cb) ((cb) << 2)
+#define GTA4L_WIFI_SMMU_GR1_CBA2R(cb) (0x0800u + ((cb) << 2))
+#define GTA4L_WIFI_SMMU_CBAR_TYPE_SHIFT 16
+#define GTA4L_WIFI_SMMU_CBAR_TYPE_MASK 0x3u
+#define GTA4L_WIFI_SMMU_CBAR_TYPE_S1_TRANS_S2_BYPASS 1u
+#define GTA4L_WIFI_SMMU_CB_SCTLR 0x0000u
+#define GTA4L_WIFI_SMMU_CB_TCR2 0x0010u
+#define GTA4L_WIFI_SMMU_CB_TTBR0 0x0020u
+#define GTA4L_WIFI_SMMU_CB_TCR 0x0030u
+#define GTA4L_WIFI_SMMU_CB_MAIR0 0x0038u
+#define GTA4L_WIFI_SMMU_CB_FSR 0x0058u
+#define GTA4L_WIFI_SMMU_CB_FAR 0x0060u
+#define GTA4L_WIFI_SMMU_CB_FSYNR0 0x0068u
+#define GTA4L_WIFI_SMMU_SCTLR_M (1u << 0)
+#define GTA4L_WIFI_SMMU_FSR_FAULT 0xc00001feu
+
+/* SMEM v12 GLINK native-transport descriptor (item 478). */
+#define GTA4L_WIFI_GLINK_DESC_BYTES 16u
+
+/* Qualcomm SCM/PAS SMCCC encodings (ARM64 SiP owner, host-tested). */
+#define GTA4L_WIFI_SCM_OWNER_SIP 2u
+#define GTA4L_WIFI_SCM_SMC64 (1ull << 30)
+#define GTA4L_WIFI_SCM_FAST_CALL (1ull << 31)
+#define GTA4L_WIFI_SCM_SVC_INFO 0x06u
+#define GTA4L_WIFI_SCM_SVC_PIL 0x02u
+#define GTA4L_WIFI_SCM_SVC_MP 0x0cu
+#define GTA4L_WIFI_SCM_INFO_IS_CALL_AVAIL 0x01u
+#define GTA4L_WIFI_SCM_PAS_IS_SUPPORTED 0x07u
+#define GTA4L_WIFI_SCM_PAS_AUTH_AND_RESET 0x05u
+#define GTA4L_WIFI_SCM_MP_SHM_BRIDGE_ENABLE 0x1cu
+#define GTA4L_WIFI_SCM_INTERRUPTED 1
+#define GTA4L_WIFI_SCM_WAITQ_SLEEP 2
+#define GTA4L_WIFI_SCM_BUSY (-12)
 
 #define GTA4L_WIFI_SMEM_BASE 0x46000000u
 #define GTA4L_WIFI_SMEM_SIZE 0x00200000u
@@ -467,6 +529,74 @@ int gta4l_wifi_smmu_map(struct gta4l_wifi_smmu_tables *tables,
 int gta4l_wifi_smmu_translate(
     const struct gta4l_wifi_smmu_tables *tables, uint32_t iova,
     uint64_t *pa);
+
+/* ---- W1 read-only probe helpers --------------------------------------- */
+struct gta4l_wifi_scm_call {
+	uint64_t function;
+	uint64_t arginfo;
+	uint64_t args[4];
+};
+
+uint64_t gta4l_wifi_scm_function(uint32_t owner, uint32_t service,
+    uint32_t command, int fast);
+void gta4l_wifi_scm_is_call_available(uint32_t service, uint32_t command,
+    struct gta4l_wifi_scm_call *call);
+void gta4l_wifi_scm_pas_supported(uint32_t pas_id,
+    struct gta4l_wifi_scm_call *call);
+int gta4l_wifi_scm_result_supported(int64_t status, uint64_t result);
+
+struct gta4l_wifi_glink_descriptor {
+	uint32_t tx_tail;
+	uint32_t tx_head;
+	uint32_t rx_tail;
+	uint32_t rx_head;
+	uint8_t bounded;
+};
+
+int gta4l_wifi_glink_descriptor_parse(const uint8_t *data, size_t length,
+    uint32_t tx_bytes, uint32_t rx_bytes,
+    struct gta4l_wifi_glink_descriptor *descriptor);
+
+int gta4l_wifi_smmu_smr_matches(uint32_t smr, uint16_t sid);
+
+struct gta4l_wifi_smmu_scan {
+	uint32_t scr0;
+	uint32_t id0;
+	uint32_t id1;
+	uint32_t id2;
+	uint32_t nsmrg;
+	uint32_t numcb;
+	uint32_t pgshift;
+	uint32_t numpage;
+	uint32_t gr1_offset;
+	uint32_t layout_valid;
+	uint32_t valid_smrs;
+	uint32_t matching_smrs;
+	uint32_t match_index;
+	uint32_t match_smr;
+	uint32_t match_s2cr;
+	uint32_t match_cb;
+	uint32_t match_type;
+	int32_t free_smr;
+	uint32_t free_smr_s2cr;
+	int32_t free_cb;
+	uint32_t cb_scanned;
+	uint32_t cb_used[GTA4L_WIFI_SMMU_MAX_CB / 32u];
+	uint32_t cb_busy[GTA4L_WIFI_SMMU_MAX_CB / 32u];
+};
+
+/* scan_init parses ID0/ID1 and validates the GR0/GR1/CB layout. scan_smr
+ * must be called for ascending indices 0..nsmrg-1 before scan_cb records
+ * each context bank; scan_finish derives free_cb from both masks. */
+int gta4l_wifi_smmu_scan_init(struct gta4l_wifi_smmu_scan *scan,
+    uint32_t scr0, uint32_t id0, uint32_t id1, uint32_t id2);
+void gta4l_wifi_smmu_scan_smr(struct gta4l_wifi_smmu_scan *scan,
+    uint32_t index, uint32_t smr, uint32_t s2cr);
+void gta4l_wifi_smmu_scan_cb(struct gta4l_wifi_smmu_scan *scan,
+    uint32_t cb, uint32_t cbar, uint32_t cba2r, uint32_t sctlr);
+uint32_t gta4l_wifi_smmu_scan_cb_base(
+    const struct gta4l_wifi_smmu_scan *scan, uint32_t cb);
+void gta4l_wifi_smmu_scan_finish(struct gta4l_wifi_smmu_scan *scan);
 
 /* ---- firmware SHA-256 and pinned manifest ----------------------------- */
 struct gta4l_wifi_sha256_ctx {

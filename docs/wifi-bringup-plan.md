@@ -160,8 +160,13 @@ Implemented in W0 (host-only):
 - `scripts/test-gta4l-wifi-core.c` and `scripts/test-gta4l-wifi.py`: byte-level wire tests, malformed-input checks, deterministic fuzzing, SMMU page-table assertions, pin manifest and audit gate.
 - `scripts/inventory-gta4l-wifi-firmware.py` and `docs/wifi-w0-audit.md`: read-only firmware inventory helper and W0 findings.
 
-Still to add for W1+:
-- `package/Gta4lWifiMpss.c`: read-only FAT/GPT firmware reader (`modem`/`apnhlos`/`fsg`/`modemst*`), TZ PAS SMC calls, RPM-GLINK, read-only SMEM/SMMU/PAS probe, `qsmmu-v500` stage-1 context bank setup, WCN3990 CE/HTC/WMI/HTT worker (`nw_wifi_*`).
+Implemented in W1 (host-verified, 18-only diagnostic):
+- `package/Gta4lWifiCore.{h,c}` adds SCM/PAS SMCCC call encoders (`IS_CALL_AVAIL` fast call and `pas_supported` standard call), GLINK descriptor parsing, and a read-only SMMU ID0/ID1/SMR/S2CR/CB scan that identifies the first unused SMR and context bank and reports any pre-existing SID `0x1a0` match.
+- `package/Gta4lWifiMpss.c` (`scripts/build-gta4l-wifi.py`, `libGta4lWifi.a`, `gta4l-wifi-probe.patch`, `gta4l-wifi=1`) maps SMEM `0x46000000+0x200000` and apps SMMU `0x0c600000+0x80000`, parses only the global and APPS-MODEM partitions, logs SMP2P item 435 and GLINK items 478..480, scans SMMU registers, and queries TZ availability/PAS support. It performs zero MMIO stores, no RPM/SMMU writes, no MPSS load and no reset, and is default-off (absent from the 18 command line/defaults and the 17 profile).
+- `scripts/test-gta4l-wifi.py` covers the new core helpers and static read-only/18-only wiring; `scripts/test-gta4l-{apps,pairing,reset,usb}.py` accept the W1 patch after the USB patch in both 18 series.
+
+Still to add for W2+:
+- `package/Gta4lWifiMpss.c`: read-only FAT/GPT firmware reader (`modem`/`apnhlos`/`fsg`/`modemst*`), TZ PAS init/auth calls, RPM-GLINK, `qsmmu-v500` stage-1 context bank setup, WCN3990 CE/HTC/WMI/HTT worker (`nw_wifi_*`).
 - `package/Gta4lWifiNet.cpp`: `IO80211Controller` / `IONetworkController` / Apple80211 / `en0` / BPF adapter (`22H390` ABI).
 
 ### Stage W0 — Read-Only Firmware, Partition & `22H390` ABI Inventory (Host + 1 TWRP RO Pass)
@@ -173,11 +178,16 @@ Still to add for W1+:
 - **Exit criterion:** Complete firmware/hash table (`SM-T505N` + `SM-T500` delta if any), confirmed necessity/non-necessity of `pd-mapper`/`tqftpserv`, and verified `22H390` `IO80211` struct layout table.
 
 ### Stage W1 — Read-Only SMEM / SMMU / TZ-PAS Probe (`gta4l-wifi=1`)
+- **Status:** Implemented, host-verified (359 ASan/UBSan core checks; static read-only/18-only gate) and exercised on SM-T505N with the 18 diagnostic image (`0ff45741…`, kernel `9ccdea41…`, payload `7346febb…`, log generation 158). The probe logged `smmu-write=0 rpm-write=0 mpss-boot=0`, did not panic, and returned to TWRP. No W2+ side effects were present.
 - **Actions:**
   1. Parse SMEM v12 `$TOC` (`0x46000000+0x200000`), inspecting **only** the global and APPS-MODEM (`0 <-> 1`) partitions (never touch protected ADSP/SLPI/CDSP partitions, matching Coachz `[S]`), plus SMP2P inbound item `435` and any pre-existing GLINK items `478..480`.
   2. Read-only scan `apps-smmu@0x0c600000` (`IDR0`, `IDR1`, all `SMR`/`S2CR` pairs) to find an unused SMR slot, an unused Context Bank, and confirm whether XBL/ABL left any existing match on SID `0x1a0`.
   3. Probe TrustZone SMC read-only (`qcom_scm_is_call_available` / `pas_supported(4)`).
-- **Exit criterion:** Log confirms SMEM v12 `$TOC` valid (or clean cold state), free SMMU SMR + CB identified, and TZ reports `pas_supported(4) == 1` (if TZ rejects EL1 SMC, resolve SHMBridge / SM6115 TZ calling-convention prerequisite before W2).
+- **Hardware result:**
+  1. SMEM v12 `$TOC` is valid with 12 entries: global partition at `0x1000+0xbc000`, APPS<->MODEM partition at `0xdd000+0x7c000`. Only the bootloader-side GLINK descriptor (item `478`, `0x20` B) and AP TX FIFO (item `479`, `0x4000` B) are present; the descriptor is zeroed. GLINK RX FIFO (item `480`) and SMP2P inbound item `435` are absent/cold, as expected before MPSS is booted.
+  2. Apps SMMU reports `SCR0=0x00250406`, `ID0=0x4c017e32` (50 SMRs), `ID1=0x50000030` (48 CBs, 4 KiB granule, 64 pages), `GFSR=0`/`GFSYNR0=0`. Five SMRs are valid, none matches SID `0x1a0`; the first free SMR is index 5 (`S2CR=0x200ff`, fault type) and the first free CB is index 4 of 48.
+  3. EL1 `SMC` works and `IS_CALL_AVAIL` reports PIL `PAS_IS_SUPPORTED`, `PAS_AUTH_AND_RESET` and MP `SHM_BRIDGE_ENABLE` available. The direct `PAS_IS_SUPPORTED(4)` call (`0x42000207`) returned status 0 with result 0 (`supported=0`), so the literal `pas_supported(4) == 1` exit check is not yet satisfied even though TZ accepts the calls and advertises PIL auth/SHM-Bridge support.
+- **Exit criterion:** SMEM `$TOC` is valid with a clean cold APPS<->MODEM state and free SMMU SMR/CB slots are identified. Before W2 `pas_auth_and_reset(4)`, resolve why `PAS_IS_SUPPORTED(4)` returns 0 on this TZ (confirm the query's resource-id/secure-call behavior or whether Samsung TZ leaves the query unimplemented while `PAS_AUTH_AND_RESET` works).
 
 ### Stage W2 — RPM-GLINK Power Votes + MPSS PAS Cold Boot (`gta4l-wifi=2`)
 - **Actions:**

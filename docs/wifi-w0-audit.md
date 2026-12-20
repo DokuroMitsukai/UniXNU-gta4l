@@ -247,8 +247,12 @@ Pending W0 completion items:
 3. Confirm the selected `bdwlan*` variant and whether the runtime path uses
    the `apnhlos` firmware set or the different `vendor` `wlanmdsp.mbn`/
    `bdwlan.bin` copies (W2/W3 logs).
-4. W1 read-only SMEM/SMMU/TZ-PAS probe output on hardware; no probe image was
-   flashed, no reboot was issued and no device write was performed.
+4. W1 read-only SMEM/SMMU/TZ-PAS probe ran on SM-T505N with the 18
+   diagnostic image and is recorded in [wifi-bringup-plan.md](wifi-bringup-plan.md)
+   stage W1: valid SMEM v12 `$TOC`, cold GLINK/SMP2P state, free SMMU SMR 5/CB 4
+   with no SID `0x1a0` match, and working EL1 SMC with PIL auth/SHM-Bridge
+   availability. The direct `PAS_IS_SUPPORTED(4)` query returned 0 and remains
+   a W2 prerequisite to resolve.
 
 ## Appendix: `bdwlan*` hashes in the SM-T505N extract
 
